@@ -13,16 +13,13 @@ use nerevar_core::sync_client::sync::sync_if_needed;
 use nerevar_core::sync_client::SyncCoordinator;
 
 const PAYLOAD: &[u8] = b"written by the host";
+const PAYLOAD_CHECKSUM: &str =
+    "sha256:b185955c4d873291dd419857aaf495825b0b602ed68b19773f7da4c446a3b7b6";
 
 /// Serves a manifest with one package of one file, and `PAYLOAD` for every file request.
 async fn hostile_host(relative_dir: String, file_path: String) -> u16 {
     use axum::routing::get;
 
-    let checksum = {
-        let probe = std::env::temp_dir().join(format!("nerevar-payload-{}", std::process::id()));
-        std::fs::write(&probe, PAYLOAD).unwrap();
-        nerevar_core::instance_data::file_checksum(&probe).unwrap()
-    };
     let manifest = serde_json::json!({
         "version": 1,
         "instanceId": "hostile",
@@ -37,7 +34,7 @@ async fn hostile_host(relative_dir: String, file_path: String) -> u16 {
             "treeChecksum": "sha256:tree",
             "totalSizeBytes": PAYLOAD.len(),
             "fileCount": 1,
-            "files": [{ "path": file_path, "size": PAYLOAD.len(), "checksum": checksum }]
+            "files": [{ "path": file_path, "size": PAYLOAD.len(), "checksum": PAYLOAD_CHECKSUM }]
         }],
         "resolved": { "encoding": "win1252", "dataPaths": [], "content": [] },
         "totalDownloadBytes": PAYLOAD.len()
