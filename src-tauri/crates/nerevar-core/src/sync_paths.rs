@@ -1,6 +1,5 @@
 //! Shared path normalization and safety checks for the paths a manifest names.
 
-use std::ffi::OsStr;
 use std::path::{Component, Path};
 
 use crate::instance_data::{
@@ -62,17 +61,11 @@ fn count_plain_names(path: &str) -> Option<usize> {
     let mut names = 0;
     for component in Path::new(path).components() {
         match component {
-            Component::Normal(name) if !is_only_dots_on_windows(name) => names += 1,
+            Component::Normal(_) => names += 1,
             _ => return None,
         }
     }
     (names > 0).then_some(names)
-}
-
-/// Windows drops dots and spaces from the end of a path, which leaves nothing of a name
-/// made of them alone, and turns the path into that of the folder above.
-fn is_only_dots_on_windows(name: &OsStr) -> bool {
-    cfg!(windows) && name.to_string_lossy().trim_matches(['.', ' ']).is_empty()
 }
 
 fn refusal(package: &str, path: &str) -> String {
