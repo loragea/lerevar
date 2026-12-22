@@ -12,6 +12,7 @@ use crate::instance_data::{
 };
 use crate::reporter::{emit_event, EventSink};
 use crate::runtime::{runtime_mismatch, RuntimeMismatch, TrustedRuntimeRepos};
+use crate::sync_paths::refuse_nerevars_own_folders;
 
 use super::apply::apply_manifest_to_load_order;
 use super::coordinator::SyncCoordinator;
@@ -123,6 +124,7 @@ async fn sync_if_needed_inner(
     .await;
 
     let remote = fetch_full_manifest(host, port, sync_password).await?;
+    refuse_nerevars_own_folders(&remote, data_dir)?;
 
     // Read the local manifest once and pass it around: the deltas below, the
     // already-up-to-date early return, and `finalize_after_sync` all want the

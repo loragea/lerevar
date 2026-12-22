@@ -113,6 +113,21 @@ impl Player {
         .err()
     }
 
+    /// Files in the data folder that no package named by the host may touch: another
+    /// package's, and Nerevar's own.
+    fn own_files(&self) -> Vec<PathBuf> {
+        let files = ["data/Other/keep.txt", "data/.nerevar/keep.txt"];
+        files
+            .iter()
+            .map(|file| {
+                let path = self.instance.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, b"keep").unwrap();
+                path
+            })
+            .collect()
+    }
+
     fn assert_untouched(&self, case: &str) {
         assert_eq!(
             std::fs::read(&self.save).ok().as_deref(),
@@ -189,17 +204,78 @@ async fn a_package_file_cannot_leave_its_package() {
 }
 
 /// `.` is the data folder itself: pruning it as a package would delete every other one.
-/// Windows drops trailing dots and spaces from a name, so there `. ` is the same folder.
 #[tokio::test]
 async fn a_package_cannot_claim_the_data_folder_or_nerevars_own() {
-    for claimed in [".", ". ", ".nerevar", "Mod/..", "tes3mp. ", ""] {
+    for claimed in [".", ".nerevar", "Mod/..", "Mod/Sub", "tes3mp", ""] {
         let player = Player::new("claims-data");
-        let other = player.instance.join("data/Other/keep.txt");
-        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
-        std::fs::write(&other, b"keep").unwrap();
+        let own = player.own_files();
         let error = player.sync(claimed, "a.txt").await;
-        assert!(other.is_file(), "{claimed:?} deleted another package");
+        assert_kept(&own, claimed);
         assert_refused(error, claimed);
+    }
+}
+
+/// One folder can have several names, and a check of names alone sees only one of them.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_package_cannot_be_nerevars_own_folder_by_another_name() {
+    let player = Player::new("alias");
+    let own = player.own_files();
+    let data = player.instance.join("data");
+    std::os::unix::fs::symlink(data.join(".nerevar"), data.join("NEREVA~1")).unwrap();
+    let error = player.sync("NEREVA~1", "a.txt").await;
+    assert_kept(&own, "NEREVA~1");
+    assert_refused(error, "NEREVA~1");
+}
+
+/// The same, with the aliases Windows makes by itself. A volume without short names has
+/// no `NEREVA~1`, and there it is an ordinary folder.
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_names_cannot_reach_outside_a_package() {
+    for claimed in ["NEREVA~1", ". ", "...", "C:", "C:saves", r"..\..\saves", r"Mod\Sub"] {
+        let player = Player::new("windows-folder");
+        let own = player.own_files();
+        if claimed == "NEREVA~1" && !player.instance.join("data").join(claimed).exists() {
+            continue;
+        }
+        let error = player.sync(claimed, "a.txt").await;
+        player.assert_untouched(claimed);
+        assert_kept(&own, claimed);
+        assert_refused(error, claimed);
+    }
+    for path in [r"..\..\..\saves\a.txt", "C:a.txt", r"\a.txt", r".. \a.txt", "sub/ "] {
+        let player = Player::new("windows-file");
+        let error = player.sync("Mod", path).await;
+        player.assert_untouched(path);
+        assert_refused(error, path);
+    }
+}
+
+/// Names that Linux allows and Windows does not: a host on Linux may well have them.
+#[cfg(unix)]
+#[tokio::test]
+async fn names_only_windows_objects_to_still_sync_elsewhere() {
+    for (folder, file) in [
+        (r"Tamriel\Rebuilt", "a.txt"),
+        ("Mod: Redux ", "a.txt"),
+        ("Mod", ".../notes: old. "),
+    ] {
+        let player = Player::new("linux-names");
+        assert_eq!(player.sync(folder, file).await, None, "{folder:?} / {file:?}");
+        let path = player.instance.join("data").join(folder).join(file);
+        assert_eq!(std::fs::read(path).unwrap(), PAYLOAD);
+    }
+}
+
+fn assert_kept(own: &[PathBuf], claimed: &str) {
+    for file in own {
+        assert_eq!(
+            std::fs::read(file).ok().as_deref(),
+            Some(b"keep".as_slice()),
+            "{claimed:?} deleted or changed {}",
+            file.display()
+        );
     }
 }
 
