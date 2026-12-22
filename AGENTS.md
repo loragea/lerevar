@@ -80,11 +80,12 @@ repo root (see below) — not `src-tauri/bindings/`, which no longer exists.
 - `cargo check --workspace` / `cargo test --workspace` inside `src-tauri/` for
   backend-only work. **Pass `--workspace`**: `src-tauri/` is both the workspace
   root and the `nerevar` package, so a bare `cargo test` runs only that
-  package's five tests — it silently skips `nerevar-core`'s ~100 tests, its
-  integration tests under `crates/nerevar-core/tests/`, and all of
-  `nerevar-host` (which nothing depends on, so a bare `cargo check` never even
-  compiles it).
-  Every crate inherits its version from `[workspace.package]` in
+  package's handful of tests and a bare `cargo check` never compiles
+  `nerevar-host` or `nerevar-cli`.
+- `cargo check --workspace --target x86_64-pc-windows-gnu` compiles the
+  Windows-only code from Linux (needs the target and mingw). It shows that the
+  code builds, not that it works.
+- Every crate inherits its version from `[workspace.package]` in
   `src-tauri/Cargo.toml`; bump it there (and in `package.json` and
   `src-tauri/tauri.conf.json`, which are separate). The tree's version is
   always a plain `X.Y.Z`.
@@ -131,4 +132,12 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   bindings to the wrong place.
 - Watch for platform assumptions (executable names, `.exe` suffixes, process
   flags): the app targets Windows, Linux, and macOS.
-- Run `pnpm typecheck` and `cargo check` before considering a change done.
+- **Before a change is done, run what it can reach:** for Rust,
+  `cargo test --workspace`, and the Windows check where the code differs by
+  platform; for the frontend, `pnpm typecheck`. CI runs all of them on every
+  push to `dev` and on pull requests.
+- **A rule the change adds, or a bug it fixes, gets a test** that fails without
+  the change; watch it fail once. Plain wiring and wording need none.
+- **What a host sends is untrusted input.** A host may be hijacked, so nothing
+  in its manifest or summary may start a program on a player's computer or
+  name a path outside the instance.
