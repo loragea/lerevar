@@ -3,7 +3,6 @@ use std::path::Path;
 use crate::instance_data::{
     save_load_order, LoadOrder, LoadOrderEntry, NerevarManifest, LOAD_ORDER_VERSION,
 };
-use crate::openmw_ini_importer::quote_data_path;
 
 /// Rewrites the instance's load order from `manifest`, over the player's own
 /// game files in `game_folder`.
@@ -20,7 +19,7 @@ pub fn apply_manifest_to_load_order(
 
     let load_order = LoadOrder {
         version: LOAD_ORDER_VERSION,
-        base_game_data: game_folder.map(quote_data_path),
+        base_game_data: game_folder.map(|folder| folder.to_string_lossy().into_owned()),
         content_order: None,
         entries: packages
             .into_iter()
@@ -69,7 +68,7 @@ mod tests {
         apply_manifest_to_load_order(&dir, &manifest, Some(folder)).unwrap();
         assert_eq!(
             load_load_order(&dir).unwrap().base_game_data.as_deref(),
-            Some("\"/games/Morrowind/Data Files\"")
+            Some("/games/Morrowind/Data Files")
         );
 
         let _ = std::fs::remove_dir_all(&dir);
