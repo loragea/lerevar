@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use super::official_files::is_official_game_file;
 use super::paths::package_abs_path;
 use super::types::{LoadOrder, NerevarManifest, ResolvedOpenMwConfig};
+use crate::morrowind_locate::find_file_ignoring_case;
 use crate::openmw_ini_importer::{
     is_archive_file, quote_data_path, sort_content_plugins, PluginIndex,
 };
@@ -56,7 +57,7 @@ pub fn resolve_load_order(
         .map(|s| PathBuf::from(strip_quotes(s)))
     {
         for esm in DEFAULT_BASE_ESMS {
-            if base_path.join(esm).exists()
+            if find_file_ignoring_case(&base_path, esm).is_some()
                 && !plugin_names
                     .iter()
                     .any(|name| name.eq_ignore_ascii_case(esm))
@@ -329,6 +330,29 @@ mod tests {
             "expected Better Bodies.esp in synced content, got {:?}",
             resolved.content
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Without them the server's list would name no game files, and TES3MP turns away
+    /// every player whose list is longer than its own.
+    #[test]
+    fn game_files_are_found_whatever_their_letter_case() {
+        let dir = std::env::temp_dir().join(format!("nerevar-base-case-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        ensure_instance_data_layout(&dir).unwrap();
+        let base = dir.join("Base Data");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("morrowind.esm"), b"TES3").unwrap();
+
+        let load_order = LoadOrder {
+            version: LOAD_ORDER_VERSION,
+            base_game_data: Some(base.to_string_lossy().to_string()),
+            content_order: Some(vec!["Morrowind.esm".into()]),
+            entries: vec![],
+        };
+        let resolved = resolve_load_order(&dir, &load_order).unwrap();
+        assert_eq!(resolved.content, ["Morrowind.esm"]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
