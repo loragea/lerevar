@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use super::importer::{
     append_present_base_archives, apply_morrowind_ini_import, build_default_morrowind_ini,
     cfg_to_string, first_data_path, load_cfg_file, parse_cfg_contents, quote_data_path,
-    resolve_morrowind_ini, ImportOptions, IniEncoding, MultiStrMap,
+    resolve_morrowind_ini, unquote_data_path, ImportOptions, IniEncoding, MultiStrMap,
 };
 use super::settings_merge::{merge_settings_overlay, merge_user_session_changes};
 
@@ -365,7 +365,7 @@ pub fn read_nerevar_base_data_path() -> Option<String> {
         return None;
     }
     let cfg = load_cfg_file(&paths.nerevar).ok()?;
-    cfg.get("data").and_then(|values| values.first().cloned())
+    first_data_path(&cfg).map(|path| path.to_string_lossy().into_owned())
 }
 
 pub fn read_first_global_data_path() -> Option<String> {
@@ -375,7 +375,7 @@ pub fn read_first_global_data_path() -> Option<String> {
             return None;
         }
         let cfg = load_cfg_file(&path).ok()?;
-        cfg.get("data").and_then(|values| values.first().cloned())
+        first_data_path(&cfg).map(|path| path.to_string_lossy().into_owned())
     })
 }
 
@@ -457,8 +457,8 @@ fn merge_launch_overlay(mut base: MultiStrMap, launch: MultiStrMap) -> MultiStrM
 
 #[cfg(windows)]
 fn normalize_data_path(path: &str) -> String {
-    path.trim()
-        .trim_matches('"')
+    unquote_data_path(path)
+        .to_string_lossy()
         .replace('/', "\\")
         .to_lowercase()
 }
@@ -466,9 +466,9 @@ fn normalize_data_path(path: &str) -> String {
 #[cfg(not(windows))]
 fn normalize_data_path(path: &str) -> String {
     // Unix filesystems are case-sensitive and use '/' separators, so preserve
-    // case and separators; only strip surrounding whitespace and quotes. A
-    // false non-match merely yields a harmless duplicate `data=` line.
-    path.trim().trim_matches('"').to_string()
+    // case and separators. A false non-match merely yields a harmless
+    // duplicate `data=` line.
+    unquote_data_path(path).to_string_lossy().into_owned()
 }
 
 fn data_paths_equal(left: &str, right: &str) -> bool {
@@ -609,6 +609,32 @@ mod tests {
             .get("fallback-archive")
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The host names the instance's folder and its packages, so a name the game reads
+    /// back differently would point it at another folder. The expected lines follow the
+    /// game's own reader, `Files::MaybeQuotedPath` in OpenMW.
+    #[test]
+    fn a_folder_name_with_special_characters_reaches_the_game_whole() {
+        for (folder, line) in [
+            ("/home/p/..#x/data/Mod", "data=/home/p/..#x/data/Mod"),
+            ("/home/p/R&D/Mod", "data=/home/p/R&D/Mod"),
+            (
+                "/home/p/Bits & Bobs #2",
+                "data=\"/home/p/Bits && Bobs #2\"",
+            ),
+            (
+                "/home/p/data/&.&.\" x",
+                "data=\"/home/p/data/&&.&&.&\" x\"",
+            ),
+        ] {
+            let launch = format!("data={}\n", quote_data_path(Path::new(folder)));
+            let composed = compose_active_openmw_cfg("data=/home/p/Morrowind\n", &launch);
+            assert!(composed.lines().any(|l| l == line), "{composed}");
+
+            let read_back = first_data_path(&parse_cfg_contents(line));
+            assert_eq!(read_back.as_deref(), Some(Path::new(folder)));
+        }
     }
 
     #[test]

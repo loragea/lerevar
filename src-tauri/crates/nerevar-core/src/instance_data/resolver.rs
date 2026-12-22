@@ -5,7 +5,7 @@ use super::official_files::is_official_game_file;
 use super::paths::package_abs_path;
 use super::types::{LoadOrder, NerevarManifest, ResolvedOpenMwConfig};
 use crate::openmw_ini_importer::{
-    is_archive_file, quote_data_path, sort_content_plugins, PluginIndex,
+    is_archive_file, quote_data_path, sort_content_plugins, unquote_data_path, PluginIndex,
 };
 
 const DEFAULT_BASE_ESMS: &[&str] = &["Morrowind.esm", "Tribunal.esm", "Bloodmoon.esm"];
@@ -109,7 +109,7 @@ pub fn resolve_synced_load_order(
     let data_paths: Vec<PathBuf> = local
         .data_paths
         .iter()
-        .map(|p| PathBuf::from(strip_quotes(p)))
+        .map(|p| unquote_data_path(p))
         .collect();
 
     let index = PluginIndex::build(&data_paths);
@@ -500,6 +500,16 @@ mod tests {
         let resolved = resolve_synced_load_order(&dir, &archive_load_order(None), &manifest).unwrap();
         assert_eq!(resolved.content, vec!["Foo.esp".to_string()]);
         assert_eq!(resolved.archives, vec!["Foo.bsa".to_string(), "Bar.bsa".to_string()]);
+
+        // The same from a folder whose name the config has to escape: every later reader
+        // of the paths still finds the plugin there.
+        std::fs::rename(dir.join("Foo"), dir.join("Bits & Bobs")).unwrap();
+        let mut order = archive_load_order(None);
+        order.entries[1].relative_dir = "Bits & Bobs".into();
+        let resolved = resolve_synced_load_order(&dir, &order, &manifest).unwrap();
+        assert_eq!(resolved.content, vec!["Foo.esp".to_string()]);
+        let required = crate::instance_setup::build_required_data_files(&resolved, &dir).unwrap();
+        assert_eq!(required.last().unwrap().file, "Foo.esp");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

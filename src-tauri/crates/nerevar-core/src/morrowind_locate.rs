@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::openmw_ini_importer::{parse_cfg_contents, resolve_global_openmw_cfg_path};
+use crate::openmw_ini_importer::{
+    parse_cfg_contents, resolve_global_openmw_cfg_path, unquote_data_path,
+};
 
 /// The file whose presence makes a directory a Morrowind `Data Files`.
 pub const MORROWIND_ESM: &str = "Morrowind.esm";
@@ -111,28 +113,14 @@ pub fn is_morrowind_data_files(path: &Path) -> bool {
     path.join(MORROWIND_ESM).is_file()
 }
 
-/// The `data=` entries of an OpenMW cfg, in file order and unquoted.
-///
-/// OpenMW quotes a path containing spaces (see
-/// `openmw_ini_importer::quote_data_path`, which writes them the same way), so
-/// the surrounding quotes come off here.
+/// The folders the `data=` entries of an OpenMW cfg name, in file order.
 pub fn data_paths_in_openmw_cfg(contents: &str) -> Vec<PathBuf> {
     let cfg = parse_cfg_contents(contents);
     let Some(values) = cfg.get("data") else {
         return Vec::new();
     };
 
-    values
-        .iter()
-        .map(|value| {
-            let trimmed = value.trim();
-            let unquoted = trimmed
-                .strip_prefix('"')
-                .and_then(|rest| rest.strip_suffix('"'))
-                .unwrap_or(trimmed);
-            PathBuf::from(unquoted)
-        })
-        .collect()
+    values.iter().map(|value| unquote_data_path(value)).collect()
 }
 
 /// The `data=` directories of the player's own global `openmw.cfg`, if they

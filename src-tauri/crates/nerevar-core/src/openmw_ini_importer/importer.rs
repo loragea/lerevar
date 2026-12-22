@@ -195,12 +195,14 @@ pub fn load_ini_file(path: &Path, encoding: IniEncoding) -> Result<MultiStrMap, 
     Ok(map)
 }
 
+/// Reads an `openmw.cfg` as the game does: a `#` starts a comment only at the start of
+/// a line, and belongs to the value anywhere else.
 pub fn parse_cfg_contents(contents: &str) -> MultiStrMap {
     let mut map: MultiStrMap = BTreeMap::new();
 
     for line in contents.lines() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
@@ -320,12 +322,9 @@ pub(super) fn append_present_base_archives(archives: &mut Vec<String>, data_dir:
     }
 }
 
-/// The first `data=` entry of an OpenMW config, with surrounding quotes removed.
+/// The folder the first `data=` entry of an OpenMW config names.
 pub(super) fn first_data_path(cfg: &MultiStrMap) -> Option<PathBuf> {
-    let first = cfg.get("data")?.first()?;
-    let mut paths = Vec::new();
-    add_paths(&mut paths, std::slice::from_ref(first));
-    paths.pop()
+    cfg.get("data")?.first().map(|value| unquote_data_path(value))
 }
 
 fn import_game_files(
@@ -452,14 +451,7 @@ fn find_string_ci(haystack: &[String], needle: &str) -> Option<usize> {
 }
 
 fn add_paths(output: &mut Vec<PathBuf>, input: &[String]) {
-    for path in input {
-        let trimmed = path.trim();
-        let unquoted = trimmed
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .unwrap_or(trimmed);
-        output.push(PathBuf::from(unquoted));
-    }
+    output.extend(input.iter().map(|value| unquote_data_path(value)));
 }
 
 fn last_write_time(path: &Path) -> Option<SystemTime> {
@@ -481,13 +473,34 @@ pub fn write_to_file(writer: &mut impl Write, cfg: &MultiStrMap) -> std::io::Res
     Ok(())
 }
 
+/// `path` as the value of a `data=` line. The game takes a value that does not start with
+/// a quote as it stands. In a quoted one, `&` makes the next character literal, so a `&` or
+/// `"` left bare there would have the game open another folder.
 pub fn quote_data_path(path: &Path) -> String {
     let native = path.to_string_lossy();
-    if native.contains(' ') {
-        format!("\"{native}\"")
+    if native.contains(|c: char| c.is_whitespace() || c == '"') {
+        format!("\"{}\"", native.replace('&', "&&").replace('"', "&\""))
     } else {
         native.into_owned()
     }
+}
+
+/// The folder a `data=` value names to the game: the reverse of [`quote_data_path`].
+pub fn unquote_data_path(value: &str) -> PathBuf {
+    let value = value.trim();
+    let Some(quoted) = value.strip_prefix('"') else {
+        return PathBuf::from(value);
+    };
+    let mut path = String::new();
+    let mut chars = quoted.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '&' => path.extend(chars.next()),
+            _ => path.push(c),
+        }
+    }
+    PathBuf::from(path)
 }
 
 /// Find a plugin file under one or more `data=` paths (searches subdirectories).
