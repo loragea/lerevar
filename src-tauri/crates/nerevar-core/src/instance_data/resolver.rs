@@ -5,7 +5,7 @@ use super::official_files::is_official_game_file;
 use super::paths::package_abs_path;
 use super::types::{LoadOrder, NerevarManifest, ResolvedOpenMwConfig};
 use crate::openmw_ini_importer::{
-    is_archive_file, quote_data_path, sort_content_plugins, PluginIndex,
+    is_archive_file, quote_data_path, sort_content_plugins, unquote_data_path, PluginIndex,
 };
 
 const DEFAULT_BASE_ESMS: &[&str] = &["Morrowind.esm", "Tribunal.esm", "Bloodmoon.esm"];
@@ -109,7 +109,7 @@ pub fn resolve_synced_load_order(
     let data_paths: Vec<PathBuf> = local
         .data_paths
         .iter()
-        .map(|p| PathBuf::from(strip_quotes(p)))
+        .map(|p| unquote_data_path(p))
         .collect();
 
     let index = PluginIndex::build(&data_paths);

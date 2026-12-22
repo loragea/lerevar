@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crc32fast::Hasher;
 
 use crate::data::{RequiredDataFileEntry, ResolvedOpenMwConfig};
-use crate::openmw_ini_importer::{is_archive_file, PluginIndex};
+use crate::openmw_ini_importer::{is_archive_file, unquote_data_path, PluginIndex};
 
 const REQUIRED_DATA_FILES: &str = "requiredDataFiles.json";
 const SERVER_DATA_SUBDIR: &str = "server/data";
@@ -244,19 +244,7 @@ fn find_server_data_dir(dir: &Path, max_depth: u32) -> Option<PathBuf> {
 }
 
 fn parse_data_paths(data_paths: &[String]) -> Vec<PathBuf> {
-    data_paths
-        .iter()
-        .map(|p| PathBuf::from(strip_quotes(p)))
-        .collect()
-}
-
-fn strip_quotes(path: &str) -> String {
-    let trimmed = path.trim();
-    trimmed
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(trimmed)
-        .to_string()
+    data_paths.iter().map(|p| unquote_data_path(p)).collect()
 }
 
 /// OpenMW resolves plugins from later `data=` paths first (same as Tes3MpPluginHelper).
