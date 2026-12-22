@@ -169,7 +169,12 @@ instance. See [the README](../README.md#trusted-runtime-sources).
 
 **Morrowind.** Nerevar needs a legitimate copy of Morrowind — from Steam, GOG,
 or a disc — and asks for the path to its `Data Files` directory during setup.
-It never downloads or redistributes game data.
+It never downloads or redistributes game data. Most servers also need the two
+expansions, Tribunal and Bloodmoon, which the Game of the Year Edition sold on
+Steam and GOG includes. Nerevar compares your copy with what a server needs when
+you join and at every sync. When a file is missing, or is an edition the server
+does not accept, it says so before it downloads anything, and lets you choose
+another copy of the game.
 
 **Mods.** Mods come from the server you join, from that server's operator, and
 only for servers you choose to sync with. Read the mod-redistribution notice in

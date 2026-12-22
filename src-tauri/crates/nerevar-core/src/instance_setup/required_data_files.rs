@@ -18,7 +18,7 @@ const SERVER_DATA_SUBDIR: &str = "server/data";
 /// every entry by one and rejects every client on a 0.48+ runtime with
 /// "Bloodmoon.esm is past the number of plugins used by the server". Only a
 /// real game client can surface that, which is what found it (2026-07-30).
-const BUILTIN_OMWSCRIPTS: &str = "builtin.omwscripts";
+pub(crate) const BUILTIN_OMWSCRIPTS: &str = "builtin.omwscripts";
 
 /// First OpenMW release that auto-loads `BUILTIN_OMWSCRIPTS`.
 const BUILTIN_OMWSCRIPTS_SINCE: (u32, u32) = (0, 48);
@@ -255,11 +255,12 @@ fn resolve_plugin_path(index: &PluginIndex, plugin: &str) -> Result<PathBuf, Str
         .ok_or_else(|| format!("Plugin not found on disk: {plugin}"))
 }
 
-fn file_crc32_hex(path: &Path) -> Result<String, String> {
+/// A file's CRC32 as `requiredDataFiles.json` writes it, e.g. `0x7B6AF5B9`.
+pub(crate) fn file_crc32_hex(path: &Path) -> Result<String, String> {
     let mut file = File::open(path)
         .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
     let mut hasher = Hasher::new();
-    let mut buffer = [0u8; 8192];
+    let mut buffer = [0u8; 65536];
     loop {
         let read = file
             .read(&mut buffer)

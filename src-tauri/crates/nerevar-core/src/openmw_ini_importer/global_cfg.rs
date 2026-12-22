@@ -14,6 +14,10 @@ pub const OPENMW_NEREVAR_CFG: &str = "openmw.nerevar.cfg";
 pub const OPENMW_SETTINGS: &str = "settings.cfg";
 pub const OPENMW_SETTINGS_BACKUP: &str = "settings.backup.cfg";
 
+/// First line of the `openmw.cfg` Nerevar puts in place while TES3MP runs.
+const COMPOSED_CFG_HEADER: &str =
+    "# Nerevar active OpenMW config (managed during TES3MP launch)";
+
 #[derive(Debug, Clone)]
 pub struct OpenMwGlobalPaths {
     pub dir: PathBuf,
@@ -91,18 +95,26 @@ pub fn validate_nerevar_openmw_scaffold() -> Result<bool, String> {
 }
 
 pub fn setup_nerevar_openmw_scaffold(morrowind_data_files: &Path) -> Result<(), String> {
-    let paths = resolve_openmw_global_paths()?;
+    setup_scaffold_at(&resolve_openmw_global_paths()?, morrowind_data_files)
+}
+
+fn setup_scaffold_at(
+    paths: &OpenMwGlobalPaths,
+    morrowind_data_files: &Path,
+) -> Result<(), String> {
     fs::create_dir_all(&paths.dir)
         .map_err(|e| format!("Failed to create {}: {e}", paths.dir.display()))?;
 
-    if !morrowind_data_files.join("Morrowind.esm").is_file() {
+    if !crate::morrowind_locate::is_morrowind_data_files(morrowind_data_files) {
         return Err(format!(
             "Morrowind.esm not found in {}",
             morrowind_data_files.display()
         ));
     }
 
-    if paths.active.is_file() {
+    // While TES3MP runs, the active file is Nerevar's own and the backup holds
+    // the player's: copying one over the other would lose theirs for good.
+    if paths.active.is_file() && !is_composed_cfg(&paths.active) {
         fs::copy(&paths.active, &paths.backup).map_err(|e| {
             format!(
                 "Failed to back up {} to {}: {e}",
@@ -135,6 +147,12 @@ pub fn setup_nerevar_openmw_scaffold(morrowind_data_files: &Path) -> Result<(), 
         },
         morrowind_data_files,
     )
+}
+
+/// Whether `path` is the config Nerevar composes for a running client, rather
+/// than one of the player's own.
+fn is_composed_cfg(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|contents| contents.starts_with(COMPOSED_CFG_HEADER))
 }
 
 pub fn begin_global_openmw_launch(
@@ -391,7 +409,7 @@ fn compose_active_openmw_cfg(nerevar_base: &str, launch_overlay: &str) -> String
     }
     let merged = merge_launch_overlay(base, launch);
 
-    let mut out = String::from("# Nerevar active OpenMW config (managed during TES3MP launch)\n");
+    let mut out = format!("{COMPOSED_CFG_HEADER}\n");
     out.push_str(&cfg_to_string(&merged));
     out
 }
@@ -593,6 +611,44 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    /// Choosing another Morrowind folder while TES3MP runs: the active file is
+    /// then Nerevar's, and the player's own lives only in the backup.
+    #[test]
+    fn setup_backs_up_the_players_cfg_but_never_a_composed_one() {
+        let dir = std::env::temp_dir().join(format!("nerevar-setup-backup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let data_files = dir.join("Data Files");
+        fs::create_dir_all(&data_files).unwrap();
+        fs::write(data_files.join("Morrowind.esm"), b"TES3").unwrap();
+        let paths = OpenMwGlobalPaths {
+            dir: dir.clone(),
+            active: dir.join(OPENMW_CFG),
+            backup: dir.join(OPENMW_BACKUP_CFG),
+            nerevar: dir.join(OPENMW_NEREVAR_CFG),
+            settings_active: dir.join(OPENMW_SETTINGS),
+            settings_backup: dir.join(OPENMW_SETTINGS_BACKUP),
+        };
+
+        fs::write(&paths.active, "content=The player's own.esp\n").unwrap();
+        setup_scaffold_at(&paths, &data_files).unwrap();
+        assert_eq!(
+            fs::read_to_string(&paths.backup).unwrap(),
+            "content=The player's own.esp\n"
+        );
+
+        let composed = compose_active_openmw_cfg("encoding=win1252\n", "content=Mod.esp\n");
+        fs::write(&paths.active, composed).unwrap();
+        setup_scaffold_at(&paths, &data_files).unwrap();
+        assert_eq!(
+            fs::read_to_string(&paths.backup).unwrap(),
+            "content=The player's own.esp\n",
+            "a running client's config must not replace the player's backup"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn archive_compose_dir(name: &str, bsas: &[&str]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("nerevar-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

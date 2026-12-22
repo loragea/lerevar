@@ -4,6 +4,8 @@ use ts_rs::TS;
 use crate::instance_data::ManifestValidationResult;
 use crate::runtime::{RuntimeHint, RuntimeMismatch};
 
+use super::game_files::GameFilesProblem;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -80,6 +82,12 @@ pub struct SyncOutcome {
     /// the installed runtime already satisfies the one it requires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_mismatch: Option<RuntimeMismatch>,
+    /// Why the sync stopped before it downloaded anything: this player's own
+    /// Morrowind files are not what the host's list needs. `validation` is
+    /// then invalid with no issues of its own, so a caller that does not know
+    /// this field still never launches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_files_problem: Option<GameFilesProblem>,
 }
 
 impl SyncOutcome {

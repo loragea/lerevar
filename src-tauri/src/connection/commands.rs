@@ -18,8 +18,9 @@ use crate::process_manager::{
 };
 use crate::reporter::{emit_event, EventSink, TauriEventSink};
 use crate::sync_client::{
-    game_host, refresh_instance_host, resolve_reachable_address, run_instance_sync, sync_if_needed,
-    touch_last_synced, write_synced_client_connection, ResolvedAddress, SyncCoordinator,
+    check_game_files_for_host, game_host, player_game_folder, refresh_instance_host,
+    resolve_reachable_address, run_instance_sync, sync_if_needed, touch_last_synced,
+    write_synced_client_connection, GameFilesProblem, ResolvedAddress, SyncCoordinator,
     SyncOutcome,
 };
 use crate::AppState;
@@ -39,6 +40,25 @@ pub async fn resolve_remote_nerevar_address(
     sync_password: Option<String>,
 ) -> Result<ResolvedAddress, String> {
     resolve_reachable_address(&remote_host, remote_sync_port, sync_password.as_deref()).await
+}
+
+/// Whether this player's own Morrowind files are the ones the host needs, for
+/// the join flow to ask before it downloads anything. `None` means they are.
+///
+/// `remote_host` is the address `resolve_remote_nerevar_address` settled on.
+#[tauri::command]
+pub async fn check_game_files(
+    remote_host: String,
+    remote_sync_port: u16,
+    sync_password: Option<String>,
+) -> Result<Option<GameFilesProblem>, String> {
+    check_game_files_for_host(
+        &remote_host,
+        remote_sync_port,
+        sync_password.as_deref(),
+        player_game_folder().as_deref(),
+    )
+    .await
 }
 
 /// The instance directory a connection with this name would get, for the
@@ -86,6 +106,19 @@ pub async fn add_synced_connection(
     .await?;
     new_connection.remote_host = resolved.host;
     let summary = resolved.summary;
+
+    // Before the runtime download, which is wasted on a player the server is
+    // going to turn away. The page asks too; this is what holds.
+    if let Some(problem) = check_game_files_for_host(
+        &new_connection.remote_host,
+        new_connection.remote_sync_port,
+        Some(new_connection.sync_password.as_str()),
+        player_game_folder().as_deref(),
+    )
+    .await?
+    {
+        return Err(problem.message);
+    }
 
     // Resolved up front rather than after the download: the runtime install
     // reports its progress through it, and the trust list decides whether the
@@ -174,6 +207,7 @@ pub async fn sync_instance_from_remote(
         coordinator.inner().clone(),
         &instance,
         &trusted,
+        player_game_folder().as_deref(),
     )
     .await?;
 
@@ -306,8 +340,13 @@ pub async fn launch_instance_client(
             &instance,
             false,
             &trusted,
+            player_game_folder().as_deref(),
         )
         .await?;
+
+        if let Some(problem) = outcome.game_files_problem {
+            return Err(problem.message);
+        }
 
         if !outcome.validation.valid {
             return Err(format!(

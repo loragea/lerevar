@@ -148,6 +148,20 @@ are never served.
 Base game data lives outside the instance and is named once, in the load order's
 `baseGameData` field.
 
+Your players need their own copy of each of the three `.esm` files that is in
+that folder, and it has to be an edition your server accepts: the English or the
+Russian Game of the Year Edition, or the same files as yours. TES3MP compares
+them when a player connects and closes the connection on a difference. So
+Nerevar makes the comparison first, when a player joins and at every sync. A
+player whose files will not do downloads nothing and is told which file it is
+and what to do about it.
+
+`config.enforceDataFiles = false` in the server's `server/scripts/config.lua`
+switches TES3MP's comparison off. Nerevar then lets in any edition too, but
+still asks for the files themselves, because the game does not start without
+them. Restart the daemon after changing it, so that both the server and the
+manifest follow.
+
 ### 4. The Nerevar config file
 
 `/etc/nerevar/config.json`, the service-account default the daemon looks for

@@ -1,4 +1,6 @@
 import type {
+  GameFilesProblem,
+  GameFilesProblemEvent,
   InstanceSyncStatus,
   RuntimeMismatch,
   SyncOutcome,
@@ -27,6 +29,10 @@ export function useInstanceSync(instanceId: string) {
   // whether the sync was started from the Sync button or by a launch.
   const [runtimeMismatch, setRuntimeMismatch] =
     useState<RuntimeMismatch | null>(null);
+  // Why the last sync stopped before it downloaded anything, when that was the
+  // player's own Morrowind files. Also from core's event, for the same reason.
+  const [gameFilesProblem, setGameFilesProblem] =
+    useState<GameFilesProblem | null>(null);
 
   const refreshResumeStatus = useCallback(async () => {
     if (!instanceId) {
@@ -59,9 +65,26 @@ export function useInstanceSync(instanceId: string) {
   }, [instanceId]);
 
   useEffect(() => {
+    const unlisten = listen<GameFilesProblemEvent>(
+      "game-files-problem",
+      (event) => {
+        if (event.payload.instanceId !== instanceId) return;
+        setGameFilesProblem(event.payload.problem);
+      },
+    );
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
+  }, [instanceId]);
+
+  useEffect(() => {
     const unlisten = listen<SyncProgressEvent>("sync-progress", (event) => {
       if (event.payload.instanceId !== instanceId) return;
       setProgress(event.payload);
+      // Every sync starts in this phase and checks the files again.
+      if (event.payload.phase === "checkingUpdates") {
+        setGameFilesProblem(null);
+      }
       setSyncing(!TERMINAL_SYNC_PHASES.has(event.payload.phase));
       if (TERMINAL_SYNC_PHASES.has(event.payload.phase)) {
         void refreshResumeStatus();
@@ -80,6 +103,7 @@ export function useInstanceSync(instanceId: string) {
     setSyncing(true);
     setLastOutcome(null);
     setRuntimeMismatch(null);
+    setGameFilesProblem(null);
     setProgress(null);
     try {
       const outcome = await invoke<SyncOutcome>("sync_instance_from_remote", {
@@ -87,7 +111,12 @@ export function useInstanceSync(instanceId: string) {
       });
       setLastOutcome(outcome);
       setRuntimeMismatch(outcome.runtimeMismatch ?? null);
-      if (!outcome.validation.valid) {
+      setGameFilesProblem(outcome.gameFilesProblem ?? null);
+      if (outcome.gameFilesProblem) {
+        toast.error(
+          "Nothing was downloaded: a game file is missing or does not match",
+        );
+      } else if (!outcome.validation.valid) {
         toast.error(
           `Sync finished with ${outcome.validation.issues.length} validation issue(s)`,
         );
@@ -125,6 +154,7 @@ export function useInstanceSync(instanceId: string) {
     resumeStatus,
     lastOutcome,
     runtimeMismatch,
+    gameFilesProblem,
     clearRuntimeMismatch: useCallback(() => setRuntimeMismatch(null), []),
     refreshResumeStatus,
     startSync,

@@ -108,6 +108,7 @@ impl Player {
             &instance,
             false,
             &TrustedRuntimeRepos::builtin_only(),
+            None,
         )
         .await
         .err()

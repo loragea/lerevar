@@ -110,7 +110,27 @@ where
 /// True when `path` holds `Morrowind.esm` — the one test that separates a
 /// Morrowind installation from any other directory.
 pub fn is_morrowind_data_files(path: &Path) -> bool {
-    path.join(MORROWIND_ESM).is_file()
+    find_file_ignoring_case(path, MORROWIND_ESM).is_some()
+}
+
+/// The file directly inside `dir` whose name is `name`, ignoring ASCII case:
+/// a Linux install may hold `morrowind.esm`, which OpenMW loads all the same.
+///
+/// `name` is only ever compared with the names the directory lists, never
+/// made part of a path. One with a separator or `..` in it therefore finds
+/// nothing, which makes this safe for a name that a host sent.
+pub fn find_file_ignoring_case(dir: &Path, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|found| found.eq_ignore_ascii_case(name))
+        })
+        .map(|entry| entry.path())
+        .find(|path| path.is_file())
 }
 
 /// The folders the `data=` entries of an OpenMW cfg name, in file order.
@@ -279,6 +299,33 @@ mod tests {
                 source: MorrowindCandidateSource::SteamLibrary,
             }]
         );
+    }
+
+    #[test]
+    fn the_esm_is_found_whatever_its_letter_case() {
+        let scratch = scratch("case");
+        std::fs::write(scratch.0.join("morrowind.ESM"), b"esm").unwrap();
+
+        assert!(is_morrowind_data_files(&scratch.0));
+    }
+
+    #[test]
+    fn a_name_that_is_a_path_finds_nothing() {
+        let scratch = scratch("traversal");
+        let data_files = install(&scratch.0, "Data Files");
+        std::fs::create_dir_all(data_files.join("sub")).unwrap();
+        std::fs::write(data_files.join("sub/nested.esm"), b"esm").unwrap();
+        std::fs::write(scratch.0.join("outside.esm"), b"esm").unwrap();
+        let absolute = scratch.0.join("outside.esm");
+
+        for name in [
+            "../outside.esm",
+            "sub/nested.esm",
+            "./Morrowind.esm",
+            absolute.to_str().unwrap(),
+        ] {
+            assert_eq!(find_file_ignoring_case(&data_files, name), None, "{name}");
+        }
     }
 
     #[test]

@@ -13,7 +13,8 @@ pub use required_data_files::{
 // modules already know how to find; it reuses their finders rather than
 // growing a second set that could drift from them.
 pub(crate) use required_data_files::{
-    find_tes3mp_server_data_dir, openmw_runtime_version, parse_openmw_version,
+    file_crc32_hex, find_tes3mp_server_data_dir, openmw_runtime_version, parse_openmw_version,
+    BUILTIN_OMWSCRIPTS,
 };
 pub(crate) use server_cfg::{find_client_defaults_cfg, find_server_defaults_cfg};
 pub use server_cfg::{
