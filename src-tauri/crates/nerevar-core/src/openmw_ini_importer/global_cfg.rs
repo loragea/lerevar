@@ -105,7 +105,7 @@ fn setup_scaffold_at(
     fs::create_dir_all(&paths.dir)
         .map_err(|e| format!("Failed to create {}: {e}", paths.dir.display()))?;
 
-    if !morrowind_data_files.join("Morrowind.esm").is_file() {
+    if !crate::morrowind_locate::is_morrowind_data_files(morrowind_data_files) {
         return Err(format!(
             "Morrowind.esm not found in {}",
             morrowind_data_files.display()
