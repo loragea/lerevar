@@ -32,6 +32,10 @@ pub fn apply_openmw_cfg_override_lines(cfg: &mut MultiStrMap, lines: &[String]) 
             continue;
         }
         let value = value.trim().to_string();
+        if value.contains(char::is_control) {
+            log::warn!("Leaving out the instance's openmw.cfg line {line:?}: it has a control character in it");
+            continue;
+        }
         if key == "encoding" {
             // The game takes one, and the launch config already has a default.
             cfg.insert(key.to_string(), vec![value]);
@@ -71,6 +75,16 @@ mod tests {
         let mut cfg = MultiStrMap::from([("encoding".into(), vec!["win1252".into()])]);
         apply_openmw_cfg_override_lines(&mut cfg, &["encoding=win1251".into()]);
         assert_eq!(cfg["encoding"], ["win1251"]);
+    }
+
+    #[test]
+    fn a_line_with_a_control_character_is_left_out() {
+        let mut cfg = MultiStrMap::new();
+        apply_openmw_cfg_override_lines(
+            &mut cfg,
+            &["fallback=A,\t1".into(), "fallback=B\u{1a}".into(), "fallback=C".into()],
+        );
+        assert_eq!(cfg["fallback"], ["C"]);
     }
 
     #[test]

@@ -500,6 +500,16 @@ mod tests {
         let resolved = resolve_synced_load_order(&dir, &archive_load_order(None), &manifest).unwrap();
         assert_eq!(resolved.content, vec!["Foo.esp".to_string()]);
         assert_eq!(resolved.archives, vec!["Foo.bsa".to_string(), "Bar.bsa".to_string()]);
+
+        // The same from a folder whose name the config has to escape: every later reader
+        // of the paths still finds the plugin there.
+        std::fs::rename(dir.join("Foo"), dir.join("Bits & Bobs")).unwrap();
+        let mut order = archive_load_order(None);
+        order.entries[1].relative_dir = "Bits & Bobs".into();
+        let resolved = resolve_synced_load_order(&dir, &order, &manifest).unwrap();
+        assert_eq!(resolved.content, vec!["Foo.esp".to_string()]);
+        let required = crate::instance_setup::build_required_data_files(&resolved, &dir).unwrap();
+        assert_eq!(required.last().unwrap().file, "Foo.esp");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

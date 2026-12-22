@@ -12,10 +12,10 @@ use std::collections::BTreeMap;
 
 type Sections = BTreeMap<String, BTreeMap<String, String>>;
 
-/// The settings that name something outside the game's own data, which a host may not
-/// choose for a player: the two prefixes are folders the game writes debug files to, and
-/// OpenMW before 0.49 loads a library by the name of the screenshot format. Every other
-/// setting, up to OpenMW 0.52, is a number, a switch, or a name within the game.
+/// The settings by which a host could reach a player's files: the two prefixes are
+/// folders the game writes debug files to, and OpenMW before 0.49 loads a library by the
+/// name of the screenshot format. Every other setting, up to OpenMW 0.52, is a number, a
+/// switch, a name within the game, or the name of a sound device.
 const PLAYERS_OWN_SETTINGS: &[(&str, &str)] = &[
     ("General", "screenshot format"),
     ("Navigator", "nav mesh path prefix"),
@@ -164,6 +164,23 @@ mod tests {
             assert!(!merged.contains("theirs"), "{overlay:?} gave {merged}");
             assert!(merged.contains("nav mesh path prefix = mine"), "{merged}");
         }
+    }
+
+    #[test]
+    fn a_host_cannot_set_what_reaches_a_players_files() {
+        for (section, key) in PLAYERS_OWN_SETTINGS {
+            let overlay = format!("[{section}]\n{key} = theirs\n");
+            let shouted = overlay.to_uppercase();
+            for overlay in [overlay, shouted] {
+                let merged = merge_settings_overlay("", &overlay).to_lowercase();
+                assert!(!merged.contains("theirs"), "{overlay:?} gave {merged}");
+            }
+        }
+        assert_eq!(PLAYERS_OWN_SETTINGS.len(), 3);
+
+        // A Ctrl-Z, where Windows ends the file.
+        let merged = merge_settings_overlay("", "[GUI]\nsubtitles = true\u{1a}\n");
+        assert!(!merged.contains("subtitles"), "{merged}");
     }
 
     #[test]

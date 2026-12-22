@@ -146,19 +146,20 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let hostile = "x\nuser-data=/somewhere".to_string();
+        // The last is a Ctrl-Z, where Windows ends the file.
+        for hostile in ["x\nuser-data=/somewhere", "x\ruser-data=/somewhere", "x\u{1a}"] {
+            let mut in_content = sample_resolved();
+            in_content.content.push(hostile.into());
+            let mut in_data = sample_resolved();
+            in_data.data_paths.push(hostile.into());
 
-        let mut in_content = sample_resolved();
-        in_content.content.push(hostile.clone());
-        let mut in_data = sample_resolved();
-        in_data.data_paths.push(hostile.clone());
-
-        for resolved in [in_content, in_data] {
-            assert!(write_ephemeral_openmw_cfg(&dir, &resolved, &[]).is_err());
-            assert!(!launch_cfg_path(&dir).exists());
+            for resolved in [in_content, in_data] {
+                assert!(write_ephemeral_openmw_cfg(&dir, &resolved, &[]).is_err());
+                assert!(!launch_cfg_path(&dir).exists());
+            }
         }
 
-        let line = format!("fallback={hostile}");
+        let line = "fallback=x\nuser-data=/somewhere".to_string();
         write_ephemeral_openmw_cfg(&dir, &sample_resolved(), &[line]).unwrap();
         let contents = std::fs::read_to_string(launch_cfg_path(&dir)).unwrap();
         assert!(!contents.contains("user-data"), "{contents}");
