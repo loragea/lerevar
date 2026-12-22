@@ -2,6 +2,7 @@ use reqwest::Client;
 
 use crate::instance_data::{strip_official_game_files, NerevarManifest};
 use crate::sync_auth::SYNC_PASSWORD_HEADER;
+use crate::sync_paths::refuse_escaping_paths;
 
 use super::host_address::{base_url, is_url_host};
 use super::types::RemoteManifestSummary;
@@ -210,6 +211,8 @@ pub async fn fetch_full_manifest(
         .json::<NerevarManifest>()
         .await
         .map_err(|e| format!("Invalid manifest response: {e}"))?;
+    // Every caller writes to and deletes from the folders this manifest names.
+    refuse_escaping_paths(&manifest)?;
     // A host never lists official game data; one built before that rule, or
     // a hostile one, might. Every caller downloads, persists and validates
     // against this manifest, so dropping the files here means they are never

@@ -16,9 +16,9 @@ pub fn apply_manifest_to_load_order(
         .ok()
         .and_then(|lo| lo.base_game_data)
         .filter(|p| !p.trim().is_empty());
-    let base_game_data = existing_base
-        .or_else(read_first_global_data_path)
-        .or(manifest.base_game_data.clone());
+    // Never the manifest's: that is a folder on the host's disk, and reading a path a
+    // host chose can reach a network share.
+    let base_game_data = existing_base.or_else(read_first_global_data_path);
 
     let load_order = LoadOrder {
         version: LOAD_ORDER_VERSION,
@@ -41,4 +41,31 @@ pub fn apply_manifest_to_load_order(
 
     save_load_order(data_dir, &load_order)?;
     Ok(load_order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hosts_own_game_folder_is_never_taken_over() {
+        let data_dir = std::env::temp_dir().join(format!("nerevar-apply-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let manifest: NerevarManifest = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "instanceId": "x",
+            "instanceName": "x",
+            "generatedAt": "now",
+            "baseGameData": "//host.example/share",
+            "packages": [],
+            "resolved": { "encoding": "win1252", "dataPaths": [], "content": [] },
+            "totalDownloadBytes": 0
+        }))
+        .unwrap();
+
+        let order = apply_manifest_to_load_order(&data_dir, &manifest).unwrap();
+
+        assert_ne!(order.base_game_data.as_deref(), Some("//host.example/share"));
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
 }
