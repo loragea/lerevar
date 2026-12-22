@@ -320,6 +320,10 @@ The fields:
 - `openmwSettingsCfgOverrides`: raw `settings.cfg` text appended after
   `openmwSettings`, e.g. `"[Cells]\nviewing distance = 7168"`.
 
+A player's client leaves out three `settings.cfg` settings, which name things
+on the player's own disk: `screenshot format` in `[General]`, and `nav mesh path
+prefix` and `recast mesh path prefix` in `[Navigator]`.
+
 The manifest carries the whole file, so players receive changes on their next
 sync. Their client applies the OpenMW settings only while TES3MP runs and puts
 their own `openmw.cfg` and `settings.cfg` back afterwards. The TES3MP server
