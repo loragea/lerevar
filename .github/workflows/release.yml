@@ -97,10 +97,13 @@ jobs:
       - name: Build the desktop bundles
         run: pnpm tauri build
 
+      # Release files are collected in release-assets/, never in dist/, which is
+      # where the web build puts the app's own pages.
+
       # The daemon package: nerevar-host + nerevar-cli under /usr/bin, the
       # systemd unit (disabled), /etc/nerevar, and the operator guide.
       - name: Build the nerevar-host deb
-        run: packaging/build-host-deb.sh --out-dir "$GITHUB_WORKSPACE/dist"
+        run: packaging/build-host-deb.sh --out-dir "$GITHUB_WORKSPACE/release-assets"
 
       # A plain tarball for anyone not on a deb/rpm/Arch distro, or installing
       # into a container image.
@@ -119,22 +122,22 @@ jobs:
           strip --strip-unneeded "$stage/nerevar-host" "$stage/nerevar-cli"
           cp docs/headless-hosting.md LICENSE "$stage/"
           cp packaging/systemd/nerevar-host.service "$stage/"
-          mkdir -p dist
-          tar -czf "dist/${stage}.tar.gz" "$stage"
+          mkdir -p release-assets
+          tar -czf "release-assets/${stage}.tar.gz" "$stage"
 
       - name: Collect the desktop bundles
         run: |
           set -euo pipefail
-          mkdir -p dist
+          mkdir -p release-assets
           find src-tauri/target/release/bundle \
             -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
-            -exec cp {} dist/ \;
-          ls -l dist
+            -exec cp {} release-assets/ \;
+          ls -l release-assets
 
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: dist/*
+          path: release-assets/*
           if-no-files-found: error
 
   windows:
@@ -164,16 +167,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
+          mkdir -p release-assets
           find src-tauri/target/release/bundle \
             -type f \( -name '*.msi' -o -name '*-setup.exe' \) \
-            -exec cp {} dist/ \;
-          ls -l dist
+            -exec cp {} release-assets/ \;
+          ls -l release-assets
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/*
+          path: release-assets/*
           if-no-files-found: error
 
   release:
@@ -188,9 +191,16 @@ jobs:
       - name: Flatten and checksum
         run: |
           set -euo pipefail
-          mkdir -p dist
-          find artifacts -type f -exec cp {} dist/ \;
-          cd dist
+          mkdir -p release-assets
+          find artifacts -type f -exec cp {} release-assets/ \;
+          cd release-assets
+          # Players download from this list, so it holds packages and nothing else.
+          stray=$(find . -type f ! -name '*.deb' ! -name '*.rpm' ! -name '*.AppImage' \
+            ! -name '*.msi' ! -name '*-setup.exe' ! -name '*-linux-x86_64.tar.gz')
+          if [ -n "$stray" ]; then
+            echo "::error::Not release files:" $stray
+            exit 1
+          fi
           sha256sum -- * >sha256sums.txt
           cat sha256sums.txt
 
@@ -211,4 +221,4 @@ jobs:
             --title "Nerevar ${GITHUB_REF_NAME}" \
             --generate-notes \
             "${flags[@]}" \
-            dist/*
+            release-assets/*
