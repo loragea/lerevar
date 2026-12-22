@@ -43,6 +43,11 @@
 //! repository before continuing, and without it a requested `--launch` is
 //! refused (exit 1) rather than starting a client the server will not have.
 //!
+//! A host sends its mods and never Morrowind's own files. When the player's
+//! copy lacks one the host's list needs, or has another edition of it, the run
+//! stops with exit 1 before it downloads anything, the runtime included. Core
+//! emits `game-files-problem`, and stderr carries the message the app shows.
+//!
 //! `--launch` does the global `openmw.cfg` swap exactly like the app: it
 //! composes the profile's `openmw.nerevar.cfg` with the instance launch cfg
 //! into the per-user OpenMW config dir (`$XDG_CONFIG_HOME/openmw` on Linux,
@@ -52,9 +57,9 @@
 //! profile.
 //!
 //! Exit codes: 0 sync ok (and, with --launch, the client exited with 0 or was
-//! stopped cleanly on a signal); 1 validation failed, or --launch was asked
-//! for while the host requires a TES3MP version this instance does not have;
-//! 2 error.
+//! stopped cleanly on a signal); 1 validation failed, the player's own
+//! Morrowind files are not what the host needs, or --launch was asked for while
+//! the host requires a TES3MP version this instance does not have; 2 error.
 
 use std::io::Write;
 use std::path::Path;
@@ -66,11 +71,12 @@ use nerevar_core::data::{InstanceConfig, NerevarConfig};
 use nerevar_core::instance_data::{load_manifest, resolve_package_data_dir};
 use nerevar_core::instance_setup::instance_tes3mp_dir;
 use nerevar_core::process_manager::{launch_tes3mp_client, ProcessManager, ProcessRole};
-use nerevar_core::reporter::EventSink;
+use nerevar_core::reporter::{emit_event, EventSink};
 use nerevar_core::runtime::{self, RuntimeMismatch, TargetPlatform, TrustedRuntimeRepos};
 use nerevar_core::sync_client::{
-    refresh_instance_host, sync_if_needed, touch_last_synced, write_synced_client_connection,
-    SyncCoordinator,
+    check_game_files_for_host, instance_game_folder, player_game_folder, refresh_instance_host,
+    sync_if_needed, touch_last_synced, write_synced_client_connection, GameFilesProblem,
+    GameFilesProblemEvent, SyncCoordinator,
 };
 
 use crate::cli::SyncArgs;
@@ -205,6 +211,35 @@ async fn install_runtime(
     Ok(())
 }
 
+/// The check a sync starts with, made before `--install-runtime` downloads a
+/// runtime this player could not use.
+async fn game_files_problem(
+    instance: &InstanceConfig,
+    game_folder: Option<&Path>,
+) -> Result<Option<GameFilesProblem>, String> {
+    let (Some(host), Some(port)) = (&instance.remote_host, instance.remote_sync_port) else {
+        return Ok(None);
+    };
+    let folder = instance_game_folder(game_folder, &resolve_package_data_dir(instance));
+    check_game_files_for_host(
+        host,
+        port,
+        instance.sync_password.as_deref(),
+        folder.as_deref(),
+    )
+    .await
+}
+
+/// The message is the app's own, where a button sits below it. Here a flag
+/// does what that button does.
+fn print_game_files_problem(problem: &GameFilesProblem) {
+    eprintln!(
+        "nerevar-cli sync: {}\n\nTo choose another copy of Morrowind, re-run with --onboard \
+         <its Data Files folder>.",
+        problem.message
+    );
+}
+
 /// What this run does about a host requiring a TES3MP version the instance
 /// does not have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,8 +296,8 @@ async fn wait_for_shutdown_signal() {
     log::info!("Received Ctrl-C");
 }
 
-/// Runs the sync, returning the process exit code: 0 ok, 1 the manifest
-/// validation failed. Every failure is an `Err`, which the caller reports as
+/// Runs the sync, returning the process exit code: 0 ok, 1 the sync ended
+/// without an instance that can be played (see the module docs). Every failure is an `Err`, which the caller reports as
 /// a `sync-error` line and exit 2.
 pub async fn run(args: SyncArgs) -> Result<i32, String> {
     if let Some(data_files) = &args.onboard {
@@ -283,22 +318,45 @@ pub async fn run(args: SyncArgs) -> Result<i32, String> {
     let sink: Arc<dyn EventSink> = Arc::new(JsonLinesSink::new(exit_tx));
     let coordinator = Arc::new(SyncCoordinator::new());
 
-    if args.install_runtime {
-        install_runtime(&instance, &trusted, sink.clone()).await?;
-    }
-
     // The rule the app's join flow applies to a typed address: a bare host
     // that only answers over HTTPS is stored as `https://{host}` from now on.
     if refresh_instance_host(&mut instance).await? {
         persist_synced_instance(&args.config, &mut config, instance.clone())?;
     }
 
-    let outcome =
-        sync_if_needed(sink.clone(), coordinator, &instance, args.force, &trusted).await?;
+    let game_folder = player_game_folder();
+    if args.install_runtime {
+        if let Some(problem) = game_files_problem(&instance, game_folder.as_deref()).await? {
+            print_game_files_problem(&problem);
+            emit_event(
+                &*sink,
+                "game-files-problem",
+                &GameFilesProblemEvent {
+                    instance_id,
+                    problem,
+                },
+            );
+            return Ok(1);
+        }
+        install_runtime(&instance, &trusted, sink.clone()).await?;
+    }
+
+    let outcome = sync_if_needed(
+        sink.clone(),
+        coordinator,
+        &instance,
+        args.force,
+        &trusted,
+        game_folder.as_deref(),
+    )
+    .await?;
     print_event(
         "sync-result",
         serde_json::to_value(&outcome).map_err(|e| e.to_string())?,
     );
+    if let Some(problem) = &outcome.game_files_problem {
+        print_game_files_problem(problem);
+    }
     if !outcome.validation.valid {
         return Ok(1);
     }

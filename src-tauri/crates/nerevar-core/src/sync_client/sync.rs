@@ -17,6 +17,7 @@ use super::apply::apply_manifest_to_load_order;
 use super::coordinator::SyncCoordinator;
 use super::download::{download_manifest_files, persist_manifest, DownloadOutcome};
 use super::fetch::{fetch_full_manifest, fetch_manifest_summary};
+use super::game_files::{check_instance_game_files, instance_game_folder, GameFilesProblemEvent};
 use super::metadata::{apply_manifest_metadata, write_synced_client_connection};
 use super::progress::emit_sync_progress;
 use super::sync_state::{instance_sync_status, load_sync_state, sync_is_complete};
@@ -27,8 +28,9 @@ pub async fn run_instance_sync(
     coordinator: Arc<SyncCoordinator>,
     instance: &InstanceConfig,
     trusted: &TrustedRuntimeRepos,
+    game_folder: Option<&Path>,
 ) -> Result<SyncOutcome, String> {
-    sync_if_needed(sink, coordinator, instance, false, trusted).await
+    sync_if_needed(sink, coordinator, instance, false, trusted, game_folder).await
 }
 
 /// When `force` is true, re-downloads every file. Otherwise resumes using sync-state checksums.
@@ -38,12 +40,18 @@ pub async fn run_instance_sync(
 /// compares that tag against the instance's installed runtime and reports the
 /// difference — as a `runtime-mismatch` event and in the returned
 /// [`SyncOutcome`] — without ever downloading anything on the host's say-so.
+///
+/// `game_folder` is where the player keeps Morrowind (`player_game_folder`).
+/// When the files in it are not the ones the host's list needs, the sync stops
+/// before it downloads anything and says so, as a `game-files-problem` event
+/// and in the outcome.
 pub async fn sync_if_needed(
     sink: Arc<dyn EventSink>,
     coordinator: Arc<SyncCoordinator>,
     instance: &InstanceConfig,
     force: bool,
     trusted: &TrustedRuntimeRepos,
+    game_folder: Option<&Path>,
 ) -> Result<SyncOutcome, String> {
     let host = instance
         .remote_host
@@ -69,6 +77,7 @@ pub async fn sync_if_needed(
         cancel.clone(),
         force,
         trusted,
+        instance_game_folder(game_folder, &data_dir).as_deref(),
     )
     .await;
 
@@ -92,6 +101,7 @@ async fn sync_if_needed_inner(
     cancel: Arc<std::sync::atomic::AtomicBool>,
     force: bool,
     trusted: &TrustedRuntimeRepos,
+    game_folder: Option<&Path>,
 ) -> Result<SyncOutcome, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled".to_string());
@@ -123,6 +133,39 @@ async fn sync_if_needed_inner(
     .await;
 
     let remote = fetch_full_manifest(host, port, sync_password).await?;
+
+    // At every sync, even one with nothing to download: the host's list and
+    // the player's own files may both have changed since the last.
+    if let Some(problem) = check_instance_game_files(&remote, game_folder, data_dir)? {
+        log::warn!("{}", problem.message);
+        emit_event(
+            &*sink,
+            "game-files-problem",
+            &GameFilesProblemEvent {
+                instance_id: instance_id.to_string(),
+                problem: problem.clone(),
+            },
+        );
+        emit_sync_progress(
+            &*sink,
+            instance_id,
+            SyncPhase::Failed,
+            "Nothing was downloaded: a game file is missing or does not match",
+            0,
+            0,
+            0,
+            0,
+            None,
+        );
+        return Ok(SyncOutcome {
+            validation: ManifestValidationResult {
+                valid: false,
+                issues: Vec::new(),
+            },
+            runtime_mismatch: mismatch,
+            game_files_problem: Some(problem),
+        });
+    }
 
     // Read the local manifest once and pass it around: the deltas below, the
     // already-up-to-date early return, and `finalize_after_sync` all want the
@@ -162,13 +205,14 @@ async fn sync_if_needed_inner(
             0,
             None,
         );
-        finalize_after_sync(instance, data_dir, local)?;
+        finalize_after_sync(instance, data_dir, local, game_folder)?;
         return Ok(SyncOutcome {
             validation: ManifestValidationResult {
                 valid: true,
                 issues: Vec::new(),
             },
             runtime_mismatch: mismatch,
+            game_files_problem: None,
         });
     }
 
@@ -326,10 +370,11 @@ async fn sync_if_needed_inner(
         return Ok(SyncOutcome {
             validation,
             runtime_mismatch: mismatch,
+            game_files_problem: None,
         });
     }
 
-    finalize_after_sync(instance, data_dir, &remote)?;
+    finalize_after_sync(instance, data_dir, &remote, game_folder)?;
     // The terminal event answers "what did this sync move?", so it reports the
     // bytes transferred rather than the manifest total — a run that downloaded
     // one 362-byte file reports 362/362, not the whole modlist's size. A
@@ -349,6 +394,7 @@ async fn sync_if_needed_inner(
     Ok(SyncOutcome {
         validation,
         runtime_mismatch: mismatch,
+        game_files_problem: None,
     })
 }
 
@@ -390,8 +436,9 @@ fn finalize_after_sync(
     instance: &InstanceConfig,
     data_dir: &Path,
     manifest: &NerevarManifest,
+    game_folder: Option<&Path>,
 ) -> Result<(), String> {
-    apply_manifest_to_load_order(data_dir, manifest)?;
+    apply_manifest_to_load_order(data_dir, manifest, game_folder)?;
     let load_order = load_load_order(data_dir)?;
     let resolved: ResolvedOpenMwConfig =
         resolve_synced_load_order(data_dir, &load_order, manifest)?;

@@ -2,6 +2,7 @@ pub mod apply;
 pub mod coordinator;
 pub mod download;
 pub mod fetch;
+pub mod game_files;
 pub mod host_address;
 pub mod metadata;
 pub mod progress;
@@ -13,6 +14,10 @@ pub mod types;
 pub use apply::apply_manifest_to_load_order;
 pub use coordinator::SyncCoordinator;
 pub use fetch::{fetch_full_manifest, fetch_manifest_summary, ping_nerevar_server};
+pub use game_files::{
+    check_game_files_for_host, instance_game_folder, player_game_folder, GameFileFault,
+    GameFileIssue, GameFilesProblem, GameFilesProblemEvent,
+};
 pub use host_address::{base_url, game_host, is_url_host};
 pub use resolve::{
     refresh_instance_host, resolve_reachable_address, resolve_reachable_host, ResolvedAddress,

@@ -452,6 +452,7 @@ pub fn run() {
             sync_host::commands::get_sync_host_status,
             connection::commands::preview_connection_instance_path,
             connection::commands::resolve_remote_nerevar_address,
+            connection::commands::check_game_files,
             connection::commands::add_synced_connection,
             connection::commands::sync_instance_from_remote,
             sync_client::sync::get_instance_sync_status,

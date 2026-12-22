@@ -61,6 +61,9 @@ mod bindings {
     use crate::data::{InstanceConfig, NewConnectionConfig};
     use crate::process_manager::types::ProcessRole;
     use crate::runtime::{RuntimeHealth, RuntimeInspection};
+    use crate::sync_client::game_files::{
+        GameFileFault, GameFileIssue, GameFilesProblem, GameFilesProblemEvent,
+    };
     use crate::sync_client::types::{
         ProcessOutputEvent, ProcessStatusEvent, ProcessStream, RemoteManifestSummary,
         SyncPhase, SyncProgressEvent,
@@ -99,6 +102,10 @@ mod bindings {
         ProcessStatusEvent::export_all(&cfg).expect("export ProcessStatusEvent");
         ProcessStream::export(&cfg).expect("export ProcessStream");
         ProcessRole::export(&cfg).expect("export ProcessRole");
+        GameFileFault::export_all(&cfg).expect("export GameFileFault");
+        GameFileIssue::export_all(&cfg).expect("export GameFileIssue");
+        GameFilesProblem::export_all(&cfg).expect("export GameFilesProblem");
+        GameFilesProblemEvent::export_all(&cfg).expect("export GameFilesProblemEvent");
         RequiredDataFileEntry::export_all(&cfg).expect("export RequiredDataFileEntry");
         SyncHostStatus::export_all(&cfg).expect("export SyncHostStatus");
         BackgroundOperationProgressEvent::export_all(&cfg)
