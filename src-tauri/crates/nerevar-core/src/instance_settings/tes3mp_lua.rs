@@ -53,6 +53,30 @@ pub fn write_tes3mp_game_settings(
     Ok(path)
 }
 
+/// Whether this server turns away a client whose plugins differ from its list.
+///
+/// That is `config.enforceDataFiles` in `config.lua`, which TES3MP ships as
+/// `true` and an owner may switch off. A file that cannot be read, or says
+/// nothing about it, counts as the default.
+pub(crate) fn enforces_data_files(tes3mp_dir: &Path) -> bool {
+    find_tes3mp_config_lua(tes3mp_dir)
+        .and_then(|path| std::fs::read_to_string(path).map_err(|e| e.to_string()))
+        .map_or(true, |contents| data_files_enforced_in(&contents))
+}
+
+/// The last assignment wins, as it does when Lua runs the file.
+fn data_files_enforced_in(config_lua: &str) -> bool {
+    config_lua
+        .lines()
+        .filter_map(|line| {
+            let code = line.split("--").next().unwrap_or_default();
+            let (name, value) = code.split_once('=')?;
+            (name.trim() == "config.enforceDataFiles").then(|| value.trim() != "false")
+        })
+        .last()
+        .unwrap_or(true)
+}
+
 fn patch_game_settings_block(contents: &str, settings: &InstanceSettings) -> String {
     let marker = "config.gameSettings";
     let Some(start) = contents.find(marker) else {
@@ -123,6 +147,22 @@ fn escape_lua_string(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::instance_settings::defaults::default_instance_settings;
+
+    #[test]
+    fn data_files_are_enforced_unless_the_owner_switched_it_off() {
+        assert!(data_files_enforced_in("config = {}\n"));
+        assert!(data_files_enforced_in("config.enforceDataFiles = true\n"));
+        assert!(!data_files_enforced_in(
+            "config.enforceDataFiles = false -- friends only\n"
+        ));
+        assert!(
+            data_files_enforced_in("-- config.enforceDataFiles = false\n"),
+            "a commented-out line changes nothing"
+        );
+        assert!(!data_files_enforced_in(
+            "config.enforceDataFiles = true\nconfig.enforceDataFiles = false\n"
+        ));
+    }
 
     #[test]
     fn replaces_existing_game_settings_block() {

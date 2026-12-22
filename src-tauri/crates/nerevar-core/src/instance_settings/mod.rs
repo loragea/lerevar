@@ -14,6 +14,7 @@ pub use storage::{
 };
 pub use openmw_cfg_overrides::apply_openmw_cfg_override_lines;
 pub use openmw_settings::format_settings_overlay;
+pub(crate) use tes3mp_lua::enforces_data_files;
 pub use types::{
     InstanceSettings, SettingCategory, SettingDefinition, SettingValue, SettingValueType,
     Tes3mpGameSettingEntry,
