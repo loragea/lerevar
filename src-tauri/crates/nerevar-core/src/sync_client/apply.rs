@@ -8,8 +8,8 @@ use crate::openmw_ini_importer::quote_data_path;
 /// Rewrites the instance's load order from `manifest`, over the player's own
 /// game files in `game_folder`.
 ///
-/// The host's `baseGameData` is a path on the host's computer and is never
-/// used: a path from a manifest must not decide what a player's game reads.
+/// The host's `baseGameData` is never used: it is a folder on the host's disk,
+/// and reading a path that a host chose can reach a network share.
 pub fn apply_manifest_to_load_order(
     data_dir: &Path,
     manifest: &NerevarManifest,
@@ -46,8 +46,6 @@ mod tests {
     use super::*;
     use crate::instance_data::load_load_order;
 
-    /// A host's own game folder means nothing on a player's computer, or
-    /// worse, something: it never becomes a `data=` path there.
     #[test]
     fn the_hosts_game_folder_is_never_used() {
         let dir = std::env::temp_dir().join(format!("nerevar-apply-base-{}", std::process::id()));
@@ -57,7 +55,7 @@ mod tests {
             "instanceId": "x",
             "instanceName": "x",
             "generatedAt": "now",
-            "baseGameData": "/home/player/private",
+            "baseGameData": "//host.example/share",
             "packages": [],
             "resolved": {"encoding": "win1252", "dataPaths": [], "content": []},
             "totalDownloadBytes": 0
