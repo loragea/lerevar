@@ -134,9 +134,10 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   flags): the app targets Windows, Linux, and macOS.
 - **Before a change is done, run what it can reach:** for Rust,
   `cargo test --workspace`, and the Windows check where the code differs by
-  platform; for the frontend, `pnpm typecheck`. On every push to `dev` and on
-  pull requests, CI runs the tests on Linux and on Windows, clippy and the
-  typecheck, and installs and starts the app on Windows.
+  platform; for the frontend, `pnpm typecheck`. On every push to a branch
+  other than `main`, and on pull requests, CI runs the tests on Linux and on
+  Windows, clippy and the typecheck, and installs and starts the app on
+  Windows.
 - **A rule the change adds, or a bug it fixes, gets a test** that fails without
   the change; watch it fail once. Plain wiring and wording need none.
 - **What a host sends is untrusted input.** A host may be hijacked, so nothing
