@@ -64,6 +64,12 @@ fn write_resolved_to_path(
     }
     apply_openmw_cfg_override_lines(&mut cfg, openmw_cfg_overrides);
 
+    // The host names packages, plugins and the lines above. A line break in a name would
+    // start a line of its own, with any key.
+    if let Some(value) = cfg.values().flatten().find(|v| v.contains(['\n', '\r'])) {
+        return Err(format!("A name in the mod list has a line break in it: {value:?}"));
+    }
+
     let mut file =
         File::create(path).map_err(|e| format!("Failed to create launch cfg: {e}"))?;
     crate::openmw_ini_importer::write_to_file(&mut file, &cfg)
@@ -127,6 +133,33 @@ mod tests {
 
         let contents = std::fs::read_to_string(launch_cfg_path(&dir)).unwrap();
         assert!(contents.contains("groundcover=Mod.esp"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_with_a_line_break_cannot_add_a_line() {
+        let dir = std::env::temp_dir().join(format!(
+            "nerevar-openmw-cfg-line-break-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let hostile = "x\nuser-data=/somewhere".to_string();
+
+        let mut in_content = sample_resolved();
+        in_content.content.push(hostile.clone());
+        let mut in_data = sample_resolved();
+        in_data.data_paths.push(hostile.clone());
+        let in_override = [format!("fallback={hostile}")];
+
+        for (resolved, lines) in [
+            (in_content, &[][..]),
+            (in_data, &[][..]),
+            (sample_resolved(), &in_override[..]),
+        ] {
+            assert!(write_ephemeral_openmw_cfg(&dir, &resolved, lines).is_err());
+            assert!(!launch_cfg_path(&dir).exists());
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

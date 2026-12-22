@@ -313,7 +313,10 @@ The fields:
 - `openmwSettings`: `settings.cfg` values by section and key, e.g.
   `{"Shaders": {"auto use object normal maps": {"boolean": true}}}`.
 - `openmwCfgOverrides`: extra `openmw.cfg` lines, one string each, e.g.
-  `["fallback=Weather_Clear_Sky_Night_Color,0,0,0"]`.
+  `["fallback=Weather_Clear_Sky_Night_Color,0,0,0"]`. Only `content`,
+  `encoding`, `fallback`, `fallback-archive` and `groundcover` are taken. Other
+  keys are left out with a warning in the log, since they could point a player's
+  game at other folders, its saves included.
 - `openmwSettingsCfgOverrides`: raw `settings.cfg` text appended after
   `openmwSettings`, e.g. `"[Cells]\nviewing distance = 7168"`.
 

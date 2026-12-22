@@ -243,7 +243,9 @@ function ManualOverridesSection({
           One <code className="text-foreground/80">key=value</code> per line,
           appended to the launch overlay and merged into{" "}
           <code className="text-foreground/80">openmw.cfg</code>. Example:{" "}
-          <code className="text-foreground/80">groundcover=Mod.esp</code>
+          <code className="text-foreground/80">groundcover=Mod.esp</code>. Only
+          content, encoding, fallback, fallback-archive and groundcover are
+          taken; other keys are left out.
         </p>
         <Textarea
           value={settings.openmwCfgOverrides.join("\n")}
