@@ -135,9 +135,10 @@ ports) is covered in **[docs/headless-hosting.md](docs/headless-hosting.md)**.
 ## For players joining a server
 
 1. **Create a new connection** (synced instance) with the host’s address, Nerevar sync port, and sync password if required. A bare hostname is tried on the sync port and then over `https://`; a full `https://` URL from the host skips that guess.
-2. **Wait for the initial sync** — first connect may take a while depending on mod list size.
-3. **Launch the client** from the instance page — Nerevar checks for updates, syncs if needed, then starts TES3MP.
-4. **Stay up to date** — use **Sync from host** or simply launch again after the host updates mods.
+2. **Have your own Morrowind ready** — a server never sends the game's own files. If your copy lacks one the server needs, such as an expansion, or is an edition it does not accept, Nerevar tells you before it downloads anything. See [What Nerevar does not install](docs/installing.md#what-nerevar-does-not-install).
+3. **Wait for the initial sync** — first connect may take a while depending on mod list size.
+4. **Launch the client** from the instance page — Nerevar checks for updates, syncs if needed, then starts TES3MP.
+5. **Stay up to date** — use **Sync from host** or simply launch again after the host updates mods.
 
 Connection details can be edited later from the instance settings page without recreating the connection.
 
