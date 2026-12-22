@@ -3,6 +3,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { SyncProgressPanel } from "@/features/instances/components/sync-progress-panel";
 import { useInstanceSync } from "@/features/instances/hooks/use-instance-sync";
 import { HOST_ADDRESS_HELP } from "@/features/instances/schemas/host-address-schema";
@@ -20,6 +21,7 @@ import {
   type HostRuntimeHint,
 } from "@/features/instances/lib/host-runtime-hint";
 import type {
+  GameFilesProblem,
   NewConnectionConfig,
   RemoteManifestSummary,
   ResolvedAddress,
@@ -51,6 +53,9 @@ export function NewConnectionPage() {
   const [hostSuggestion, setHostSuggestion] = useState<HostRuntimeHint | null>(
     null,
   );
+  // The player's own Morrowind files are not what the host needs.
+  const [gameFilesProblem, setGameFilesProblem] =
+    useState<GameFilesProblem | null>(null);
   const [syncInstanceId, setSyncInstanceId] = useState("");
   // Where the instance would land, derived by the backend — the only place
   // that knows whether this platform separates paths with "/" or "\".
@@ -105,6 +110,32 @@ export function NewConnectionPage() {
     setHostSuggestion(hint);
   };
 
+  /**
+   * Reaches the host and checks the player's Morrowind files against what it
+   * needs. The backend may have reached a bare host only over HTTPS: the field
+   * then shows (and the create stores) the address that answered.
+   */
+  const contactHost = async (values: NewConnectionFormValues) => {
+    const connection = {
+      remoteHost: values.remoteHost,
+      remoteSyncPort: values.remoteSyncPort,
+      syncPassword: values.syncPassword || null,
+    };
+    const { host, summary } = await invoke<ResolvedAddress>(
+      "resolve_remote_nerevar_address",
+      connection,
+    );
+    if (host !== values.remoteHost) {
+      form.setValue("remoteHost", host, { shouldValidate: true });
+    }
+    const problem = await invoke<GameFilesProblem | null>("check_game_files", {
+      ...connection,
+      remoteHost: host,
+    });
+    setGameFilesProblem(problem);
+    return { summary, problem };
+  };
+
   const testConnection = async () => {
     const values = form.getValues();
     const parsed = newConnectionSchema.safeParse(values);
@@ -115,20 +146,9 @@ export function NewConnectionPage() {
 
     setTesting(true);
     setPreview(null);
+    setGameFilesProblem(null);
     try {
-      // The backend may have reached a bare host only over HTTPS: the field
-      // then shows (and the create stores) the address that answered.
-      const { host, summary } = await invoke<ResolvedAddress>(
-        "resolve_remote_nerevar_address",
-        {
-          remoteHost: parsed.data.remoteHost,
-          remoteSyncPort: parsed.data.remoteSyncPort,
-          syncPassword: parsed.data.syncPassword || null,
-        },
-      );
-      if (host !== parsed.data.remoteHost) {
-        form.setValue("remoteHost", host, { shouldValidate: true });
-      }
+      const { summary } = await contactHost(parsed.data);
       setPreview(summary);
       await applyHostRuntimeHint(summary);
       toast.success(`Connected to ${summary.instanceName}`);
@@ -141,6 +161,7 @@ export function NewConnectionPage() {
 
   const onSubmit = form.handleSubmit(async (values) => {
     setCreating(true);
+    setGameFilesProblem(null);
     try {
       const payload: NewConnectionConfig = {
         runtime: values.runtime,
@@ -174,7 +195,13 @@ export function NewConnectionPage() {
       await sync.startSync(instanceId);
       navigate(`/instances/${encodeURIComponent(instanceId)}`);
     } catch (error) {
-      if (!String(error).toLowerCase().includes("cancelled")) {
+      // The create refuses a player without the right game files in words
+      // alone; asking again gets the notice, with its button.
+      const refusal = await contactHost(values).catch(() => null);
+      if (
+        refusal?.problem?.message !== String(error) &&
+        !String(error).toLowerCase().includes("cancelled")
+      ) {
         toast.error(`Failed to create connection: ${error}`);
       }
     } finally {
@@ -364,6 +391,14 @@ export function NewConnectionPage() {
                   ))}
                 </ul>
               </div>
+            ) : null}
+
+            {gameFilesProblem ? (
+              <GameFilesNotice
+                problem={gameFilesProblem}
+                disabled={busy}
+                onChosen={() => void testConnection()}
+              />
             ) : null}
 
             {syncInstanceId &&

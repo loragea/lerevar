@@ -8,6 +8,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { SyncProgressPanel } from "@/features/instances/components/sync-progress-panel";
 import { InstanceEditSection } from "@/features/instances/components/instance-edit-section";
 import { RuntimeHintSection } from "@/features/instances/components/runtime-hint-section";
@@ -503,6 +504,14 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
       instance={instance}
     >
       <SyncedInstanceSyncPanel sync={sync} clientLaunching={client.launching} />
+
+      {sync.gameFilesProblem ? (
+        <GameFilesNotice
+          problem={sync.gameFilesProblem}
+          disabled={syncBusy || client.running}
+          onChosen={() => void sync.startSync()}
+        />
+      ) : null}
 
       {sync.runtimeMismatch ? (
         <RuntimeMismatchNotice

@@ -9,6 +9,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useConfig } from "@/features/config/context/config-context-provider";
+import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { RuntimeSourceField } from "@/features/instances/components/runtime-source-field";
 import { useBackgroundOperation } from "@/features/instances/context/background-operation-context";
 import {
@@ -16,6 +17,7 @@ import {
   type HostRuntimeHint,
 } from "@/features/instances/lib/host-runtime-hint";
 import { joinRuntimeScreen } from "@/features/instances/lib/join-runtime-choice";
+import { pickMorrowindDataFiles } from "@/features/instances/lib/morrowind-picker";
 import { hostAddressError } from "@/features/instances/schemas/host-address-schema";
 import {
   emptyRuntimeSource,
@@ -31,6 +33,7 @@ import {
 import { formatByteSize } from "@/lib/format";
 import { exampleDataDirPath } from "@/lib/platform";
 import type {
+  GameFilesProblem,
   MorrowindCandidate,
   MorrowindCandidateSource,
   NewConnectionConfig,
@@ -179,15 +182,11 @@ function JoinMorrowindStep({ onNext }: { onNext: () => void }) {
 
   const handleBrowse = async () => {
     setError(null);
-    try {
-      const path = await invoke<string>("open_esm_file_picker");
-      if (!path.match(/[/\\]Morrowind\.esm$/i)) {
-        setError("That file is not Morrowind.esm.");
-        return;
-      }
-      setPickedPath(path.replace(/[/\\]Morrowind\.esm$/i, ""));
-    } catch {
-      setError("No file selected.");
+    const picked = await pickMorrowindDataFiles();
+    if ("error" in picked) {
+      setError(picked.error);
+    } else {
+      setPickedPath(picked.folder);
     }
   };
 
@@ -492,6 +491,10 @@ function JoinGuideStep({
  * it is one sentence and one button; anything less — no suggestion, an
  * untrusted one, a release that could not be found — is the full picker, with
  * "Choose a different runtime" reaching it from the confirmation either way.
+ *
+ * Connecting also checks the player's own Morrowind files against what the
+ * server needs. When they do not match, the notice about it takes the place of
+ * the runtime, because nothing is downloaded until that is put right.
  */
 function JoinConnectStep({
   dataDir,
@@ -511,6 +514,8 @@ function JoinConnectStep({
     ...emptyRuntimeSource,
   });
   const [suggestion, setSuggestion] = useState<HostRuntimeHint | null>(null);
+  const [gameFilesProblem, setGameFilesProblem] =
+    useState<GameFilesProblem | null>(null);
   // Set when the player turns down the suggested build: the picker replaces
   // the confirmation until they connect somewhere else.
   const [picking, setPicking] = useState(false);
@@ -580,8 +585,21 @@ function JoinConnectStep({
         },
       );
       const remoteSummary = resolved.summary;
+      const problem = await invoke<GameFilesProblem | null>(
+        "check_game_files",
+        {
+          remoteHost: resolved.host,
+          remoteSyncPort: syncPort,
+          syncPassword: password || null,
+        },
+      );
       setHost(resolved.host);
       setSummary(remoteSummary);
+      setGameFilesProblem(problem);
+      if (problem) {
+        setPhase("idle");
+        return;
+      }
 
       const hint = await resolveHostRuntimeHint(remoteSummary);
       setPicking(false);
@@ -616,12 +634,14 @@ function JoinConnectStep({
     setHost(value);
     if (summary) {
       setSummary(null);
+      setGameFilesProblem(null);
       setSuggestion(null);
       setPicking(false);
       setRuntimeBlocked(false);
     }
   };
 
+  const readyToJoin = summary !== null && gameFilesProblem === null;
   const screen = joinRuntimeScreen(suggestion);
   const confirming = screen.kind === "confirm" && !picking;
 
@@ -686,7 +706,15 @@ function JoinConnectStep({
           </div>
         ) : null}
 
-        {summary ? (
+        {gameFilesProblem ? (
+          <GameFilesNotice
+            problem={gameFilesProblem}
+            disabled={busy}
+            onChosen={() => void handleConnect()}
+          />
+        ) : null}
+
+        {readyToJoin ? (
           <div className="space-y-2">
             <Label className="font-display text-[0.75rem] tracking-[0.3em] uppercase text-foreground/70">
               TES3MP version
@@ -756,20 +784,24 @@ function JoinConnectStep({
       </CardContent>
       <StepActions
         onBack={onBack}
-        onPrimary={() => (summary ? void handleJoin() : void handleConnect())}
+        onPrimary={() =>
+          readyToJoin ? void handleJoin() : void handleConnect()
+        }
         primaryLabel={
           phase === "joining"
             ? "Setting up"
             : phase === "connecting"
               ? "Connecting"
-              : summary
-                ? "Download & join"
-                : "Connect"
+              : gameFilesProblem
+                ? "Check again"
+                : summary
+                  ? "Download & join"
+                  : "Connect"
         }
         nextDisabled={
           busy ||
           host.trim().length === 0 ||
-          (summary !== null &&
+          (readyToJoin &&
             !confirming &&
             (runtimeBlocked || !runtimeSourceSchema.safeParse(runtime).success))
         }
@@ -781,7 +813,7 @@ function JoinConnectStep({
 /** Whatever the backend said went wrong, in its own words. */
 function StepError({ message }: { message: string }) {
   return (
-    <p className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 font-serif text-sm text-destructive">
+    <p className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 font-serif text-sm whitespace-pre-line text-destructive">
       {message}
     </p>
   );

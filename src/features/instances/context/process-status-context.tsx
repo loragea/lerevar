@@ -220,7 +220,13 @@ export function ProcessStatusProvider({
           launching: false,
           running: false,
         }));
-        toast.error(`Launch failed: ${error}`);
+        // Some refusals tell the player what to do, in a paragraph or two, and
+        // the dashboard shows them nowhere else.
+        const message = `Launch failed: ${error}`;
+        toast.error(message, {
+          className: "whitespace-pre-line",
+          duration: message.length > 150 ? 30_000 : undefined,
+        });
         throw error;
       } finally {
         setRoleState(role, (prev) => ({ ...prev, launching: false }));
