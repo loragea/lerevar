@@ -64,10 +64,12 @@ fn write_resolved_to_path(
     }
     apply_openmw_cfg_override_lines(&mut cfg, openmw_cfg_overrides);
 
-    // The host names packages, plugins and the lines above. A line break in a name would
-    // start a line of its own, with any key.
-    if let Some(value) = cfg.values().flatten().find(|v| v.contains(['\n', '\r'])) {
-        return Err(format!("A name in the mod list has a line break in it: {value:?}"));
+    // The host names packages and plugins. A line break in a name would start a line of
+    // its own, with any key, and on Windows a Ctrl-Z ends the file there.
+    if let Some(value) = cfg.values().flatten().find(|v| v.contains(char::is_control)) {
+        return Err(format!(
+            "A name in the mod list has a control character in it: {value:?}"
+        ));
     }
 
     let mut file =
@@ -150,16 +152,16 @@ mod tests {
         in_content.content.push(hostile.clone());
         let mut in_data = sample_resolved();
         in_data.data_paths.push(hostile.clone());
-        let in_override = [format!("fallback={hostile}")];
 
-        for (resolved, lines) in [
-            (in_content, &[][..]),
-            (in_data, &[][..]),
-            (sample_resolved(), &in_override[..]),
-        ] {
-            assert!(write_ephemeral_openmw_cfg(&dir, &resolved, lines).is_err());
+        for resolved in [in_content, in_data] {
+            assert!(write_ephemeral_openmw_cfg(&dir, &resolved, &[]).is_err());
             assert!(!launch_cfg_path(&dir).exists());
         }
+
+        let line = format!("fallback={hostile}");
+        write_ephemeral_openmw_cfg(&dir, &sample_resolved(), &[line]).unwrap();
+        let contents = std::fs::read_to_string(launch_cfg_path(&dir)).unwrap();
+        assert!(!contents.contains("user-data"), "{contents}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

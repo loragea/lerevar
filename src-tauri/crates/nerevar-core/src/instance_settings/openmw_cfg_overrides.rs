@@ -18,7 +18,7 @@ const ALLOWED_KEYS: &[&str] = &[
 /// Adds the instance's own `key=value` lines to `cfg`, and leaves out, with a warning,
 /// every key that is not one of [`ALLOWED_KEYS`].
 pub fn apply_openmw_cfg_override_lines(cfg: &mut MultiStrMap, lines: &[String]) {
-    for line in lines {
+    for line in lines.iter().flat_map(|line| line.lines()) {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
             continue;
@@ -31,9 +31,13 @@ pub fn apply_openmw_cfg_override_lines(cfg: &mut MultiStrMap, lines: &[String]) 
             log::warn!("Leaving out the instance's openmw.cfg line {line:?}: {key} is not a key an instance may set");
             continue;
         }
-        cfg.entry(key.to_string())
-            .or_default()
-            .push(value.trim().to_string());
+        let value = value.trim().to_string();
+        if key == "encoding" {
+            // The game takes one, and the launch config already has a default.
+            cfg.insert(key.to_string(), vec![value]);
+        } else {
+            cfg.entry(key.to_string()).or_default().push(value);
+        }
     }
 }
 
@@ -60,6 +64,13 @@ mod tests {
             cfg.get("content").map(|values| values.as_slice()),
             Some(["Extra.esp".to_string()].as_slice())
         );
+    }
+
+    #[test]
+    fn an_encoding_line_replaces_the_default() {
+        let mut cfg = MultiStrMap::from([("encoding".into(), vec!["win1252".into()])]);
+        apply_openmw_cfg_override_lines(&mut cfg, &["encoding=win1251".into()]);
+        assert_eq!(cfg["encoding"], ["win1251"]);
     }
 
     #[test]
