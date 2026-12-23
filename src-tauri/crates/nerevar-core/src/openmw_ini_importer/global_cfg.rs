@@ -401,15 +401,20 @@ fn open_session_file(paths: &OpenMwGlobalPaths) -> Result<Option<File>, String> 
         .truncate(false)
         .open(&paths.session)
         .map_err(|e| format!("Failed to open {}: {e}", paths.session.display()))?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        // Some network file systems have no locks. The record still works without.
-        Err(TryLockError::Error(e)) => {
-            log::warn!("Could not lock {}: {e}", paths.session.display());
-            Ok(Some(file))
+    // A session that has just ended can hold its lock a moment longer: a program started
+    // meanwhile, by any thread, shares it until that program is up.
+    for _ in 0..25 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+            // Some network file systems have no locks. The record still works without.
+            Err(TryLockError::Error(e)) => {
+                log::warn!("Could not lock {}: {e}", paths.session.display());
+                return Ok(Some(file));
+            }
         }
     }
+    Ok(None)
 }
 
 /// Emptied and not deleted at the end of a session: a file deleted under another Nerevar
@@ -958,6 +963,21 @@ pub(crate) mod tests {
 
         restore_global_openmw_launch(session).unwrap();
         assert_the_players_own(&paths);
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    #[test]
+    fn a_launch_waits_for_a_session_that_is_just_ending() {
+        let (paths, cfg, settings) = player_and_instance("just-ending");
+        let ending = open_session_file(&paths).unwrap().unwrap();
+        let end = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(ending);
+        });
+        let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
+        end.join().unwrap();
+        restore_global_openmw_launch(session).unwrap();
+
         let _ = fs::remove_dir_all(&paths.dir);
     }
 
