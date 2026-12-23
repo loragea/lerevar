@@ -187,13 +187,18 @@ shares a file with it, and they may be of different versions. A new server start
 with the settings you last played with on the same OpenMW version, or else with
 the `settings.cfg` of your own OpenMW.
 
-The one exception is official TES3MP 0.8.1 on Windows. It always reads
-`Documents\My Games\OpenMW`, so while it runs, the server's `openmw.cfg` and
-graphics settings stand in for yours there, and yours come back when the game
-ends. If Lerevar or your computer went down in the middle, start Lerevar again. If
-you have written a new `openmw.cfg` by then, it stays, and the one from before the
-game is beside it as `openmw.before-lerevar.cfg`. A server you host on Windows also
-reads and logs there, whatever its version.
+On Windows, three things still go by `Documents\My Games\OpenMW`:
+
+- **Official TES3MP 0.8.1 as you play.** While it runs, the server's `openmw.cfg`
+  and graphics settings stand in for yours there, and yours come back when the
+  game ends. What you change in the game's menus, keys included, is kept there
+  too, for every such server and for your own OpenMW. If Lerevar or your computer
+  went down in the middle, start Lerevar again. If you have written a new
+  `openmw.cfg` by then, it stays, and the one from before the game is beside it
+  as `openmw.before-lerevar.cfg`.
+- **A server you host,** whatever its version. It reads and logs there.
+- **A `tes3mp-client.cfg` of your own,** if you have made one there. It has a say
+  over the chat window, but not over which server you join.
 
 Lerevar's window does not close while the game runs, because it takes the
 server's graphics settings out of yours when the game ends.

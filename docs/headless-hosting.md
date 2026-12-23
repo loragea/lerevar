@@ -95,6 +95,7 @@ The layout the daemon expects, using `/srv/lerevar/mundus` as the instance root:
 ```
 /srv/lerevar/mundus/
 ├── tes3mp/            # the TES3MP install (tes3mp-server, its cfg, server/)
+├── profile/           # made at the first start: the server's logs
 └── data/              # one directory per mod package
     ├── Better Bodies/
     ├── Tamriel Rebuilt/

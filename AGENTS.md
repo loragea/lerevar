@@ -145,8 +145,9 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   name a path outside the instance.
 - **Every instance has its own settings folder,** `<instance>/profile`, shared with
   no other instance and no OpenMW installed outside Lerevar
-  (`process_manager/profile.rs`). OpenMW 0.47 on Windows cannot be told to use it:
-  there the instance's files stand in for the player's own.
+  (`process_manager/profile.rs`). On Windows two things cannot be told to use it:
+  OpenMW 0.47, for which the instance's files stand in for the player's own, and
+  a TES3MP server.
 - **What the player had comes back.** While TES3MP runs, the server's `openmw.cfg`
   and `settings.cfg` are in place in the folder it reads. A record is on disk
   before the first file is replaced, and nothing is put back before the game is

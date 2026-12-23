@@ -190,7 +190,7 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
           <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
             openmw.cfg
           </code>{" "}
-          of your own stays as it is. A{" "}
+          of your own is neither used nor changed for it. A{" "}
           <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
             Morrowind.ini
           </code>{" "}
