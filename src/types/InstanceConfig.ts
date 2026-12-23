@@ -30,4 +30,10 @@ runtime?: RuntimeSource | null,
  * also name the release asset each platform should take; it serialises
  * flat, so a config written before that existed reads unchanged.
  */
-runtimeHint?: RuntimeHint | null, remoteHost?: string | null, remoteSyncPort?: number | null, lastSyncedAt?: string | null, tes3mpServerPort?: number | null, syncPassword?: string | null, };
+runtimeHint?: RuntimeHint | null, 
+/**
+ * The web page where this instance's *host operator* says their TES3MP
+ * can be downloaded, shown to a player who does not have the same build.
+ * Kept as it was written; `sync_host::RuntimeAdvice` is what checks it.
+ */
+tes3mpDownloadPage?: string | null, remoteHost?: string | null, remoteSyncPort?: number | null, lastSyncedAt?: string | null, tes3mpServerPort?: number | null, syncPassword?: string | null, };

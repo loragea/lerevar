@@ -3,13 +3,16 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { DownloadPageLink } from "@/features/instances/components/download-page-link";
 import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { SyncProgressPanel } from "@/features/instances/components/sync-progress-panel";
 import { useInstanceSync } from "@/features/instances/hooks/use-instance-sync";
 import { HOST_ADDRESS_HELP } from "@/features/instances/schemas/host-address-schema";
 import {
+  hostConnectionSchema,
   newConnectionDefaultValues,
   newConnectionSchema,
+  type HostConnectionValues,
   type NewConnectionFormValues,
 } from "@/features/instances/schemas/new-connection-schema";
 import { useConfig } from "@/features/config/context/config-context-provider";
@@ -115,7 +118,7 @@ export function NewConnectionPage() {
    * needs. The backend may have reached a bare host only over HTTPS: the field
    * then shows (and the create stores) the address that answered.
    */
-  const contactHost = async (values: NewConnectionFormValues) => {
+  const contactHost = async (values: HostConnectionValues) => {
     const connection = {
       remoteHost: values.remoteHost,
       remoteSyncPort: values.remoteSyncPort,
@@ -136,11 +139,18 @@ export function NewConnectionPage() {
     return { summary, problem };
   };
 
+  /** Another address is another server: what the last one said is not its. */
+  const forgetHost = () => {
+    setPreview(null);
+    setHostSuggestion(null);
+    setGameFilesProblem(null);
+  };
+
   const testConnection = async () => {
-    const values = form.getValues();
-    const parsed = newConnectionSchema.safeParse(values);
+    // Only the address: the server's answer is what helps to choose a TES3MP.
+    const parsed = hostConnectionSchema.safeParse(form.getValues());
     if (!parsed.success) {
-      form.trigger();
+      void form.trigger(["remoteHost", "remoteSyncPort", "syncPassword"]);
       return;
     }
 
@@ -272,6 +282,9 @@ export function NewConnectionPage() {
                         {hostSuggestion.notice}
                       </p>
                     ) : null}
+                    {preview?.tes3mpDownloadPage ? (
+                      <DownloadPageLink page={preview.tes3mpDownloadPage} />
+                    ) : null}
                     {fieldState.error ? (
                       <FieldError errors={[fieldState.error]} />
                     ) : null}
@@ -316,7 +329,7 @@ export function NewConnectionPage() {
                 <Input
                   id="remoteHost"
                   disabled={busy}
-                  {...form.register("remoteHost")}
+                  {...form.register("remoteHost", { onChange: forgetHost })}
                 />
                 <p className="font-serif text-sm text-foreground/60">
                   {HOST_ADDRESS_HELP}
@@ -333,7 +346,10 @@ export function NewConnectionPage() {
                   id="remoteSyncPort"
                   type="number"
                   disabled={busy}
-                  {...form.register("remoteSyncPort", { valueAsNumber: true })}
+                  {...form.register("remoteSyncPort", {
+                    valueAsNumber: true,
+                    onChange: forgetHost,
+                  })}
                 />
                 {form.formState.errors.remoteSyncPort ? (
                   <FieldError errors={[form.formState.errors.remoteSyncPort]} />

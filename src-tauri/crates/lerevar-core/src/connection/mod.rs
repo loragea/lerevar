@@ -3,7 +3,8 @@ pub mod instance_edit;
 
 pub use instance_delete::delete_instance;
 pub use instance_edit::{
-    get_instance_connection_settings, set_instance_runtime_hint, update_instance,
+    get_instance_connection_settings, set_instance_download_page, set_instance_runtime_hint,
+    update_instance,
 };
 
 // `connection::commands` (ping/fetch/add_synced_connection/sync_instance_from_remote/

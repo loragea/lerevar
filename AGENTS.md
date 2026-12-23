@@ -144,7 +144,8 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   the change; watch it fail once. Plain wiring and wording need none.
 - **What a host sends is untrusted input.** A host may be hijacked, so nothing
   in its manifest or summary may start a program on a player's computer or
-  name a path outside the instance.
+  name a path outside the instance. A web address from a host is shown in full
+  and opens only when the player clicks it.
 - **Every instance has its own settings folder,** `<instance>/profile`, shared with
   no other instance and no OpenMW installed outside Lerevar
   (`process_manager/profile.rs`). On Windows two things cannot be told to use it:

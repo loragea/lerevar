@@ -39,13 +39,15 @@ use lerevar_core::instance_data::{
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
-use lerevar_core::runtime::{BuildHash, RuntimeHint, RuntimeSource};
+use lerevar_core::runtime::{BuildHash, DownloadPage, RuntimeHint, RuntimeSource};
 use lerevar_core::sync_auth::SYNC_PASSWORD_HEADER;
 use lerevar_core::sync_client::download::{download_manifest_files, DownloadOutcome};
 use lerevar_core::sync_client::{
     fetch_full_manifest, fetch_manifest_summary, resolve_reachable_address,
 };
-use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
+use lerevar_core::sync_host::{
+    new_shared_hosting_manifest_cache, new_shared_sync_host, RuntimeAdvice,
+};
 
 /// Sync password used to exercise the auth path end to end. Distinct from the (empty)
 /// TES3MP server password so the two concepts stay clearly separated.
@@ -154,14 +156,17 @@ async fn host_client_sync_roundtrip() {
         host.hosting_data_dir = Some(data_dir.clone());
         host.hosting_instance_root = Some(instance_root.clone());
         host.hosting_sync_password = Some(SYNC_PASSWORD.to_string());
-        // What `activate_hosting` snapshots from the hosted instance's
-        // `runtime_hint`: the runtime this host suggests to its players.
-        host.hosting_runtime_hint = Some(RuntimeHint::from_source(RuntimeSource::GithubRelease {
-            repo: "owner/name".to_string(),
-            release_id: "4242".to_string(),
-            tag: "0.8.1".to_string(),
-            asset_name: String::new(),
-        }));
+        // What `activate_hosting` snapshots from the hosted instance: the
+        // runtime this host suggests to its players, and where to find it.
+        host.hosting_runtime_advice = RuntimeAdvice {
+            hint: Some(RuntimeHint::from_source(RuntimeSource::GithubRelease {
+                repo: "owner/name".to_string(),
+                release_id: "4242".to_string(),
+                tag: "0.8.1".to_string(),
+                asset_name: String::new(),
+            })),
+            download_page: DownloadPage::parse("https://example.org/tes3mp").ok(),
+        };
     }
     let manifest_cache = new_shared_hosting_manifest_cache();
     let ctx = ServerContext::new(sync_host.clone(), manifest_cache.clone());
@@ -235,6 +240,14 @@ async fn host_client_sync_roundtrip() {
             asset_name: String::new(),
         })),
         "the host's runtime suggestion must be served in the summary"
+    );
+    assert_eq!(
+        summary
+            .tes3mp_download_page
+            .as_ref()
+            .map(DownloadPage::as_str),
+        Some("https://example.org/tes3mp"),
+        "the page the host's owner links to must be served in the summary"
     );
     assert_eq!(
         summary.tes3mp_build,

@@ -37,6 +37,11 @@ pub struct InstanceConfig {
     /// flat, so a config written before that existed reads unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_hint: Option<RuntimeHint>,
+    /// The web page where this instance's *host operator* says their TES3MP
+    /// can be downloaded, shown to a player who does not have the same build.
+    /// Kept as it was written; `sync_host::RuntimeAdvice` is what checks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tes3mp_download_page: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -54,3 +54,23 @@ pub fn set_instance_runtime_hint(
         hint,
     )
 }
+
+/// Same split again: the host operator's link to where players can download
+/// this server's TES3MP writes through here.
+#[tauri::command]
+pub fn set_instance_download_page(
+    app: AppHandle,
+    state: State<'_, Mutex<AppState>>,
+    sync_host: State<'_, SharedSyncHost>,
+    instance_id: String,
+    page: Option<String>,
+) -> Result<Option<String>, String> {
+    let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
+    lerevar_core::connection::instance_edit::set_instance_download_page(
+        state.inner(),
+        sync_host.inner(),
+        sink,
+        instance_id,
+        page,
+    )
+}

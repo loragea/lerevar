@@ -18,9 +18,12 @@
 //! GitHub repositories may be downloaded from at all (the client's list, never
 //! a server's), and `version_lock` decides what a host's advertised runtime may
 //! do — preselect a picker, or require an `update` before the client launches.
+//! `download_page` is the one thing a host may say outside that list: a web
+//! page for the player to open by hand, which Lerevar itself never fetches.
 
 pub mod acquire;
 pub mod build_hash;
+pub mod download_page;
 pub mod github;
 pub mod health;
 pub mod inspect;
@@ -31,6 +34,7 @@ pub mod version_lock;
 
 pub use acquire::acquire;
 pub use build_hash::{client_build, server_build, BuildHash};
+pub use download_page::DownloadPage;
 pub use github::{find_asset_by_name, select_release_asset, select_tes3mp_asset};
 pub use health::{check_runtime_health, MissingLibrary, RuntimeHealth, RuntimeHealthStatus};
 pub use inspect::{inspect, inspect_archive, inspect_source, RuntimeInfo, RuntimeInspection};

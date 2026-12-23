@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { OpenDownloadPageButton } from "@/features/instances/components/download-page-link";
 import { useBackgroundOperation } from "@/features/instances/context/background-operation-context";
 import type { RuntimeMismatch } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
@@ -15,7 +16,8 @@ import { toast } from "sonner";
  * repository the player has not trusted. Where core has no update to offer (the
  * runtime came from the player's own folder or archive, or the host's build
  * differs under the same version) there is no button, and the message says what
- * to do instead.
+ * to do instead. It also names the page the host's owner linked to, if any, and
+ * the last button opens that.
  */
 export function RuntimeMismatchNotice({
   instanceId,
@@ -66,7 +68,7 @@ export function RuntimeMismatchNotice({
     <div className="flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4">
       <p className="flex items-start gap-2 font-serif text-sm leading-relaxed text-destructive">
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-        <span>{mismatch.message}</span>
+        <span className="min-w-0 wrap-anywhere">{mismatch.message}</span>
       </p>
       {mismatch.offersUpdate ? (
         <Button
@@ -82,6 +84,9 @@ export function RuntimeMismatchNotice({
           )}
           Update runtime
         </Button>
+      ) : null}
+      {mismatch.downloadPage ? (
+        <OpenDownloadPageButton page={mismatch.downloadPage} />
       ) : null}
     </div>
   );

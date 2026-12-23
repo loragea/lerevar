@@ -62,7 +62,9 @@ use crate::process_manager::ProcessRole;
 use crate::reporter::emit_event;
 use crate::sync_host::{activate_hosting, set_hosting_sync_password};
 
-use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required, ManifestSummary};
+use super::sync::{
+    hosting_runtime_advice, hosting_tes3mp_build, password_required, ManifestSummary,
+};
 
 /// Body limit for `PUT /admin/packages/{name}`, and only that route: axum's
 /// 2 MiB default is right for the JSON bodies everywhere else, and wrong by
@@ -704,8 +706,8 @@ async fn apply(
         Ok(hosted) => hosted,
         Err((status, message)) => return error_response(status, message),
     };
-    let runtime_hint = match hosting_runtime_hint(&ctx) {
-        Ok(hint) => hint,
+    let runtime_advice = match hosting_runtime_advice(&ctx) {
+        Ok(advice) => advice,
         Err((status, message)) => return error_response(status, message),
     };
 
@@ -737,7 +739,7 @@ async fn apply(
         hosted.data_dir.clone(),
         hosted.instance_root.clone(),
         hosted.sync_password.clone(),
-        runtime_hint.clone(),
+        runtime_advice.clone(),
         ctx.sink.clone(),
     ) {
         return error_response(
@@ -791,7 +793,7 @@ async fn apply(
     Json(ManifestSummary::of(
         &outcome.manifest,
         password_required,
-        runtime_hint,
+        runtime_advice,
         tes3mp_build,
     ))
     .into_response()

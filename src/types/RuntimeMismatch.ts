@@ -31,7 +31,7 @@ enforced: boolean,
 /**
  * Whether installing `required_tag` from `repo` is worth offering. False
  * when this instance already has that tag, and when no tag or no
- * repository is known: the player then has to ask the host's owner.
+ * repository is known: the player then needs the owner's page or answer.
  */
 offersUpdate: boolean, 
 /**
@@ -44,7 +44,12 @@ hintRepo: string,
  */
 hintRepoTrusted: boolean, 
 /**
- * The whole thing in one sentence, so the app, the CLI and the daemon
- * say the same words.
+ * The page the host's owner points to for their TES3MP, for the player to
+ * open if they choose. Lerevar has not checked what is there.
+ */
+downloadPage?: string | null, 
+/**
+ * The whole thing in words, the page's address included, so the app, the
+ * CLI and the daemon say the same. Some places show nothing else.
  */
 message: string, };

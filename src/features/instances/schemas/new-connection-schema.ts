@@ -24,6 +24,15 @@ export const newConnectionSchema = z.object({
   syncPassword: z.string(),
 });
 
+/** What it takes to ask a server something, before anything else is chosen. */
+export const hostConnectionSchema = newConnectionSchema.pick({
+  remoteHost: true,
+  remoteSyncPort: true,
+  syncPassword: true,
+});
+
+export type HostConnectionValues = z.infer<typeof hostConnectionSchema>;
+
 export type NewConnectionFormValues = z.infer<typeof newConnectionSchema>;
 
 export const newConnectionDefaultValues: NewConnectionFormValues = {

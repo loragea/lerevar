@@ -114,6 +114,7 @@ fn another_build_with_no_update_is_refused_even_with_install_runtime() {
         &Builds {
             host: BuildHash::parse("f5d26f9ddc"),
             installed: BuildHash::parse("68954091c5"),
+            ..Default::default()
         },
         &TrustedRuntimeRepos::builtin_only(),
     )

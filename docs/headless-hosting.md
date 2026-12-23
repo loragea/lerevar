@@ -216,7 +216,8 @@ it came from a release, a folder or an archive. The same hash is the same build,
 whatever the release tags say. A different one holds the launch, since TES3MP
 would turn the player away. The player is offered an update when your
 `runtimeHint` below names a tag they do not have, and is otherwise told to ask
-you which build you run. So set the hint, or tell your players where to get it.
+you which build you run. So set the hint, or link to the page where they can
+download it.
 
 `--check` prints the hash that players will be told:
 
@@ -300,6 +301,28 @@ so when a hint is unusable and will be ignored:
   runtime hint:   suggests owner/name 0.8.1 to players
   runtime asset:  windows players download mymp.Win64.release.0.8.1.zip
   runtime asset:  linux players download mymp-GNU+Linux-x86_64-release-0.8.1.tar.gz
+```
+
+#### Linking to where your TES3MP can be downloaded (optional)
+
+If your server runs a build that Lerevar cannot fetch for your players, give
+them the web page it can be downloaded from. Add it to the instance:
+
+```json
+"tes3mpDownloadPage": "https://github.com/owner/name/releases"
+```
+
+A player sees it where they choose a TES3MP for your server, and when theirs
+turns out to be another build. They are shown the whole address, are told that
+Lerevar has not checked it, and open it in their browser themselves. Lerevar
+downloads nothing from it. Players see no link when you set none.
+
+The address has to start with `https://`, may hold no user name or password,
+and can be at most 300 characters long. The daemon reads it when it starts, so
+restart it after a change. `--check` prints it, or says why it is ignored:
+
+```
+  download page:  points players to https://github.com/owner/name/releases
 ```
 
 ### 5. A load order

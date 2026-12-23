@@ -421,6 +421,7 @@ pub async fn check_instance_runtime(
     let builds = Builds {
         host: summary.tes3mp_build,
         installed: client_build(&instance_tes3mp_dir(Path::new(&instance.path))),
+        download_page: summary.tes3mp_download_page,
     };
     let mismatch = runtime_mismatch(
         &instance.id,

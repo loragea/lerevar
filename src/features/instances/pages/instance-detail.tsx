@@ -11,6 +11,7 @@ import { Separator } from "@/components/ui/separator";
 import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { SyncProgressPanel } from "@/features/instances/components/sync-progress-panel";
 import { InstanceEditSection } from "@/features/instances/components/instance-edit-section";
+import { DownloadPageSection } from "@/features/instances/components/download-page-section";
 import { RuntimeHintSection } from "@/features/instances/components/runtime-hint-section";
 import { RuntimeMismatchNotice } from "@/features/instances/components/runtime-mismatch-notice";
 import { DeleteInstanceSection } from "@/features/instances/components/delete-instance-section";
@@ -77,11 +78,13 @@ export function InstanceDetailPage() {
     );
   }
 
+  // Keyed, since going from one instance straight to another keeps this page:
+  // what was typed or found out about the first must not carry over.
   if (type === "owned") {
-    return <OwnedInstanceDetail instance={instance} />;
+    return <OwnedInstanceDetail key={instance.id} instance={instance} />;
   }
 
-  return <SyncedInstanceDetail instance={instance} />;
+  return <SyncedInstanceDetail key={instance.id} instance={instance} />;
 }
 
 function InstanceDetailShell({
@@ -227,10 +230,8 @@ function ClientPlayControls({
       {versionBlocked ? (
         <>
           <p className="font-serif text-sm text-destructive">
-            {runtimeMismatch?.message}
-            {runtimeMismatch?.offersUpdate
-              ? " Update the runtime above before playing."
-              : null}
+            Your TES3MP is not the one this server runs. The box above says what
+            to do.
           </p>
           <Button
             variant="outline"
@@ -357,6 +358,15 @@ function OwnedInstanceDetail({ instance }: { instance: InstanceConfig }) {
         description="Advertised to anyone who connects, so they do not have to find the right TES3MP build themselves."
       >
         <RuntimeHintSection instance={instance} />
+      </DetailSection>
+
+      <Separator className="bg-border/60" />
+
+      <DetailSection
+        title="Link to your TES3MP"
+        description="Optional: the web page where your server's TES3MP can be downloaded. Players see it when they choose a TES3MP for your server, and when theirs turns out to be another build. They open it themselves, and Lerevar downloads nothing from it."
+      >
+        <DownloadPageSection instance={instance} />
       </DetailSection>
 
       <Separator className="bg-border/60" />

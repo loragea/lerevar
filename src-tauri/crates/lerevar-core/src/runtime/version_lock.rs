@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::build_hash::BuildHash;
+use super::download_page::DownloadPage;
 use super::source::{RuntimeHint, RuntimeSource, TargetPlatform, DEFAULT_TES3MP_REPO};
 use super::trust::TrustedRuntimeRepos;
 
@@ -153,15 +154,20 @@ pub struct RuntimeMismatch {
     pub enforced: bool,
     /// Whether installing `required_tag` from `repo` is worth offering. False
     /// when this instance already has that tag, and when no tag or no
-    /// repository is known: the player then has to ask the host's owner.
+    /// repository is known: the player then needs the owner's page or answer.
     pub offers_update: bool,
     /// The repository the host named, which may not be `repo`. Empty when it
     /// named none.
     pub hint_repo: String,
     /// Whether the player trusts `hint_repo`.
     pub hint_repo_trusted: bool,
-    /// The whole thing in one sentence, so the app, the CLI and the daemon
-    /// say the same words.
+    /// The page the host's owner points to for their TES3MP, for the player to
+    /// open if they choose. Lerevar has not checked what is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(as = "Option<String>")]
+    pub download_page: Option<DownloadPage>,
+    /// The whole thing in words, the page's address included, so the app, the
+    /// CLI and the daemon say the same. Some places show nothing else.
     pub message: String,
 }
 
@@ -170,6 +176,8 @@ pub struct RuntimeMismatch {
 pub struct Builds {
     pub host: Option<BuildHash>,
     pub installed: Option<BuildHash>,
+    /// Where the host's owner says theirs can be downloaded.
+    pub download_page: Option<DownloadPage>,
 }
 
 /// Compares the runtime an instance has against the one its host requires.
@@ -187,23 +195,33 @@ pub fn runtime_mismatch(
     trusted: &TrustedRuntimeRepos,
 ) -> Option<RuntimeMismatch> {
     let by_tag = tag_mismatch(instance_id, hint, installed, trusted);
-    let (Some(host), Some(have)) = (&builds.host, &builds.installed) else {
-        return by_tag;
+    let mut mismatch = match (&builds.host, &builds.installed) {
+        (Some(host), Some(have)) if host == have => return None,
+        (Some(host), Some(have)) => match by_tag {
+            Some(mismatch) if mismatch.offers_update => mismatch,
+            _ => {
+                let mut mismatch =
+                    build_mismatch(instance_id, hint, installed, host, have, trusted);
+                if builds.download_page.is_none() {
+                    mismatch.message.push_str(
+                        " Ask the server's owner which build it is and where to get it, then add \
+                         this server to Lerevar again and choose that build for it.",
+                    );
+                }
+                mismatch
+            }
+        },
+        _ => by_tag?,
     };
-    if host == have {
-        return None;
+    if let Some(page) = &builds.download_page {
+        mismatch.message.push_str(&format!(
+            " The server's owner links to a page to download their TES3MP from. Once you have \
+             the file, add this server to Lerevar again and choose it as the \"Archive file\". \
+             Lerevar has not checked the page: {page}"
+        ));
+        mismatch.download_page = Some(page.clone());
     }
-    match by_tag {
-        Some(mismatch) if mismatch.offers_update => Some(mismatch),
-        _ => Some(build_mismatch(
-            instance_id,
-            hint,
-            installed,
-            host,
-            have,
-            trusted,
-        )),
-    }
+    Some(mismatch)
 }
 
 /// Two builds that differ, with no update to offer for it.
@@ -239,8 +257,7 @@ fn build_mismatch(
     let (host, have) = short_hashes(host, have);
     let message = format!(
         "This server runs a different build of TES3MP ({host}) from yours ({have}) and would \
-         turn you away.{tags} Ask the server's owner which build it is and where to get it, then \
-         add this server to Lerevar again and choose that build for it."
+         turn you away.{tags}"
     );
 
     RuntimeMismatch {
@@ -252,6 +269,7 @@ fn build_mismatch(
         offers_update: false,
         hint_repo_trusted: trusted.is_trusted(&hint_repo),
         hint_repo,
+        download_page: None,
         message,
     }
 }
@@ -368,6 +386,7 @@ fn tag_mismatch(
         offers_update: enforced,
         hint_repo,
         hint_repo_trusted,
+        download_page: None,
         message,
     })
 }
@@ -740,6 +759,7 @@ mod tests {
         Builds {
             host: BuildHash::parse(host),
             installed: BuildHash::parse(installed),
+            download_page: None,
         }
     }
 
@@ -799,6 +819,42 @@ mod tests {
                 ] {
                     assert!(mismatch.message.contains(said), "{}", mismatch.message);
                 }
+            }
+        }
+    }
+
+    /// Whatever the difference is, the player gets the owner's page and what to
+    /// do with it, and is not sent to ask for what the page already answers.
+    #[test]
+    fn every_mismatch_points_to_the_owners_page() {
+        let page = DownloadPage::parse("https://example.org/tes3mp").unwrap();
+        let hint = github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1");
+        let older = Some(github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.0"));
+        for installed in every_kind_of_source().into_iter().chain([older]) {
+            for builds in [Builds::default(), builds(FORK, OFFICIAL)] {
+                let same_tag = installed.as_ref() == Some(&hint);
+                if same_tag && builds.host.is_none() {
+                    continue;
+                }
+                let mismatch = runtime_mismatch(
+                    "i1",
+                    Some(&hint),
+                    installed.as_ref(),
+                    &Builds {
+                        download_page: Some(page.clone()),
+                        ..builds
+                    },
+                    &TrustedRuntimeRepos::builtin_only(),
+                )
+                .expect("a mismatch");
+                assert_eq!(mismatch.download_page.as_ref(), Some(&page));
+                let message = &mismatch.message;
+                assert!(
+                    message.contains("add this server to Lerevar again"),
+                    "{message}"
+                );
+                assert!(message.ends_with(page.as_str()), "{message}");
+                assert!(!message.contains("Ask the server's owner"), "{message}");
             }
         }
     }
