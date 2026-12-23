@@ -9,4 +9,10 @@ export type RemoteManifestSummary = { instanceId: string, instanceName: string, 
  * host advertises nothing — which is also what a host older than the
  * field sends, since it simply omits it.
  */
-runtimeHint?: RuntimeHint | null, };
+runtimeHint?: RuntimeHint | null, 
+/**
+ * The commit hash of the TES3MP the host runs. `None` when the host's
+ * install does not say, when the host is older than the field, and when
+ * what it sent is not a commit hash.
+ */
+tes3mpBuild?: string | null, };

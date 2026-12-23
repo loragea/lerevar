@@ -25,7 +25,7 @@ use super::source::RuntimeSource;
 /// How deep under the runtime root the pieces are searched for. The same
 /// depths the individual finders already used from their own call sites, so
 /// inspection never fails to see something a later step would have found.
-const EXE_SEARCH_DEPTH: u32 = 5;
+pub(super) const EXE_SEARCH_DEPTH: u32 = 5;
 
 /// What was found in a runtime directory.
 #[derive(Debug, Clone)]

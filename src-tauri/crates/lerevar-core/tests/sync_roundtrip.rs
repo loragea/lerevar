@@ -39,7 +39,7 @@ use lerevar_core::instance_data::{
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
-use lerevar_core::runtime::{RuntimeHint, RuntimeSource};
+use lerevar_core::runtime::{BuildHash, RuntimeHint, RuntimeSource};
 use lerevar_core::sync_auth::SYNC_PASSWORD_HEADER;
 use lerevar_core::sync_client::download::{download_manifest_files, DownloadOutcome};
 use lerevar_core::sync_client::{
@@ -92,6 +92,14 @@ async fn host_client_sync_roundtrip() {
     write(
         &tes3mp_dir.join("server/scripts/config.lua"),
         b"config = {}\n",
+    );
+
+    // The server program and, beside it, the file that says which build it is.
+    let version_file = tes3mp_dir.join("resources/version");
+    write(&tes3mp_dir.join("tes3mp-server"), b"");
+    write(
+        &version_file,
+        b"0.47.0\r\n68954091c54d0596037c4fb54d2812313b7582a1\r\n",
     );
 
     // Real host scan + load-order build (the `scan_instance_data` command's core).
@@ -227,6 +235,25 @@ async fn host_client_sync_roundtrip() {
         })),
         "the host's runtime suggestion must be served in the summary"
     );
+    assert_eq!(
+        summary.tes3mp_build,
+        BuildHash::parse("68954091c54d0596037c4fb54d2812313b7582a1"),
+        "the host says which TES3MP build it runs"
+    );
+
+    // An install that does not say which build it is sends no such key.
+    write(&version_file, b"0.47.0\n");
+    let unnamed: serde_json::Value = client
+        .get(format!("{base}/"))
+        .header(SYNC_PASSWORD_HEADER, SYNC_PASSWORD)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(unnamed.get("instanceId").is_some());
+    assert!(unnamed.get("tes3mpBuild").is_none(), "{unnamed}");
 
     let fetched = fetch_full_manifest(host, port, Some(SYNC_PASSWORD))
         .await

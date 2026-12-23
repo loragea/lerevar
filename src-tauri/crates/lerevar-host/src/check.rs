@@ -6,7 +6,9 @@ use lerevar_core::instance_data::{
     resolve_package_data_dir,
 };
 use lerevar_core::instance_setup::instance_tes3mp_dir;
-use lerevar_core::runtime::{inspect, normalize_runtime_hint, RuntimeHint, RuntimeSource};
+use lerevar_core::runtime::{
+    inspect, normalize_runtime_hint, server_build, RuntimeHint, RuntimeSource,
+};
 
 use crate::config::ResolvedConfig;
 use crate::manifest::missing_game_files_warning;
@@ -56,6 +58,7 @@ pub fn run_check(
                 Some(path) => println!("  tes3mp server:  found ({})", path.display()),
                 None => println!("  tes3mp server:  not found under {}", tes3mp_dir.display()),
             }
+            println!("  tes3mp build:   {}", announced_build(&tes3mp_dir));
             let missing = info.missing_required();
             if !missing.is_empty() {
                 println!("  runtime gaps:   missing {}", missing.join(", "));
@@ -159,6 +162,16 @@ pub fn run_check(
     ok
 }
 
+/// Which build players will be told this host runs.
+fn announced_build(tes3mp_dir: &Path) -> String {
+    match server_build(tes3mp_dir) {
+        Some(build) => build.to_string(),
+        None => "not known, so players are told nothing about it (the second line of \
+                 resources/version, beside the server program, holds no commit hash)"
+            .to_string(),
+    }
+}
+
 /// Loads the configured certificate and key and prints what they say. `true`
 /// when TLS is either not configured or fully usable.
 fn check_tls(tls: Option<&TlsSettings>) -> bool {
@@ -238,6 +251,19 @@ mod tests {
         let resolved =
             crate::config::resolve_and_load_config(Some(&config_path)).expect("config loads");
         (dir, resolved)
+    }
+
+    #[test]
+    fn check_names_the_build_it_will_announce() {
+        let dir = scratch("check-build");
+        let install = dir.0.join("TES3MP");
+        std::fs::create_dir_all(install.join("resources")).unwrap();
+        std::fs::write(install.join("tes3mp-server"), "").unwrap();
+        std::fs::write(install.join("resources/version"), "0.47.0\n68954091c5\n").unwrap();
+        assert_eq!(announced_build(&dir.0), "68954091c5");
+
+        std::fs::write(install.join("resources/version"), "0.47.0\n").unwrap();
+        assert!(announced_build(&dir.0).starts_with("not known"));
     }
 
     /// `--check` with the TLS flags loads the pair and passes; a certificate

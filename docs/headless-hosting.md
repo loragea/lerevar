@@ -192,6 +192,24 @@ Every key shown is required (`syncedInstances`/`rootPath` may be `null`).
 port, distinct from the TES3MP game port. `id` is what `--instance` matches
 (name works too).
 
+#### The TES3MP build your players need
+
+TES3MP admits a player only when their TES3MP was built from the same commit
+as the server's. The daemon therefore tells every client which build this
+instance runs. There is nothing to set: it reads the commit hash from the
+second line of `resources/version`, beside the server program that it starts.
+It reads it anew for every client, so restart the TES3MP server after you
+replace the install.
+
+`--check` prints the hash that players will be told:
+
+```
+  tes3mp build:   68954091c54d0596037c4fb54d2812313b7582a1
+```
+
+When the install holds no commit hash there, `--check` says so and players are
+told nothing about the build.
+
 #### Suggesting a TES3MP runtime to players (optional)
 
 Players pull their own TES3MP build; the host never sends one. If your server
@@ -290,8 +308,10 @@ lerevar-host --check
   instance:       Mundus Patens (mundus)
   instance root:  /srv/lerevar/mundus
   data dir:       /srv/lerevar/mundus/data
-  sync port:      25567
+  sync port:      25567 (http)
+  tes3mp runtime: OpenMW 0.47 at /srv/lerevar/mundus/tes3mp
   tes3mp server:  found (/srv/lerevar/mundus/tes3mp/tes3mp-server)
+  tes3mp build:   68954091c54d0596037c4fb54d2812313b7582a1
   load order:     4 package(s), 4 enabled, 3 plugin(s)
   manifest:       none yet (…/data/.lerevar/manifest.json) — a run rebuilds it
   result:         OK
