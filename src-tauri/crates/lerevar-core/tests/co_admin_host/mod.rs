@@ -7,7 +7,9 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use lerevar_core::admin::{add_admin, ROLE_ADMIN};
+use lerevar_core::admin::{
+    add_admin, load_pending, save_pending, EXPECTED_REVISION_HEADER, ROLE_ADMIN,
+};
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};
@@ -122,6 +124,72 @@ impl CoAdminHost {
             journal,
             server,
         }
+    }
+
+    /// The address of the same host as it was before it had revisions: it names
+    /// none, and does not know the header that asks for one.
+    pub async fn as_an_older_one(&self) -> String {
+        use axum::extract::Request;
+        use axum::response::IntoResponse as _;
+
+        let behind = self.address.clone();
+        let older = move |request: Request| async move {
+            let (parts, body) = request.into_parts();
+            let mut headers = parts.headers;
+            headers.remove(EXPECTED_REVISION_HEADER);
+            headers.remove("host");
+            let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+            let reply = reqwest::Client::new()
+                .request(parts.method, format!("{behind}{}", parts.uri))
+                .headers(headers)
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            let status = reply.status();
+            let mut answer: serde_json::Value = reply.json().await.unwrap();
+            for field in ["revision", "pluginOrder"] {
+                answer.as_object_mut().unwrap().remove(field);
+            }
+            (status, axum::Json(answer)).into_response()
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, axum::Router::new().fallback(older))
+                .await
+                .unwrap();
+        });
+        address
+    }
+
+    /// Changes the load order as another co-admin would, whose request the
+    /// host takes in this moment.
+    pub fn somebody_else_turns_off(&self, package: &str) {
+        let mut pending = load_pending(&self.data_dir).unwrap();
+        let mut order = pending
+            .load_order
+            .take()
+            .unwrap_or_else(|| load_load_order(&self.data_dir).unwrap());
+        order
+            .entries
+            .iter_mut()
+            .find(|entry| entry.relative_dir == package)
+            .unwrap()
+            .enabled = false;
+        pending.load_order = Some(order);
+        save_pending(&self.data_dir, &pending).unwrap();
+    }
+
+    /// The packages that are on in the staged load order.
+    pub fn staged_as_enabled(&self) -> Vec<String> {
+        let order = load_pending(&self.data_dir).unwrap().load_order.unwrap();
+        order
+            .entries
+            .into_iter()
+            .filter(|entry| entry.enabled)
+            .map(|entry| entry.relative_dir)
+            .collect()
     }
 
     pub fn journal_has(&self, event: &str) -> bool {

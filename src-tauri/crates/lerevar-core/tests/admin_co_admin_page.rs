@@ -1,0 +1,417 @@
+//! What the co-admin page does through `admin_client`, against a real host.
+
+mod co_admin_host;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use co_admin_host::{write, zip, CoAdminHost};
+use lerevar_core::admin::{
+    add_admin, load_pending, revoke_admin, save_admins, AdminStore, ROLE_TEST_STATUS_ONLY,
+};
+use lerevar_core::admin_client::load_order::LoadOrderEdit;
+use lerevar_core::admin_client::server::{
+    apply_changes_seen, discard_changes_seen, edit_server, read_server, remove_package,
+    restart_server, set_download_page, stage_edit, ManagedPackageState, ManagedServer,
+};
+use lerevar_core::admin_client::{
+    AdminClient, AdminProblemKind, AdminUploads, ChosenArchive, ADMIN_UPLOAD_EVENT,
+};
+use lerevar_core::instance_data::load_load_order;
+use lerevar_core::reporter::{CollectingEventSink, NullEventSink};
+
+fn client(address: &str, token: &str) -> AdminClient {
+    AdminClient::new(address, 0, token.to_string())
+        .unwrap()
+        .with_time_limit()
+}
+
+fn turn(package: &str, enabled: bool) -> LoadOrderEdit {
+    LoadOrderEdit::SetPackageEnabled {
+        package: package.to_string(),
+        enabled,
+    }
+}
+
+fn names(server: &ManagedServer) -> Vec<&str> {
+    server
+        .packages
+        .iter()
+        .map(|package| package.entry.relative_dir.as_str())
+        .collect()
+}
+
+const THREE: &[(&str, &[&str])] = &[
+    ("ModA", &["a.esp"]),
+    ("ModB", &["b.esp"]),
+    ("ModC", &["c.esp"]),
+];
+
+/// Two co-admins read the same page, and both change something. `address` is
+/// the host as the second one reaches it.
+async fn both_edits_are_kept(host: &CoAdminHost, address: &str) {
+    let mine = client(address, &host.token);
+    let page = read_server(&mine).await.unwrap();
+    host.somebody_else_turns_off("ModA");
+
+    let edited = edit_server(&mine, &page.seen, &turn("ModB", false))
+        .await
+        .unwrap();
+    assert_eq!(host.staged_as_enabled(), ["ModC"]);
+    assert!(edited.changed_by_others, "the page says so");
+    assert_eq!(edited.server.changes.disabled, ["ModA", "ModB"]);
+
+    // From here on the page is up to date, as is one that is read anew.
+    assert_eq!(
+        read_server(&mine).await.unwrap().seen,
+        edited.server.seen,
+        "the state after an edit is the one the host is in"
+    );
+    let again = edit_server(&mine, &edited.server.seen, &turn("ModB", true))
+        .await
+        .unwrap();
+    assert!(!again.changed_by_others);
+    assert_eq!(host.staged_as_enabled(), ["ModB", "ModC"]);
+}
+
+#[tokio::test]
+async fn an_edit_made_on_an_old_page_keeps_what_somebody_else_changed() {
+    let host = CoAdminHost::start(THREE).await;
+    both_edits_are_kept(&host, &host.address).await;
+}
+
+#[tokio::test]
+async fn an_older_host_loses_no_edit_either() {
+    let host = CoAdminHost::start(THREE).await;
+    let older = host.as_an_older_one().await;
+    both_edits_are_kept(&host, &older).await;
+}
+
+/// The narrower case: somebody else is faster between the reading of the load
+/// order and the posting of it, within one edit.
+#[tokio::test]
+async fn an_edit_that_is_overtaken_is_made_again_on_top() {
+    let host = CoAdminHost::start(THREE).await;
+    for address in [host.address.clone(), host.as_an_older_one().await] {
+        let calls = AtomicUsize::new(0);
+        stage_edit(&client(&address, &host.token), |order, state| {
+            if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                host.somebody_else_turns_off("ModA");
+            }
+            turn("ModC", false)
+                .make(order, &state.load_order.plugin_order)
+                .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls.into_inner(), 2);
+        assert_eq!(host.staged_as_enabled(), ["ModB"], "at {address}");
+        lerevar_core::admin::clear_staging(&host.data_dir).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn nobody_applies_or_throws_away_what_they_have_not_seen() {
+    let host = CoAdminHost::start(THREE).await;
+    for address in [host.address.clone(), host.as_an_older_one().await] {
+        let mine = client(&address, &host.token);
+        let page = read_server(&mine).await.unwrap();
+        host.somebody_else_turns_off("ModA");
+
+        let refused = apply_changes_seen(&mine, &page.seen).await.unwrap_err();
+        assert_eq!(refused.kind, AdminProblemKind::Changed, "at {address}");
+        let refused = discard_changes_seen(&mine, &page.seen).await.unwrap_err();
+        assert_eq!(refused.kind, AdminProblemKind::Changed, "at {address}");
+        assert_eq!(host.staged_as_enabled(), ["ModB", "ModC"]);
+
+        let page = read_server(&mine).await.unwrap();
+        discard_changes_seen(&mine, &page.seen).await.unwrap();
+        assert!(load_pending(&host.data_dir).unwrap().is_empty());
+    }
+}
+
+/// Uploads `archive`, and returns its bytes' journey as the page hears of it.
+async fn upload(host: &CoAdminHost, file: &str, archive: &[u8], package: &str) -> Vec<u64> {
+    let path = host.root.join(file);
+    write(&path, archive);
+    let events = Arc::new(CollectingEventSink::default());
+    AdminUploads::default()
+        .upload(
+            &client(&host.address, &host.token),
+            events.clone(),
+            "upload-1",
+            &path,
+            package,
+        )
+        .await
+        .unwrap();
+    let events = events.events();
+    assert!(events.iter().all(|(name, _)| *name == ADMIN_UPLOAD_EVENT));
+    events
+        .iter()
+        .map(|(_, progress)| progress["sentBytes"].as_u64().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_page_says_what_an_apply_changes_and_that_is_what_it_does() {
+    let host = CoAdminHost::start(THREE).await;
+    let mine = client(&host.address, &host.token);
+
+    let archive = zip(&["New/new.esp", "New/textures/new.dds"]);
+    let sent = upload(&host, "New.zip", &archive, "New").await;
+    assert_eq!(sent.last(), Some(&(archive.len() as u64)));
+    upload(&host, "b2.zip", &zip(&["b.esp", "extra.esp"]), "ModB").await;
+    let server = remove_package(&mine, "ModA").await.unwrap();
+    assert_eq!(names(&server), ["ModB", "ModC", "New"]);
+
+    // The order can be edited although a package in it is about to go.
+    let edits = [
+        LoadOrderEdit::MovePackage {
+            package: "New".to_string(),
+            after: None,
+        },
+        turn("ModC", false),
+        LoadOrderEdit::SetPluginEnabled {
+            package: "ModB".to_string(),
+            plugin: "b.esp".to_string(),
+            enabled: false,
+        },
+    ];
+    let mut page = server;
+    for edit in &edits {
+        page = edit_server(&mine, &page.seen, edit).await.unwrap().server;
+    }
+    assert_eq!(names(&page), ["New", "ModB", "ModC"]);
+    let states: Vec<_> = page.packages.iter().map(|package| package.state).collect();
+    use ManagedPackageState::*;
+    assert_eq!(states, [New, Replaced, Installed]);
+    let changes = &page.changes;
+    assert_eq!(changes.added.len(), 1);
+    assert_eq!(changes.added[0].plugins, ["new.esp"]);
+    assert_eq!(changes.replaced[0].name, "ModB");
+    assert_eq!(changes.removed, ["ModA"]);
+    assert_eq!(changes.disabled, ["ModC"]);
+    assert_eq!(changes.plugins_disabled[0].plugin, "b.esp");
+    assert!(
+        changes.moved.is_empty(),
+        "ModB and ModC are where they were"
+    );
+
+    let expected: Vec<_> = page.packages.iter().map(|p| p.entry.clone()).collect();
+    let applied = apply_changes_seen(&mine, &page.seen).await.unwrap();
+    assert_eq!(applied.changes, Default::default());
+    assert!(applied.status.tes3mp_plugin_list_stale);
+    for (after, before) in applied.packages.iter().zip(&expected) {
+        assert_eq!(after.entry.relative_dir, before.relative_dir);
+        assert_eq!(after.entry.enabled, before.enabled);
+        assert_eq!(after.entry.plugins, before.plugins);
+    }
+    assert_eq!(applied.packages.len(), expected.len());
+}
+
+#[tokio::test]
+async fn an_upload_that_is_taken_back_does_not_stand_in_the_way() {
+    let host = CoAdminHost::start(&[("ModA", &["a.esp"])]).await;
+    let mine = client(&host.address, &host.token);
+    upload(&host, "New.zip", &zip(&["New/new.esp"]), "New").await;
+    let page = read_server(&mine).await.unwrap();
+    let edited = edit_server(&mine, &page.seen, &turn("New", false)).await;
+    edited.unwrap();
+
+    // The staged order still names New, and a host refuses an order that does.
+    let page = remove_package(&mine, "New").await.unwrap();
+    assert_eq!(names(&page), ["ModA"]);
+    edit_server(&mine, &page.seen, &turn("ModA", false))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_cancelled_upload_leaves_nothing_on_the_host() {
+    let host = CoAdminHost::start(&[]).await;
+    // Large enough that it is not through before it is cancelled.
+    let path = host.root.join("Large.zip");
+    write(&path, &vec![7; 200_000_000]);
+
+    let uploads = Arc::new(AdminUploads::default());
+    let events = Arc::new(CollectingEventSink::default());
+    let running = tokio::spawn({
+        let (uploads, events) = (uploads.clone(), events.clone());
+        let mine = client(&host.address, &host.token);
+        async move { uploads.upload(&mine, events, "it", &path, "Large").await }
+    });
+    while events.events().len() < 2 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    uploads.cancel("it");
+    let problem = running.await.unwrap().unwrap_err();
+    assert_eq!(problem.kind, AdminProblemKind::Cancelled);
+
+    let left = || {
+        std::fs::read_dir(host.data_dir.join(".lerevar/uploads"))
+            .unwrap()
+            .count()
+    };
+    for _ in 0..200 {
+        if left() == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(left(), 0);
+    assert!(load_pending(&host.data_dir).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_archive_no_host_takes_is_refused_before_it_is_sent() {
+    let host = CoAdminHost::start(&[]).await;
+    let path = host.root.join("Better Bodies-3880-2-2.7z");
+    write(&path, b"7z\xbc\xaf\x27\x1c");
+    let chosen = ChosenArchive::inspect(&path);
+    assert_eq!(chosen.package_name, "Better Bodies-3880-2-2");
+    assert!(chosen.problem.unwrap().contains(".zip"));
+
+    let mine = client(&host.address, &host.token);
+    let refused = AdminUploads::default()
+        .upload(&mine, Arc::new(NullEventSink), "it", &path, "Bodies")
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind, AdminProblemKind::Local);
+}
+
+/// A server that answers everything the same way, and counts who asked.
+async fn stub(answer: axum::response::Response<String>) -> (String, Arc<AtomicUsize>) {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let (parts, body) = answer.into_parts();
+    let handler = move || async move {
+        count.fetch_add(1, Ordering::Relaxed);
+        (parts.status, parts.headers, body)
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, axum::Router::new().fallback(handler))
+            .await
+            .unwrap();
+    });
+    (address, asked)
+}
+
+fn answer(status: u16, body: impl Into<String>) -> axum::response::Response<String> {
+    axum::response::Response::builder()
+        .status(status)
+        .body(body.into())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_request_with_a_token_follows_nobody_to_another_address() {
+    let (elsewhere, asked) = stub(answer(200, "{}")).await;
+    for status in [301, 302, 303, 307, 308] {
+        let redirect = axum::response::Response::builder()
+            .status(status)
+            .header("Location", format!("{elsewhere}/admin/status"))
+            .body(String::new())
+            .unwrap();
+        let (address, _) = stub(redirect).await;
+        let problem = read_server(&client(&address, "secret")).await.unwrap_err();
+        assert_eq!(problem.kind, AdminProblemKind::Redirected);
+        assert!(problem.message.contains(&elsewhere), "{}", problem.message);
+    }
+    assert_eq!(asked.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn every_refusal_is_told_apart() {
+    use AdminProblemKind::*;
+    let host = CoAdminHost::start(THREE).await;
+    let mine = client(&host.address, &host.token);
+
+    // No game server to restart, and no such page.
+    assert_eq!(restart_server(&mine).await.unwrap_err().kind, Conflict);
+    let http = set_download_page(&mine, "http://example.org").await;
+    assert_eq!(http.unwrap_err().kind, Refused);
+
+    let looker = add_admin(&host.data_dir, "looker", ROLE_TEST_STATUS_ONLY).unwrap();
+    let problem = read_server(&client(&host.address, &looker.token)).await;
+    assert_eq!(problem.unwrap_err().kind, NotAllowed);
+
+    revoke_admin(&host.data_dir, "ada").unwrap();
+    assert_eq!(read_server(&mine).await.unwrap_err().kind, TokenRefused);
+    save_admins(&host.data_dir, &AdminStore::default()).unwrap();
+    assert_eq!(read_server(&mine).await.unwrap_err().kind, TokenRefused);
+
+    for (status, body, kind) in [
+        // The router of a host from before a route.
+        (404, "", Unsupported),
+        (404, r#"{"error":"No package \"X\""}"#, Refused),
+        (405, "", Unsupported),
+        (409, r#"{"error":"Another admin change"}"#, Conflict),
+        (413, "", Refused),
+        (502, "<html>proxy</html>", HostFailed),
+        (
+            503,
+            r#"{"error":"No instance is hosting sync"}"#,
+            NotHosting,
+        ),
+        (504, "", NoAnswer),
+        (200, "<html>Welcome</html>", Unsupported),
+    ] {
+        let (address, _) = stub(answer(status, body)).await;
+        let problem = read_server(&client(&address, "t")).await.unwrap_err();
+        assert_eq!(problem.kind, kind, "for {status} {body}");
+        assert!(!problem.explained().message.is_empty());
+    }
+
+    // A port that was free a moment ago.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", free.local_addr().unwrap());
+    drop(free);
+    let problem = read_server(&client(&address, "t")).await.unwrap_err();
+    assert_eq!(problem.kind, Unreachable);
+}
+
+#[tokio::test]
+async fn a_reply_without_an_end_is_not_read_to_the_end() {
+    let (address, _) = stub(answer(200, " ".repeat(9 * 1024 * 1024))).await;
+    let problem = read_server(&client(&address, "t")).await.unwrap_err();
+    assert_eq!(problem.kind, AdminProblemKind::HostFailed);
+}
+
+#[tokio::test]
+async fn an_order_of_plugins_reaches_the_players() {
+    let host = CoAdminHost::start(THREE).await;
+    let mine = client(&host.address, &host.token);
+    let page = read_server(&mine).await.unwrap();
+    assert!(page.plugins_sorted_by_host);
+    assert_eq!(page.plugin_order.len(), 3);
+
+    let first = page.plugin_order[0].clone();
+    let last = page.plugin_order[2].clone();
+    let edit = LoadOrderEdit::MovePlugin {
+        plugin: first.clone(),
+        after: Some(last),
+    };
+    let page = edit_server(&mine, &page.seen, &edit).await.unwrap().server;
+    assert!(page.changes.plugins_reordered);
+    assert!(!page.plugins_sorted_by_host);
+    assert_eq!(page.plugin_order[2], first);
+
+    let applied = apply_changes_seen(&mine, &page.seen).await.unwrap();
+    assert_eq!(applied.plugin_order, page.plugin_order);
+    let manifest = lerevar_core::instance_data::load_manifest(&host.data_dir).unwrap();
+    let players: Vec<_> = manifest
+        .resolved
+        .content
+        .into_iter()
+        .filter(|name| page.plugin_order.contains(name))
+        .collect();
+    assert_eq!(players, page.plugin_order);
+    assert!(load_load_order(&host.data_dir)
+        .unwrap()
+        .content_order
+        .is_some());
+}

@@ -13,23 +13,47 @@
 //! host knows why far better than its caller does.
 //!
 //! The token goes in a header and nowhere else: not in a URL, not in a log
-//! line, not in an error.
+//! line, not in an error. It goes to the address it was given for and to no
+//! other, so a redirect is reported and not followed.
+//!
+//! What a host sends is untrusted. A reply has a size limit, and its words
+//! are cleaned before they are repeated to anybody.
 
 use std::path::Path;
+use std::time::Duration;
 
-use crate::sync_client::base_url;
+use futures_util::TryStreamExt as _;
+use reqwest::StatusCode;
+use serde::de::DeserializeOwned;
+
+use super::problem::{AdminProblem, AdminProblemKind};
+use crate::admin::EXPECTED_REVISION_HEADER;
+use crate::sync_client::{base_url, root_cause};
+
+/// Longer than the load order of any mod list, and short enough to hold.
+const MAX_REPLY_BYTES: usize = 8 * 1024 * 1024;
+
+/// How much of a host's own words is repeated.
+const MAX_HOST_WORDS: usize = 600;
+
+const CONNECT_TIME_LIMIT: Duration = Duration::from_secs(15);
+
+/// For a request that the host answers from what it has at hand. A host from
+/// before uploads ran beside other changes answers only when one is over.
+const QUICK_TIME_LIMIT: Duration = Duration::from_secs(45);
 
 /// A host's `/admin` routes, and the token to reach them with.
 pub struct AdminClient {
     base: String,
     token: String,
     http: reqwest::Client,
+    quick_time_limit: Option<Duration>,
 }
 
 /// One answer from the host: what it said, and how it said it.
 #[derive(Debug)]
 pub struct Response {
-    pub status: reqwest::StatusCode,
+    pub status: StatusCode,
     /// The body verbatim, which is what `--json` prints.
     pub body: String,
 }
@@ -44,24 +68,76 @@ impl Response {
             .map_err(|error| format!("The host's reply was not JSON ({error}): {}", self.body))
     }
 
+    /// The body as what the route is documented to answer with.
+    pub fn parse<T: DeserializeOwned>(&self) -> Result<T, AdminProblem> {
+        serde_json::from_str(&self.body).map_err(|error| {
+            AdminProblem::new(
+                AdminProblemKind::Unsupported,
+                format!("The host's reply was not understood ({error})."),
+            )
+        })
+    }
+
     /// Passes a 2xx through; turns anything else into the host's own `error`
     /// message, which is what every `/admin` route puts in a failure body.
-    pub fn into_success(self) -> Result<Self, String> {
+    pub fn into_success(self) -> Result<Self, AdminProblem> {
         if self.status.is_success() {
             return Ok(self);
         }
         let reported = self
             .json()
             .ok()
-            .and_then(|body| body.get("error")?.as_str().map(str::to_string));
-        Err(match reported {
+            .and_then(|body| body.get("error")?.as_str().map(host_words));
+        let kind = match self.status {
+            StatusCode::UNAUTHORIZED => AdminProblemKind::TokenRefused,
+            StatusCode::FORBIDDEN => AdminProblemKind::NotAllowed,
+            StatusCode::CONFLICT => AdminProblemKind::Conflict,
+            StatusCode::PRECONDITION_FAILED => AdminProblemKind::Changed,
+            // The router's own answer to a route it does not have. A route
+            // that looked for something and did not find it says what.
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED if reported.is_none() => {
+                AdminProblemKind::Unsupported
+            }
+            StatusCode::SERVICE_UNAVAILABLE if reported.is_some() => AdminProblemKind::NotHosting,
+            StatusCode::GATEWAY_TIMEOUT => AdminProblemKind::NoAnswer,
+            status if status.is_server_error() => AdminProblemKind::HostFailed,
+            _ => AdminProblemKind::Refused,
+        };
+        let message = match reported {
             Some(message) => message,
+            None if self.status == StatusCode::PAYLOAD_TOO_LARGE => {
+                "The host does not take an archive this large.".to_string()
+            }
             None if self.body.trim().is_empty() => {
                 format!("The host answered {} with an empty body.", self.status)
             }
-            None => format!("The host answered {}: {}", self.status, self.body.trim()),
-        })
+            None => format!(
+                "The host answered {}: {}",
+                self.status,
+                host_words(self.body.trim())
+            ),
+        };
+        Err(AdminProblem::new(kind, message))
     }
+}
+
+/// A host's text without what could hide or reorder it on a screen, and cut
+/// off where nobody reads on.
+fn host_words(text: &str) -> String {
+    let mut words: String = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(MAX_HOST_WORDS + 1)
+        .collect();
+    if words.chars().count() > MAX_HOST_WORDS {
+        words.pop();
+        words.push('…');
+    }
+    words
 }
 
 impl AdminClient {
@@ -72,9 +148,20 @@ impl AdminClient {
             base: base_url(host, port)?,
             token,
             http: reqwest::Client::builder()
+                .user_agent(crate::USER_AGENT)
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(CONNECT_TIME_LIMIT)
                 .build()
                 .map_err(|error| format!("Failed to build the HTTP client: {error}"))?,
+            quick_time_limit: None,
         })
+    }
+
+    /// Gives up on a request that should be answered at once and is not, so
+    /// that a page does not wait for ever.
+    pub fn with_time_limit(mut self) -> Self {
+        self.quick_time_limit = Some(QUICK_TIME_LIMIT);
+        self
     }
 
     /// The address requests actually go to, for the message a connection
@@ -83,46 +170,67 @@ impl AdminClient {
         &self.base
     }
 
-    pub async fn get(&self, path: &str) -> Result<Response, String> {
-        self.send(self.http.get(self.url(path))).await
+    pub async fn get(&self, path: &str) -> Result<Response, AdminProblem> {
+        self.send(self.quick(self.http.get(self.url(path)))).await
     }
 
-    pub async fn delete(&self, path: &str) -> Result<Response, String> {
-        self.send(self.http.delete(self.url(path))).await
+    pub async fn delete(&self, path: &str) -> Result<Response, AdminProblem> {
+        self.send(self.quick(self.http.delete(self.url(path))))
+            .await
     }
 
-    /// A POST with no body, which is what `apply`, `discard` and `restart`
-    /// are.
-    pub async fn post(&self, path: &str) -> Result<Response, String> {
-        self.send(self.http.post(self.url(path))).await
+    /// A POST with no body. With a `revision`, the host does it only if it is
+    /// still at that one.
+    pub async fn post(&self, path: &str, revision: Option<&str>) -> Result<Response, AdminProblem> {
+        let request = self.quick(self.http.post(self.url(path)));
+        self.send(expecting(request, revision)).await
     }
 
+    /// [`AdminClient::post`] for an apply or a restart, which take as long as
+    /// they take.
+    pub async fn post_long(
+        &self,
+        path: &str,
+        revision: Option<&str>,
+    ) -> Result<Response, AdminProblem> {
+        self.send(expecting(self.http.post(self.url(path)), revision))
+            .await
+    }
+
+    /// See [`AdminClient::post`] for `revision`.
     pub async fn post_json(
         &self,
         path: &str,
-        body: &serde_json::Value,
-    ) -> Result<Response, String> {
-        self.send(self.http.post(self.url(path)).json(body)).await
+        body: &impl serde::Serialize,
+        revision: Option<&str>,
+    ) -> Result<Response, AdminProblem> {
+        let request = self.quick(self.http.post(self.url(path))).json(body);
+        self.send(expecting(request, revision)).await
     }
 
     /// `PUT` with a file as the body, streamed off disk: a mod archive can be
-    /// gigabytes, and nothing here should hold one in memory.
-    pub async fn put_file(&self, path: &str, file: &Path) -> Result<Response, String> {
-        let handle = tokio::fs::File::open(file)
-            .await
-            .map_err(|error| format!("Failed to open {}: {error}", file.display()))?;
-        let length = handle
-            .metadata()
-            .await
-            .map_err(|error| format!("Failed to read {}: {error}", file.display()))?
-            .len();
+    /// gigabytes, and nothing here should hold one in memory. `on_sent` is told
+    /// the size of each piece as it goes out.
+    pub async fn put_file(
+        &self,
+        path: &str,
+        file: &Path,
+        on_sent: impl Fn(u64) + Send + Sync + 'static,
+    ) -> Result<Response, AdminProblem> {
+        let unreadable = |error: std::io::Error| {
+            AdminProblem::local(format!("Failed to read {}: {error}", file.display()))
+        };
+        let handle = tokio::fs::File::open(file).await.map_err(unreadable)?;
+        let length = handle.metadata().await.map_err(unreadable)?.len();
+        let pieces = tokio_util::io::ReaderStream::with_capacity(handle, 64 * 1024)
+            .inspect_ok(move |piece| on_sent(piece.len() as u64));
 
         self.send(
             self.http
                 .put(self.url(path))
                 .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
                 .header(reqwest::header::CONTENT_LENGTH, length)
-                .body(reqwest::Body::from(handle)),
+                .body(reqwest::Body::wrap_stream(pieces)),
         )
         .await
     }
@@ -138,28 +246,109 @@ impl AdminClient {
         format!("{}/{}", self.base, encoded.join("/"))
     }
 
-    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Response, String> {
-        let response = request
+    fn quick(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self.quick_time_limit {
+            Some(limit) => request.timeout(limit),
+            None => request,
+        }
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Response, AdminProblem> {
+        let mut reply = request
             .bearer_auth(&self.token)
             .send()
             .await
-            .map_err(|error| {
-                format!("Could not reach the Lerevar host at {}: {error}", self.base)
-            })?;
-        let status = response.status();
-        let body = response.text().await.map_err(|error| {
+            .map_err(|error| self.transport_problem(&error))?;
+        let status = reply.status();
+        if status.is_redirection() {
+            return Err(self.redirected(&reply));
+        }
+
+        let mut body = Vec::new();
+        while let Some(piece) = reply
+            .chunk()
+            .await
+            .map_err(|error| self.transport_problem(&error))?
+        {
+            if body.len() + piece.len() > MAX_REPLY_BYTES {
+                return Err(AdminProblem::new(
+                    AdminProblemKind::HostFailed,
+                    format!(
+                        "The reply from {} is larger than any Lerevar host sends.",
+                        self.base
+                    ),
+                ));
+            }
+            body.extend_from_slice(&piece);
+        }
+        Ok(Response {
+            status,
+            body: String::from_utf8_lossy(&body).into_owned(),
+        })
+    }
+
+    fn transport_problem(&self, error: &reqwest::Error) -> AdminProblem {
+        if error.is_connect() {
+            return AdminProblem::new(
+                AdminProblemKind::Unreachable,
+                format!(
+                    "Could not reach the Lerevar host at {}: {}.",
+                    self.base,
+                    root_cause(error)
+                ),
+            );
+        }
+        let reason = if error.is_timeout() {
+            "it took too long".to_string()
+        } else {
+            root_cause(error)
+        };
+        AdminProblem::new(
+            AdminProblemKind::NoAnswer,
             format!(
-                "Failed to read the host's reply from {}: {error}",
+                "The Lerevar host at {} did not answer: {reason}.",
                 self.base
-            )
-        })?;
-        Ok(Response { status, body })
+            ),
+        )
+    }
+
+    fn redirected(&self, reply: &reqwest::Response) -> AdminProblem {
+        let elsewhere = reply
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .map(|location| host_words(&String::from_utf8_lossy(location.as_bytes())))
+            .unwrap_or_else(|| "another address".to_string());
+        AdminProblem::new(
+            AdminProblemKind::Redirected,
+            format!(
+                "{} sends its visitors on to {elsewhere}. Your token was not sent there. If that \
+                 is where the host is, use its address instead.",
+                self.base
+            ),
+        )
+    }
+}
+
+fn expecting(request: reqwest::RequestBuilder, revision: Option<&str>) -> reqwest::RequestBuilder {
+    match revision {
+        Some(revision) => request.header(EXPECTED_REVISION_HEADER, revision),
+        None => request,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hosts_words_are_cut_off_and_cannot_rearrange_the_screen() {
+        assert_eq!(
+            host_words("no\u{1b}[2J\u{202e}pe\nat all"),
+            "no[2Jpe at all"
+        );
+        let long = host_words(&"a".repeat(100_000));
+        assert_eq!(long.chars().count(), MAX_HOST_WORDS + 1);
+    }
 
     fn client(host: &str, port: u16) -> AdminClient {
         AdminClient::new(host, port, "t".to_string()).unwrap()
@@ -206,7 +395,7 @@ mod tests {
             body: r#"{"error":"Another admin change is in progress"}"#.to_string(),
         };
         assert_eq!(
-            response.into_success().unwrap_err(),
+            response.into_success().unwrap_err().message,
             "Another admin change is in progress"
         );
     }
@@ -217,7 +406,7 @@ mod tests {
             status: reqwest::StatusCode::BAD_GATEWAY,
             body: "<html>proxy</html>".to_string(),
         };
-        let error = response.into_success().unwrap_err();
+        let error = response.into_success().unwrap_err().message;
         assert!(error.contains("502"), "{error}");
         assert!(error.contains("proxy"), "{error}");
     }

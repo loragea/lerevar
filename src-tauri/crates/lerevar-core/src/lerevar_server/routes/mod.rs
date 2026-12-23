@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use axum::Router;
 
+pub use admin::MAX_PACKAGE_UPLOAD_BYTES;
+
 use crate::lerevar_server::state::ServerContext;
 
 /// Application HTTP routes. Add new modules here and `.merge()` them in.

@@ -8,6 +8,11 @@
 pub mod archive;
 pub mod client;
 pub mod load_order;
+pub mod problem;
+pub mod server;
+pub mod upload;
 
 pub use archive::package_name_from_archive;
 pub use client::{AdminClient, Response};
+pub use problem::{AdminProblem, AdminProblemKind};
+pub use upload::{AdminUploads, ChosenArchive, ADMIN_UPLOAD_EVENT};

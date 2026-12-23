@@ -1,0 +1,492 @@
+//! The server on a host as its co-admins see and change it.
+//!
+//! Every change goes to the staging area on the host, except where a function
+//! says otherwise, and comes back as the state that follows from it. Two
+//! co-admins may work at once, so a change is sent with the state it was based
+//! on: an edit of the load order is made again on top of what somebody else
+//! has changed, and an apply or a discard, which would take their changes
+//! along, is refused.
+
+use serde::Serialize;
+use sha2::{Digest as _, Sha256};
+use ts_rs::TS;
+
+use super::client::{AdminClient, Response};
+use super::load_order::{order_after_apply, plugin_order, LoadOrderEdit};
+use super::problem::{AdminProblem, AdminProblemKind};
+use crate::admin::{AdminLoadOrder, AdminPendingReply, AdminStatus, StagedPackage};
+use crate::instance_data::{LoadOrder, LoadOrderEntry};
+
+const STATUS_ROUTE: &str = "/admin/status";
+const LOAD_ORDER_ROUTE: &str = "/admin/load-order";
+const DOWNLOAD_PAGE_ROUTE: &str = "/admin/download-page";
+
+/// How often an edit is made again because somebody else was faster.
+const EDIT_ATTEMPTS: usize = 5;
+
+/// More than any mod list has. A page with a row for each would stand still.
+const MAX_PACKAGES: usize = 3_000;
+const MAX_PLUGINS: usize = 20_000;
+
+/// Starts [`ServerState::seen`] for a host that names no revision.
+const UNREVISED: &str = "unrevised-";
+
+/// What a host says about its server at one moment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerState {
+    pub status: AdminStatus,
+    pub load_order: AdminLoadOrder,
+}
+
+impl ServerState {
+    pub async fn read(client: &AdminClient) -> Result<Self, AdminProblem> {
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            let status: AdminStatus = client.get(STATUS_ROUTE).await?.into_success()?.parse()?;
+            let load_order: AdminLoadOrder = client
+                .get(LOAD_ORDER_ROUTE)
+                .await?
+                .into_success()?
+                .parse()?;
+            // Somebody changed something between the two.
+            if status.revision != load_order.revision && attempts < EDIT_ATTEMPTS {
+                continue;
+            }
+            return Ok(Self { status, load_order });
+        }
+    }
+
+    /// Names this state, for asking later whether it is still there.
+    pub fn seen(&self) -> String {
+        if let Some(revision) = &self.load_order.revision {
+            return revision.clone();
+        }
+        let state = serde_json::to_vec(&(&self.load_order, &self.status.pending_changes));
+        let digest = Sha256::digest(state.unwrap_or_default());
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{UNREVISED}{hex}")
+    }
+
+    fn order_after_apply(&self) -> LoadOrder {
+        order_after_apply(&self.load_order, self.status.pending_changes.as_ref())
+    }
+
+    /// The state once the host has taken `order`, from what it answered.
+    fn after_staging(mut self, order: LoadOrder, reply: AdminPendingReply) -> Self {
+        self.status.pending_changes = reply.pending_changes;
+        self.status.revision = reply.revision.clone();
+        self.load_order.pending = Some(order);
+        self.load_order.revision = reply.revision;
+        self
+    }
+}
+
+/// An edit of the load order that the host has staged.
+pub struct StagedEdit<T> {
+    /// What `edit` returned.
+    pub made: T,
+    /// The state before the edit, with what somebody else may have changed.
+    pub before: ServerState,
+    pub order: LoadOrder,
+    /// The host's answer, an [`AdminPendingReply`].
+    pub reply: Response,
+}
+
+/// Has `edit` change the load order the next apply would start from, and
+/// stages the result. If somebody else changes something meanwhile, `edit` is
+/// called again with what is there then.
+pub async fn stage_edit<T>(
+    client: &AdminClient,
+    edit: impl Fn(&mut LoadOrder, &ServerState) -> Result<T, AdminProblem>,
+) -> Result<StagedEdit<T>, AdminProblem> {
+    for _ in 0..EDIT_ATTEMPTS {
+        let before = ServerState::read(client).await?;
+        let mut order = before.order_after_apply();
+        let made = edit(&mut order, &before)?;
+        let revision = before.load_order.revision.as_deref();
+        // A host that cannot refuse an outdated order is asked once more, right
+        // before the change. What is left is the moment between the two.
+        if revision.is_none() && ServerState::read(client).await?.seen() != before.seen() {
+            continue;
+        }
+        let answer = client
+            .post_json(LOAD_ORDER_ROUTE, &order, revision)
+            .await?
+            .into_success();
+        match answer {
+            Ok(reply) => {
+                return Ok(StagedEdit {
+                    made,
+                    before,
+                    order,
+                    reply,
+                })
+            }
+            Err(problem) if problem.kind == AdminProblemKind::Changed => continue,
+            Err(problem) => return Err(problem),
+        }
+    }
+    Err(outdated())
+}
+
+fn outdated() -> AdminProblem {
+    AdminProblem::new(
+        AdminProblemKind::Changed,
+        "Somebody else is changing the same server, so nothing was done.",
+    )
+}
+
+/// Everything the co-admin page shows of a server.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ManagedServer {
+    pub status: AdminStatus,
+    /// Names the state shown. An apply and a discard take it back, so that
+    /// they do only what was on the screen.
+    pub seen: String,
+    /// The packages as they would be after an apply, in load order.
+    pub packages: Vec<ManagedPackage>,
+    /// The plugins as the game would load them after an apply.
+    pub plugin_order: Vec<String>,
+    /// Whether the host sorts the plugins itself.
+    pub plugins_sorted_by_host: bool,
+    pub changes: ApplyChanges,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ManagedPackage {
+    pub entry: LoadOrderEntry,
+    pub state: ManagedPackageState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ManagedPackageState {
+    /// On the server.
+    Installed,
+    /// Uploaded, and on the server from the next apply on.
+    New,
+    /// On the server, and replaced by an upload at the next apply.
+    Replaced,
+}
+
+/// What an apply would change for the players.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ApplyChanges {
+    pub added: Vec<StagedPackage>,
+    pub replaced: Vec<StagedPackage>,
+    pub removed: Vec<String>,
+    pub enabled: Vec<String>,
+    pub disabled: Vec<String>,
+    /// The fewest packages that have to move to get from the old order to the
+    /// new one.
+    pub moved: Vec<String>,
+    pub plugins_enabled: Vec<PackagePlugin>,
+    pub plugins_disabled: Vec<PackagePlugin>,
+    /// Whether the plugins that stay are loaded in another order.
+    pub plugins_reordered: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PackagePlugin {
+    pub package: String,
+    pub plugin: String,
+}
+
+impl ManagedServer {
+    fn of(state: ServerState) -> Result<Self, AdminProblem> {
+        let order = state.order_after_apply();
+        let plugins: usize = order.entries.iter().map(|e| e.plugins.len()).sum();
+        if order.entries.len() > MAX_PACKAGES || plugins > MAX_PLUGINS {
+            return Err(AdminProblem::new(
+                AdminProblemKind::HostFailed,
+                format!(
+                    "The host lists {} packages with {plugins} plugins, which is more than this \
+                     page can show.",
+                    order.entries.len()
+                ),
+            ));
+        }
+
+        let host_order = &state.load_order.plugin_order;
+        let changes = apply_changes(&state, &order);
+        let mut entries = order.entries.clone();
+        entries.sort_by_key(|entry| entry.priority);
+        let in_list = |list: &[StagedPackage], entry: &LoadOrderEntry| {
+            list.iter()
+                .any(|package| package.name == entry.relative_dir)
+        };
+        Ok(Self {
+            seen: state.seen(),
+            packages: entries
+                .into_iter()
+                .map(|entry| ManagedPackage {
+                    state: if in_list(&changes.added, &entry) {
+                        ManagedPackageState::New
+                    } else if in_list(&changes.replaced, &entry) {
+                        ManagedPackageState::Replaced
+                    } else {
+                        ManagedPackageState::Installed
+                    },
+                    entry,
+                })
+                .collect(),
+            plugin_order: plugin_order(&order, host_order),
+            plugins_sorted_by_host: order.content_order.is_none(),
+            changes,
+            status: state.status,
+        })
+    }
+}
+
+fn apply_changes(state: &ServerState, after: &LoadOrder) -> ApplyChanges {
+    let mut changes = ApplyChanges::default();
+    if let Some(pending) = &state.status.pending_changes {
+        (changes.replaced, changes.added) = pending
+            .staged
+            .iter()
+            .cloned()
+            .partition(|package| package.replaces_existing);
+        changes.removed.clone_from(&pending.removals);
+    }
+
+    let mut before: Vec<_> = state.load_order.current.entries.iter().collect();
+    before.sort_by_key(|entry| entry.priority);
+    let mut now: Vec<_> = after.entries.iter().collect();
+    now.sort_by_key(|entry| entry.priority);
+
+    // Where each package that stays was before, in the order they have now.
+    let mut old_places = Vec::new();
+    for entry in &now {
+        let Some(place) = before
+            .iter()
+            .position(|old| old.relative_dir.eq_ignore_ascii_case(&entry.relative_dir))
+        else {
+            continue;
+        };
+        let old = before[place];
+        old_places.push((place, &entry.name));
+        if entry.enabled != old.enabled {
+            let list = if entry.enabled {
+                &mut changes.enabled
+            } else {
+                &mut changes.disabled
+            };
+            list.push(entry.name.clone());
+        }
+        for plugin in &entry.plugins {
+            let was = old
+                .plugins
+                .iter()
+                .find(|old| old.file.eq_ignore_ascii_case(&plugin.file));
+            if was.is_none_or(|was| was.enabled == plugin.enabled) {
+                continue;
+            }
+            let list = if plugin.enabled {
+                &mut changes.plugins_enabled
+            } else {
+                &mut changes.plugins_disabled
+            };
+            list.push(PackagePlugin {
+                package: entry.name.clone(),
+                plugin: plugin.file.clone(),
+            });
+        }
+    }
+    let places: Vec<usize> = old_places.iter().map(|(place, _)| *place).collect();
+    let stay = longest_rising(&places);
+    changes.moved = old_places
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !stay.contains(index))
+        .map(|(_, (_, name))| (*name).clone())
+        .collect();
+
+    let host_order = &state.load_order.plugin_order;
+    let old_plugins = plugin_order(&state.load_order.current, host_order);
+    let new_plugins = plugin_order(after, host_order);
+    let common = |of: &[String], other: &[String]| -> Vec<String> {
+        of.iter()
+            .map(|name| name.to_ascii_lowercase())
+            .filter(|name| other.iter().any(|n| n.eq_ignore_ascii_case(name)))
+            .collect()
+    };
+    changes.plugins_reordered = state.load_order.current.content_order.is_none()
+        != after.content_order.is_none()
+        || common(&old_plugins, &new_plugins) != common(&new_plugins, &old_plugins);
+    changes
+}
+
+/// The indexes of a longest subsequence of `values` that only rises. The rest
+/// is what has to move.
+fn longest_rising(values: &[usize]) -> Vec<usize> {
+    // `length[i]`: how long a run ending at `i` can be; `before[i]`: what comes
+    // before it there.
+    let mut length = vec![1; values.len()];
+    let mut before = vec![None; values.len()];
+    for i in 0..values.len() {
+        for j in 0..i {
+            if values[j] < values[i] && length[j] + 1 > length[i] {
+                length[i] = length[j] + 1;
+                before[i] = Some(j);
+            }
+        }
+    }
+    let mut run = Vec::new();
+    let mut next = (0..values.len()).max_by_key(|&i| length[i]);
+    while let Some(index) = next {
+        run.push(index);
+        next = before[index];
+    }
+    run
+}
+
+pub async fn read_server(client: &AdminClient) -> Result<ManagedServer, AdminProblem> {
+    ManagedServer::of(ServerState::read(client).await?)
+}
+
+/// What an edit led to.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EditedServer {
+    pub server: ManagedServer,
+    /// Whether somebody else had changed something since `seen`. The edit was
+    /// made on top of it, and the page now shows theirs too.
+    pub changed_by_others: bool,
+}
+
+/// Makes `edit` on the load order. `seen` is the state its author looked at.
+pub async fn edit_server(
+    client: &AdminClient,
+    seen: &str,
+    edit: &LoadOrderEdit,
+) -> Result<EditedServer, AdminProblem> {
+    let staged = stage_edit(client, |order, state| {
+        edit.make(order, &state.load_order.plugin_order)
+            .map_err(|reason| match state.seen() == seen {
+                true => AdminProblem::local(reason),
+                false => AdminProblem::new(AdminProblemKind::Changed, reason),
+            })
+    })
+    .await?;
+    let changed_by_others = staged.before.seen() != seen;
+    let reply: AdminPendingReply = staged.reply.parse()?;
+    Ok(EditedServer {
+        server: ManagedServer::of(staged.before.after_staging(staged.order, reply))?,
+        changed_by_others,
+    })
+}
+
+/// Marks a package for removal at the next apply, or takes back an upload.
+pub async fn remove_package(
+    client: &AdminClient,
+    name: &str,
+) -> Result<ManagedServer, AdminProblem> {
+    // The name comes from the host, and must not lead out of this route.
+    if name.contains('/') || name == "." || name == ".." {
+        return Err(AdminProblem::local(format!(
+            "{name} is not the name of a package."
+        )));
+    }
+    client
+        .delete(&format!("/admin/packages/{name}"))
+        .await?
+        .into_success()?;
+    read_server(client).await
+}
+
+/// Publishes what is staged, if it is still what `seen` names.
+pub async fn apply_changes_seen(
+    client: &AdminClient,
+    seen: &str,
+) -> Result<ManagedServer, AdminProblem> {
+    let revision = still_there(client, seen).await?;
+    client
+        .post_long("/admin/apply", revision)
+        .await?
+        .into_success()?;
+    read_server(client).await
+}
+
+/// Throws away what is staged, if it is still what `seen` names.
+pub async fn discard_changes_seen(
+    client: &AdminClient,
+    seen: &str,
+) -> Result<ManagedServer, AdminProblem> {
+    let revision = still_there(client, seen).await?;
+    client
+        .post("/admin/discard", revision)
+        .await?
+        .into_success()?;
+    read_server(client).await
+}
+
+/// The revision to send with a request that is about the state `seen` names. A
+/// host that names none is asked whether it is still at that state.
+async fn still_there<'a>(
+    client: &AdminClient,
+    seen: &'a str,
+) -> Result<Option<&'a str>, AdminProblem> {
+    if !seen.starts_with(UNREVISED) {
+        return Ok(Some(seen));
+    }
+    if ServerState::read(client).await?.seen() == seen {
+        Ok(None)
+    } else {
+        Err(outdated())
+    }
+}
+
+/// Restarts the game server, which throws everyone out of it. At once.
+pub async fn restart_server(client: &AdminClient) -> Result<ManagedServer, AdminProblem> {
+    client
+        .post_long("/admin/restart", None)
+        .await?
+        .into_success()?;
+    read_server(client).await
+}
+
+/// Points players to `address` for the server's TES3MP, or to no page if it is
+/// empty. At once.
+pub async fn set_download_page(
+    client: &AdminClient,
+    address: &str,
+) -> Result<ManagedServer, AdminProblem> {
+    let reply = match address.trim() {
+        "" => client.delete(DOWNLOAD_PAGE_ROUTE).await?,
+        address => {
+            client
+                .post_json(
+                    DOWNLOAD_PAGE_ROUTE,
+                    &serde_json::json!({ "address": address }),
+                    None,
+                )
+                .await?
+        }
+    };
+    reply.into_success()?;
+    read_server(client).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dragging_one_package_shows_as_one_that_moved() {
+        // Places before, in the order of now: the second went to the end.
+        assert_eq!(longest_rising(&[0, 2, 3, 4, 1]).len(), 4);
+        assert!(!longest_rising(&[0, 2, 3, 4, 1]).contains(&4));
+        assert_eq!(longest_rising(&[]).len(), 0);
+    }
+}

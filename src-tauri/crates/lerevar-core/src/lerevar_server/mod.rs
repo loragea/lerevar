@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use log::info;
 
-pub use routes::router;
+pub use routes::{router, MAX_PACKAGE_UPLOAD_BYTES};
 
 /// Binds through `std`, whose sockets child processes do not inherit. On
 /// Windows Tokio's own are inherited: a game started by Lerevar then kept the
