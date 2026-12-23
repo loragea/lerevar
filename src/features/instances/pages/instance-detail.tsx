@@ -366,7 +366,7 @@ function OwnedInstanceDetail({ instance }: { instance: InstanceConfig }) {
         title="Link to your TES3MP"
         description="Optional: the web page where your server's TES3MP can be downloaded. Players see it when they choose a TES3MP for your server, and when theirs turns out to be another build. They open it themselves, and Lerevar downloads nothing from it."
       >
-        <DownloadPageSection instance={instance} />
+        <DownloadPageSection instanceId={instance.id} />
       </DetailSection>
 
       <Separator className="bg-border/60" />

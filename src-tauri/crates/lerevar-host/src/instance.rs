@@ -62,7 +62,6 @@ mod tests {
             release_id: None,
             runtime: None,
             runtime_hint: None,
-            tes3mp_download_page: None,
             remote_host: None,
             remote_sync_port: None,
             last_synced_at: None,

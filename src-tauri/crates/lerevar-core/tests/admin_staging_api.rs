@@ -20,12 +20,10 @@ use lerevar_core::instance_data::{
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};
 use lerevar_core::reporter::{CollectingEventSink, EventSink};
-use lerevar_core::runtime::DownloadPage;
 use lerevar_core::sync_auth::SYNC_PASSWORD_HEADER;
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 
 const SYNC_PASSWORD: &str = "swordfish";
-const DOWNLOAD_PAGE: &str = "https://example.org/tes3mp";
 const NEW_PACKAGE: &str = "New Mod";
 const NEW_PLUGIN: &str = "new.esp";
 // Deliberately not a real TES3 header: the fixture only needs to be a file
@@ -116,7 +114,6 @@ async fn a_co_admin_stages_a_package_and_applies_it() {
         host.hosting_data_dir = Some(data_dir.clone());
         host.hosting_instance_root = Some(instance_root.clone());
         host.hosting_sync_password = Some(SYNC_PASSWORD.to_string());
-        host.hosting_runtime_advice.download_page = DownloadPage::parse(DOWNLOAD_PAGE).ok();
     }
     let audit = Arc::new(CollectingEventSink::default());
     let ctx = ServerContext::builder(sync_host.clone(), new_shared_hosting_manifest_cache())
@@ -243,12 +240,6 @@ async fn a_co_admin_stages_a_package_and_applies_it() {
     assert_eq!(applied_status, reqwest::StatusCode::OK, "{summary}");
     assert_eq!(summary["packageCount"], serde_json::json!(2));
     assert_eq!(summary["passwordRequired"], serde_json::json!(true));
-    // An apply starts hosting anew, and must carry on what the owner had set.
-    let advice = sync_host.lock().unwrap().hosting_runtime_advice.clone();
-    assert_eq!(
-        advice.download_page,
-        DownloadPage::parse(DOWNLOAD_PAGE).ok()
-    );
 
     // ---- The filesystem is what the plan said ------------------------------------
     assert!(data_dir.join(NEW_PACKAGE).join(NEW_PLUGIN).is_file());

@@ -41,4 +41,9 @@ pendingChanges: AdminPendingChanges | null,
  * by a restart. `false` on a host that has not applied anything this
  * run, which is also what a host with no game server reports.
  */
-tes3mpPluginListStale: boolean, };
+tes3mpPluginListStale: boolean, 
+/**
+ * The page players are pointed to for this server's TES3MP, or `null`
+ * when none is set.
+ */
+tes3mpDownloadPage: string | null, };

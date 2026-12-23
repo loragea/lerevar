@@ -29,6 +29,10 @@ pub const ADMIN_RESTART_EVENT: &str = "admin-restart";
 /// thing an operator has to act on after an apply.
 pub const ADMIN_APPLY_EVENT: &str = "admin-apply";
 
+/// Event name for the line a change of the download page emits: who, and
+/// where players are pointed from now on.
+pub const ADMIN_DOWNLOAD_PAGE_EVENT: &str = "admin-download-page";
+
 pub mod apply;
 pub mod capability;
 pub mod restart;

@@ -7,7 +7,7 @@ use lerevar_core::instance_data::{
 };
 use lerevar_core::instance_setup::{instance_tes3mp_dir, password_to_host_with};
 use lerevar_core::runtime::{
-    inspect, normalize_runtime_hint, server_build, DownloadPage, RuntimeHint, RuntimeSource,
+    inspect, load_download_page, normalize_runtime_hint, server_build, RuntimeHint, RuntimeSource,
 };
 
 use crate::config::ResolvedConfig;
@@ -93,14 +93,10 @@ pub fn run_check(
         Some(Err(err)) => println!("  runtime hint:   IGNORED ({err})"),
         None => {}
     }
-    match instance
-        .tes3mp_download_page
-        .as_deref()
-        .map(DownloadPage::parse)
-    {
-        Some(Ok(page)) => println!("  download page:  points players to {page}"),
-        Some(Err(err)) => println!("  download page:  IGNORED ({err})"),
-        None => {}
+    match load_download_page(&data_dir) {
+        Ok(Some(page)) => println!("  download page:  points players to {page}"),
+        Ok(None) => {}
+        Err(err) => println!("  download page:  IGNORED ({err})"),
     }
 
     let password = server_password(resolved, instance_root);

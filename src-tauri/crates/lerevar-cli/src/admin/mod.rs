@@ -24,11 +24,12 @@ use lerevar_core::admin::{AdminStatus, StagedPackage};
 use lerevar_core::instance_data::LoadOrder;
 use lerevar_core::sync_client::resolve_reachable_host;
 
-use crate::cli::{AdminAction, AdminOptions, LoadOrderAction};
+use crate::cli::{AdminAction, AdminOptions, DownloadPageAction, LoadOrderAction};
 use client::AdminClient;
 
 const STATUS_ROUTE: &str = "/admin/status";
 const LOAD_ORDER_ROUTE: &str = "/admin/load-order";
+const DOWNLOAD_PAGE_ROUTE: &str = "/admin/download-page";
 
 /// Builds the client for `options`, failing before any request when the host
 /// address is unusable or no token was given.
@@ -151,6 +152,25 @@ pub async fn run(
             }
             writeln!(out, "Staging cleared.").map_err(write_error)?;
             pending_from(&response.body, out)
+        }
+
+        AdminAction::DownloadPage { action } => {
+            let response = match action {
+                DownloadPageAction::Set { address } => {
+                    client
+                        .post_json(
+                            DOWNLOAD_PAGE_ROUTE,
+                            &serde_json::json!({ "address": address }),
+                        )
+                        .await?
+                }
+                DownloadPageAction::Remove => client.delete(DOWNLOAD_PAGE_ROUTE).await?,
+            }
+            .into_success()?;
+            if options.json {
+                return raw(&response.body, out);
+            }
+            render::download_page(&response.json()?, out)
         }
 
         AdminAction::Restart { yes } => {

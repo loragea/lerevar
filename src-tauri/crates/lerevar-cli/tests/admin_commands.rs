@@ -16,7 +16,7 @@
 use std::io::Write;
 
 use lerevar_cli::admin::client::AdminClient;
-use lerevar_cli::cli::{AdminAction, AdminOptions};
+use lerevar_cli::cli::{AdminAction, AdminOptions, DownloadPageAction};
 use lerevar_core::admin::{add_admin, ROLE_ADMIN};
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
@@ -225,6 +225,24 @@ async fn the_cli_walks_a_package_from_upload_to_applied() {
     let text = run(&client, &options, AdminAction::Status).await.unwrap();
     assert!(text.contains("2 packages, 2 plugins enabled"), "{text}");
     assert!(text.contains("nothing staged"), "{text}");
+
+    // ---- DOWNLOAD PAGE: live at once, and shown by status ------------------------
+    let set = AdminAction::DownloadPage {
+        action: DownloadPageAction::Set {
+            address: "https://example.org/tes3mp".to_string(),
+        },
+    };
+    let text = run(&client, &options, set).await.unwrap();
+    assert!(text.contains("https://example.org/tes3mp"), "{text}");
+    let text = run(&client, &options, AdminAction::Status).await.unwrap();
+    assert!(text.contains("https://example.org/tes3mp"), "{text}");
+    let remove = AdminAction::DownloadPage {
+        action: DownloadPageAction::Remove,
+    };
+    let text = run(&client, &options, remove).await.unwrap();
+    assert!(text.contains("removed"), "{text}");
+    let text = run(&client, &options, AdminAction::Status).await.unwrap();
+    assert!(!text.contains("example.org"), "{text}");
 
     // ---- RESTART: refused, because this host supervises no game server ----------
     let error = run(&client, &options, AdminAction::Restart { yes: true })

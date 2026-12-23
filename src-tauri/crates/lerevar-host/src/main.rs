@@ -20,10 +20,10 @@ use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{PlainHttp, Transport};
 use lerevar_core::process_manager::{launch_tes3mp_server, ProcessManager, ProcessRole};
 use lerevar_core::reporter::EventSink;
+use lerevar_core::runtime::normalize_runtime_hint;
 use lerevar_core::supervisor::run_server_supervisor;
 use lerevar_core::sync_host::{
     activate_hosting, deactivate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
-    RuntimeAdvice,
 };
 
 use cli::{Cli, Command};
@@ -169,6 +169,18 @@ async fn run(cli: Cli) -> Result<i32, String> {
         .with_open_servers_allowed(resolved.config.allow_servers_without_password)
         .shared();
 
+    // The hint is advertised, not applied: a malformed one costs players a
+    // preselected runtime, which is no reason to refuse to host. `--check`
+    // prints the same verdict before a run.
+    let runtime_hint = match instance.runtime_hint.clone().map(normalize_runtime_hint) {
+        Some(Ok(hint)) => Some(hint),
+        Some(Err(err)) => {
+            log::warn!("Ignoring this instance's runtimeHint: {err}");
+            None
+        }
+        None => None,
+    };
+
     activate_hosting(
         &sync_host,
         &manifest_cache,
@@ -176,7 +188,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         data_dir.clone(),
         instance_root.clone(),
         sync_password,
-        RuntimeAdvice::of(&instance),
+        runtime_hint,
         sink.clone(),
     )?;
     log::info!(

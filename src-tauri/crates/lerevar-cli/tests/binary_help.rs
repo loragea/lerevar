@@ -60,6 +60,7 @@ fn admin_help_parses_and_lists_every_subcommand() {
         "order",
         "apply",
         "discard",
+        "download-page",
         "restart",
     ] {
         assert!(

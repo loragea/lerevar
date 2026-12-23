@@ -123,6 +123,10 @@ pub fn status(status: &AdminStatus, base_url: &str, out: Out) -> Result<(), Stri
         );
     }
 
+    if let Some(page) = &status.tes3mp_download_page {
+        say!(out, "Download    players are pointed to {page} for TES3MP");
+    }
+
     pending(status.pending_changes.as_ref(), out)
 }
 
@@ -224,6 +228,18 @@ pub fn applied(body: &serde_json::Value, out: Out) -> Result<(), String> {
     Ok(())
 }
 
+/// What `/admin/download-page` answers with.
+pub fn download_page(body: &serde_json::Value, out: Out) -> Result<(), String> {
+    match body["tes3mpDownloadPage"].as_str() {
+        Some(page) => say!(
+            out,
+            "Players without this server's TES3MP are now pointed to {page}"
+        ),
+        None => say!(out, "The link is removed. Players are pointed to no page."),
+    }
+    Ok(())
+}
+
 /// The outcome `POST /admin/restart` answers with.
 pub fn restarted(body: &serde_json::Value, out: Out) -> Result<(), String> {
     let pid = match body["pid"].as_u64() {
@@ -275,6 +291,7 @@ mod tests {
             tes3mp_server_started_at: None,
             pending_changes: None,
             tes3mp_plugin_list_stale: false,
+            tes3mp_download_page: None,
         };
         status(&empty, "http://myhost:25567", &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();

@@ -140,7 +140,7 @@ pub struct RemoteManifestSummary {
     )]
     #[ts(as = "Option<String>")]
     pub tes3mp_build: Option<BuildHash>,
-    /// The page the host's owner points players to for that TES3MP. `None`
+    /// The page the host points players to for that TES3MP. `None`
     /// when they named none, when the host is older than the field, and when
     /// what it sent is not the address of a page.
     #[serde(

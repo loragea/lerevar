@@ -154,14 +154,14 @@ pub struct RuntimeMismatch {
     pub enforced: bool,
     /// Whether installing `required_tag` from `repo` is worth offering. False
     /// when this instance already has that tag, and when no tag or no
-    /// repository is known: the player then needs the owner's page or answer.
+    /// repository is known: the player then needs the host's page or its owner's answer.
     pub offers_update: bool,
     /// The repository the host named, which may not be `repo`. Empty when it
     /// named none.
     pub hint_repo: String,
     /// Whether the player trusts `hint_repo`.
     pub hint_repo_trusted: bool,
-    /// The page the host's owner points to for their TES3MP, for the player to
+    /// The page the host points to for its TES3MP, for the player to
     /// open if they choose. Lerevar has not checked what is there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(as = "Option<String>")]
@@ -176,7 +176,7 @@ pub struct RuntimeMismatch {
 pub struct Builds {
     pub host: Option<BuildHash>,
     pub installed: Option<BuildHash>,
-    /// Where the host's owner says theirs can be downloaded.
+    /// Where the host says its own can be downloaded.
     pub download_page: Option<DownloadPage>,
 }
 
@@ -215,7 +215,7 @@ pub fn runtime_mismatch(
     };
     if let Some(page) = &builds.download_page {
         mismatch.message.push_str(&format!(
-            " The server's owner links to a page to download their TES3MP from. Once you have \
+            " This server links to a page to download its TES3MP from. Once you have \
              the file, add this server to Lerevar again and choose it as the \"Archive file\". \
              Lerevar has not checked the page: {page}"
         ));
@@ -823,7 +823,7 @@ mod tests {
         }
     }
 
-    /// Whatever the difference is, the player gets the owner's page and what to
+    /// Whatever the difference is, the player gets the host's page and what to
     /// do with it, and is not sent to ask for what the page already answers.
     #[test]
     fn every_mismatch_points_to_the_owners_page() {
