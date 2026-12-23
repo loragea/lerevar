@@ -195,6 +195,31 @@ mod tests {
         }
     }
 
+    /// Windows keeps a file that a program has open from being replaced or
+    /// removed, but only under the name it was opened by. So the game played on
+    /// one server does not hold up a sync of another.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_open_in_the_game_does_not_hold_up_another_server() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = Folder::new(&std::env::temp_dir(), "links-open");
+        let path = |name: &str| folder.0.join(name);
+        let (ones, twos, new) = (path("one"), path("two"), path("new"));
+        std::fs::write(&ones, "a mod").unwrap();
+        std::fs::write(&new, "its next version").unwrap();
+        link(&ones, &twos).unwrap();
+        // As C and C++ programs open a file: others may read and write it.
+        let _game = OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&ones)
+            .unwrap();
+        std::fs::rename(&new, &twos).unwrap();
+        link(&ones, &twos).unwrap();
+        std::fs::remove_file(&twos).unwrap();
+        assert_eq!(std::fs::read(&ones).unwrap(), b"a mod");
+    }
+
     /// `/dev/shm` is in memory, so nothing outside it can be linked to.
     #[cfg(target_os = "linux")]
     #[test]
