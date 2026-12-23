@@ -36,8 +36,11 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Extension, Path as AxumPath, Request, State};
-use axum::http::{header::AUTHORIZATION, HeaderMap, StatusCode};
+use axum::extract::{Extension, Path as AxumPath, Request, State};
+use axum::http::{
+    header::{AUTHORIZATION, CONTENT_LENGTH},
+    HeaderMap, StatusCode,
+};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -67,19 +70,14 @@ use crate::sync_host::{activate_hosting, set_hosting_sync_password};
 
 use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required, ManifestSummary};
 
-/// Body limit for `PUT /admin/packages/{name}`, and only that route: axum's
-/// 2 MiB default is right for the JSON bodies everywhere else, and wrong by
-/// three orders of magnitude for a mod archive. 4 GiB is above the largest
-/// Morrowind package anyone ships (Tamriel Rebuilt is ~2 GiB unpacked) and
-/// still a real ceiling, so a runaway upload cannot fill the host's disk
-/// unbounded.
+/// The largest archive `PUT /admin/packages/{name}` takes. 4 GiB is above the
+/// largest Morrowind package anyone ships (Tamriel Rebuilt is ~2 GiB unpacked)
+/// and still a real ceiling, so one upload cannot fill the host's disk.
+///
+/// [`upload_package`] holds to it itself. axum's own body limit does not reach
+/// a handler that takes the raw `Body`, neither its 2 MiB default nor a
+/// `DefaultBodyLimit` layer.
 pub const MAX_PACKAGE_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-
-/// [`MAX_PACKAGE_UPLOAD_BYTES`] as axum wants it, saturating rather than
-/// wrapping on a 32-bit target.
-fn max_upload_body_bytes() -> usize {
-    usize::try_from(MAX_PACKAGE_UPLOAD_BYTES).unwrap_or(usize::MAX)
-}
 
 /// The authenticated caller, put in the request extensions by
 /// [`authenticate`] for the capability guard and the handlers.
@@ -168,25 +166,17 @@ pub fn router(ctx: Arc<ServerContext>) -> Router {
                     require_capability,
                 )),
         )
-        // Its own sub-router so the raised body limit covers this path and no
-        // other: `DefaultBodyLimit` is a layer, and a layer on the group would
-        // raise the limit for every `/admin` route at once.
-        .merge(packages_router())
-        .layer(middleware::from_fn_with_state(ctx.clone(), authenticate))
-        .with_state(ctx)
-}
-
-fn packages_router() -> Router<Arc<ServerContext>> {
-    Router::new()
         .route(
             "/admin/packages/{name}",
-            put(upload_package).delete(delete_package),
+            put(upload_package)
+                .delete(delete_package)
+                .route_layer(middleware::from_fn_with_state(
+                    Capability::Stage,
+                    require_capability,
+                )),
         )
-        .route_layer(middleware::from_fn_with_state(
-            Capability::Stage,
-            require_capability,
-        ))
-        .layer(DefaultBodyLimit::max(max_upload_body_bytes()))
+        .layer(middleware::from_fn_with_state(ctx.clone(), authenticate))
+        .with_state(ctx)
 }
 
 /// `Authorization: Bearer <token>`, or `None` when the header is missing,
@@ -450,12 +440,17 @@ async fn upload_package(
     State(ctx): State<Arc<ServerContext>>,
     Extension(identity): Extension<AdminIdentity>,
     AxumPath(name): AxumPath<String>,
+    headers: HeaderMap,
     body: Body,
 ) -> Response {
     let name = match validate_staged_package_name(&name) {
         Ok(name) => name,
         Err(reason) => return error_response(StatusCode::BAD_REQUEST, reason),
     };
+    if announced_length(&headers).is_some_and(|length| length > MAX_PACKAGE_UPLOAD_BYTES) {
+        let (status, reason) = too_large(MAX_PACKAGE_UPLOAD_BYTES);
+        return error_response(status, reason);
+    }
 
     let hosted = match hosted_instance(&ctx) {
         Ok(hosted) => hosted,
@@ -475,11 +470,11 @@ async fn upload_package(
     }
 
     let archive = staged_archive_path(&hosted.data_dir, &name);
-    let archive_bytes = match stream_body_to_file(body, &archive).await {
+    let archive_bytes = match stream_body_to_file(body, &archive, MAX_PACKAGE_UPLOAD_BYTES).await {
         Ok(bytes) => bytes,
-        Err(reason) => {
+        Err((status, reason)) => {
             let _ = tokio::fs::remove_file(&archive).await;
-            return error_response(StatusCode::BAD_REQUEST, reason);
+            return error_response(status, reason);
         }
     };
 
@@ -517,25 +512,46 @@ async fn upload_package(
     }
 }
 
-/// Streams a request body to `path`, returning the bytes written. The caller
-/// removes the file on failure.
-async fn stream_body_to_file(body: Body, path: &Path) -> Result<u64, String> {
+fn announced_length(headers: &HeaderMap) -> Option<u64> {
+    headers.get(CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
+}
+
+fn too_large(limit: u64) -> (StatusCode, String) {
+    (
+        StatusCode::PAYLOAD_TOO_LARGE,
+        format!("The archive is larger than this host takes, which is {limit} bytes"),
+    )
+}
+
+/// Streams a request body to `path`, returning the bytes written, and stops at
+/// the first chunk that goes over `limit`: a body need not announce its length.
+/// The caller removes the file on failure.
+async fn stream_body_to_file(
+    body: Body,
+    path: &Path,
+    limit: u64,
+) -> Result<u64, (StatusCode, String)> {
+    let failed = |reason: String| (StatusCode::BAD_REQUEST, reason);
     let mut file = tokio::fs::File::create(path)
         .await
-        .map_err(|error| format!("Failed to create {}: {error}", path.display()))?;
+        .map_err(|error| failed(format!("Failed to create {}: {error}", path.display())))?;
 
     let mut stream = body.into_data_stream();
     let mut written = 0u64;
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|error| format!("Failed to read the upload body: {error}"))?;
+        let chunk =
+            chunk.map_err(|error| failed(format!("Failed to read the upload body: {error}")))?;
+        written = written.saturating_add(chunk.len() as u64);
+        if written > limit {
+            return Err(too_large(limit));
+        }
         file.write_all(&chunk)
             .await
-            .map_err(|error| format!("Failed to write {}: {error}", path.display()))?;
-        written = written.saturating_add(chunk.len() as u64);
+            .map_err(|error| failed(format!("Failed to write {}: {error}", path.display())))?;
     }
     file.flush()
         .await
-        .map_err(|error| format!("Failed to flush {}: {error}", path.display()))?;
+        .map_err(|error| failed(format!("Failed to flush {}: {error}", path.display())))?;
 
     Ok(written)
 }
@@ -1023,6 +1039,26 @@ mod tests {
         let mut map = HeaderMap::new();
         map.insert(AUTHORIZATION, HeaderValue::from_str(value).unwrap());
         map
+    }
+
+    /// The body comes in pieces and without a length, which is how a client
+    /// would get around a check of the header alone.
+    #[tokio::test]
+    async fn an_upload_that_grows_past_the_limit_is_refused() {
+        let path = std::env::temp_dir().join(format!("lerevar-upload-{}", uuid::Uuid::new_v4()));
+        let body = || {
+            Body::from_stream(futures_util::stream::iter([
+                Ok::<_, std::io::Error>("1234"),
+                Ok("5678"),
+            ]))
+        };
+
+        assert_eq!(stream_body_to_file(body(), &path, 8).await, Ok(8));
+
+        let (status, _) = stream_body_to_file(body(), &path, 7).await.unwrap_err();
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(std::fs::metadata(&path).unwrap().len() <= 7);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
