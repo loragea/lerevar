@@ -176,6 +176,13 @@ you join and at every sync. When a file is missing, or is an edition the server
 does not accept, it says so before it downloads anything, and lets you choose
 another copy of the game.
 
+**Your own OpenMW settings.** While TES3MP runs, the server's `openmw.cfg` and
+graphics settings stand in for yours, and yours come back when the game ends.
+That is why Nerevar's window does not close while the game runs. If Nerevar or
+your computer went down in the middle, start Nerevar again. If you have written
+a new `openmw.cfg` by then, it stays, and the one from before the game is beside
+it as `openmw.before-nerevar.cfg`.
+
 **Mods.** Mods come from the server you join, from that server's operator, and
 only for servers you choose to sync with. Read the mod-redistribution notice in
 [the README](../README.md#important-disclaimer-notice--read-before-hosting-or-sharing-mods)
