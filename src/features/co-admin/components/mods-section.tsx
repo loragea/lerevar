@@ -185,6 +185,8 @@ export function ModsSection({
             <div className="flex max-h-[min(50vh,560px)] flex-col gap-3 overflow-y-auto pr-1">
               <PackagePluginList
                 entries={entries}
+                offLabel="Package is off"
+                emptyText="No package on this server has plugins."
                 disabled={disabled}
                 onTogglePlugin={(entry, file) => {
                   const enabled = !entry.plugins.find(

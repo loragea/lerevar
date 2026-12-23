@@ -355,11 +355,17 @@ export function PluginOrderList({
 export function PackagePluginList({
   entries,
   disabled = false,
+  offLabel = "Dir disabled",
+  emptyText = "No plugins detected in scanned folders.",
   onTogglePlugin,
   onMovePlugin,
 }: {
   entries: LoadOrderEntry[];
   disabled?: boolean;
+  /** Said of a package that is turned off. */
+  offLabel?: string;
+  /** Said if no package has plugins. */
+  emptyText?: string;
   onTogglePlugin: (entry: LoadOrderEntry, file: string) => void;
   /** Without it, the order inside a package is not offered. */
   onMovePlugin?: (
@@ -371,9 +377,7 @@ export function PackagePluginList({
   const withPlugins = entries.filter((entry) => entry.plugins.length > 0);
   if (withPlugins.length === 0) {
     return (
-      <p className="font-serif text-base text-foreground/65">
-        No plugins detected in scanned folders.
-      </p>
+      <p className="font-serif text-base text-foreground/65">{emptyText}</p>
     );
   }
 
@@ -390,7 +394,7 @@ export function PackagePluginList({
             </span>
             {!entry.enabled ? (
               <Badge variant="secondary" className="text-xs">
-                Dir disabled
+                {offLabel}
               </Badge>
             ) : null}
           </div>
