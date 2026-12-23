@@ -7,14 +7,15 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 /**
- * The host requires a TES3MP version this instance does not have.
+ * The host needs another TES3MP than the one this instance has.
  *
  * The version is the host's to name; where the build comes from is not — the
  * update fetches the required tag from the repository this instance was
  * installed from, and `mismatch.message` says so when the host suggested a
- * repository the player has not trusted. A mismatch Lerevar cannot act on (a
- * runtime installed from the player's own folder or archive) has no update
- * button: there is no release list to look a tag up in.
+ * repository the player has not trusted. Where core has no update to offer (the
+ * runtime came from the player's own folder or archive, or the host's build
+ * differs under the same version) there is no button, and the message says what
+ * to do instead.
  */
 export function RuntimeMismatchNotice({
   instanceId,
@@ -27,7 +28,8 @@ export function RuntimeMismatchNotice({
   instanceName: string;
   mismatch: RuntimeMismatch;
   disabled?: boolean;
-  onUpdated: () => void;
+  /** Called with what still stands between this instance and the host. */
+  onUpdated: (remaining: RuntimeMismatch | null) => void;
 }) {
   const { runOperation } = useBackgroundOperation();
   const [updating, setUpdating] = useState(false);
@@ -35,20 +37,24 @@ export function RuntimeMismatchNotice({
   const updateRuntime = async () => {
     setUpdating(true);
     try {
-      await runOperation({
+      const remaining = await runOperation({
         instanceId,
         instanceName,
         kind: "updateRuntime",
         detail: `Installing TES3MP ${mismatch.requiredTag}`,
         task: (operationId) =>
-          invoke<void>("update_instance_runtime", {
+          invoke<RuntimeMismatch | null>("update_instance_runtime", {
             instanceId,
             requiredTag: mismatch.requiredTag,
             operationId,
           }),
       });
-      toast.success(`TES3MP ${mismatch.requiredTag} installed`);
-      onUpdated();
+      if (remaining) {
+        toast.warning(remaining.message);
+      } else {
+        toast.success(`TES3MP ${mismatch.requiredTag} installed`);
+      }
+      onUpdated(remaining);
     } catch (error) {
       toast.error(`Runtime update failed: ${error}`);
     } finally {
@@ -62,7 +68,7 @@ export function RuntimeMismatchNotice({
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
         <span>{mismatch.message}</span>
       </p>
-      {mismatch.enforced ? (
+      {mismatch.offersUpdate ? (
         <Button
           variant="outline"
           className="h-10 w-full font-display text-base tracking-[0.15em] uppercase"

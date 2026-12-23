@@ -24,9 +24,9 @@ export function useInstanceSync(instanceId: string) {
     null,
   );
   const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
-  // The TES3MP version this instance's host requires, when it is not the one
-  // installed. Set from core's `runtime-mismatch` event so it is picked up
-  // whether the sync was started from the Sync button or by a launch.
+  // How the host's TES3MP differs from the one installed. Set from core's
+  // `runtime-mismatch` event so it is picked up whether the sync was started
+  // from the Sync button or by a launch.
   const [runtimeMismatch, setRuntimeMismatch] =
     useState<RuntimeMismatch | null>(null);
   // Why the last sync stopped before it downloaded anything, when that was the
@@ -155,7 +155,7 @@ export function useInstanceSync(instanceId: string) {
     lastOutcome,
     runtimeMismatch,
     gameFilesProblem,
-    clearRuntimeMismatch: useCallback(() => setRuntimeMismatch(null), []),
+    setRuntimeMismatch,
     refreshResumeStatus,
     startSync,
     cancelSync,

@@ -44,6 +44,6 @@ pub use trust::{
 };
 pub use update::update_instance_runtime;
 pub use version_lock::{
-    resolve_runtime_hint, runtime_mismatch, untrusted_hint_message, RuntimeHintResolution,
+    resolve_runtime_hint, runtime_mismatch, untrusted_hint_message, Builds, RuntimeHintResolution,
     RuntimeMismatch,
 };

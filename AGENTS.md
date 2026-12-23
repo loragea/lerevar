@@ -30,7 +30,8 @@ Tauri 2 application, three parts:
     once to see whether the machine has the shared libraries it needs, `trust`
     holds the client's trusted-repository list — the only
     thing that decides where a build may be downloaded from — and
-    `version_lock`/`update` let a host pin the TES3MP *tag* its players need
+    `version_lock`/`update` compare the host's build with the player's, by hash
+    where both are known and otherwise by the TES3MP *tag* a host may pin,
     while its `runtime_hint`'s repository is honoured only when the player
     already trusts it), and the supervisor
     that wires them together (`supervisor.rs`, `app_state.rs`). No Tauri

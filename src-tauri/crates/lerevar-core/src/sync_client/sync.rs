@@ -10,8 +10,11 @@ use crate::instance_data::{
     resolve_synced_load_order, validate_manifest_against_disk, write_instance_launch_cfg,
     LerevarManifest, ManifestValidationResult, ResolvedOpenMwConfig,
 };
+use crate::instance_setup::instance_tes3mp_dir;
 use crate::reporter::{emit_event, EventSink};
-use crate::runtime::{runtime_mismatch, RuntimeMismatch, TrustedRuntimeRepos};
+use crate::runtime::{
+    client_build, runtime_mismatch, Builds, RuntimeMismatch, TrustedRuntimeRepos,
+};
 use crate::sync_paths::refuse_lerevars_own_folders;
 
 use super::apply::apply_manifest_to_load_order;
@@ -37,8 +40,8 @@ pub async fn run_instance_sync(
 /// When `force` is true, re-downloads every file. Otherwise resumes using sync-state checksums.
 ///
 /// `trusted` is the player's trusted-repository list, which the version-lock
-/// check reads: a host may pin the TES3MP tag its players need, so every sync
-/// compares that tag against the instance's installed runtime and reports the
+/// check reads: a player needs the TES3MP build the host runs, so every sync
+/// compares the host's against the instance's installed runtime and reports the
 /// difference — as a `runtime-mismatch` event and in the returned
 /// [`SyncOutcome`] — without ever downloading anything on the host's say-so.
 ///
@@ -121,17 +124,8 @@ async fn sync_if_needed_inner(
     );
 
     // The version lock, before anything is downloaded: the summary is where
-    // the host states which TES3MP build it wants its players on.
-    let mismatch = check_runtime_version(
-        &*sink,
-        instance,
-        instance_id,
-        host,
-        port,
-        sync_password,
-        trusted,
-    )
-    .await;
+    // the host states which TES3MP build it runs and wants its players on.
+    let mismatch = check_instance_runtime(&*sink, instance, trusted).await;
 
     let remote = fetch_full_manifest(host, port, sync_password).await?;
     refuse_lerevars_own_folders(&remote, data_dir)?;
@@ -400,22 +394,23 @@ async fn sync_if_needed_inner(
     })
 }
 
-/// Compares the TES3MP version the host asks for against the one this
-/// instance has installed, emitting `runtime-mismatch` when they differ.
+/// Compares the TES3MP the host runs and asks for against the one this
+/// instance has installed, emitting `runtime-mismatch` when they differ. Every
+/// sync does this, and so does whoever has just installed another runtime: the
+/// tag the host asked for may hold another build than the one it runs.
 ///
 /// A host that cannot be asked (its summary endpoint failed while the
 /// manifest still loads) pins nothing: the sync goes ahead and reports no
 /// requirement, rather than refusing to run because a check could not be made.
-async fn check_runtime_version(
+pub async fn check_instance_runtime(
     sink: &dyn EventSink,
     instance: &InstanceConfig,
-    instance_id: &str,
-    host: &str,
-    port: u16,
-    sync_password: Option<&str>,
     trusted: &TrustedRuntimeRepos,
 ) -> Option<RuntimeMismatch> {
-    let summary = match fetch_manifest_summary(host, port, sync_password).await {
+    let host = instance.remote_host.as_deref()?;
+    let port = instance.remote_sync_port?;
+    let summary = match fetch_manifest_summary(host, port, instance.sync_password.as_deref()).await
+    {
         Ok(summary) => summary,
         Err(err) => {
             log::warn!("Could not read {host}'s runtime requirement: {err}");
@@ -423,10 +418,15 @@ async fn check_runtime_version(
         }
     };
 
+    let builds = Builds {
+        host: summary.tes3mp_build,
+        installed: client_build(&instance_tes3mp_dir(Path::new(&instance.path))),
+    };
     let mismatch = runtime_mismatch(
-        instance_id,
+        &instance.id,
         summary.runtime_hint.as_ref().map(|hint| &hint.source),
         instance.runtime.as_ref(),
+        &builds,
         trusted,
     )?;
     log::warn!("{}", mismatch.message);

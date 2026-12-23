@@ -1,5 +1,6 @@
-//! The version lock: the server names the TES3MP *tag*, the client decides
-//! which repository that tag may come from.
+//! The version lock: a player needs the TES3MP build their host runs. The
+//! server names the *tag* and the *hash* of that build, the client decides
+//! which repository a build may come from.
 //!
 //! Two pure decisions live here, both taken in core so the desktop app, the
 //! CLI and the tests reach the same answer:
@@ -9,11 +10,13 @@
 //!   player trusts preselects that repository and tag; one naming anything
 //!   else preselects nothing but the official repository, and is reported.
 //! - [`runtime_mismatch`] — whether the runtime an instance already has still
-//!   satisfies what its host asks for, computed at every sync.
+//!   satisfies what its host asks for, computed at every sync. The hashes
+//!   decide where both are known, and the tags where one is not.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::build_hash::BuildHash;
 use super::source::{RuntimeHint, RuntimeSource, TargetPlatform, DEFAULT_TES3MP_REPO};
 use super::trust::TrustedRuntimeRepos;
 
@@ -126,13 +129,14 @@ pub fn untrusted_hint_message(repo: &str, tag: &str) -> String {
     )
 }
 
-/// A host requiring a TES3MP version this instance does not have installed.
+/// A host needing another TES3MP than the one this instance has installed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RuntimeMismatch {
     pub instance_id: String,
-    /// The tag the host asks for.
+    /// The tag the host asks for. Empty when it names none and only the
+    /// builds' hashes differ.
     pub required_tag: String,
     /// The tag of the runtime this instance has. Empty when the instance's
     /// runtime is not a GitHub release, or was installed by a build that did
@@ -143,10 +147,16 @@ pub struct RuntimeMismatch {
     /// hint alone.
     pub repo: String,
     /// Whether this blocks launching. False when there is nothing to compare —
-    /// a local-directory or archive runtime, or an instance with no recorded
-    /// source — in which case the mismatch is reported and nothing else.
+    /// one side's build hash is unknown, and the runtime came from a folder or
+    /// an archive or has no recorded source — in which case the mismatch is
+    /// reported and nothing else.
     pub enforced: bool,
-    /// The repository the host named, which may not be `repo`.
+    /// Whether installing `required_tag` from `repo` is worth offering. False
+    /// when this instance already has that tag, and when no tag or no
+    /// repository is known: the player then has to ask the host's owner.
+    pub offers_update: bool,
+    /// The repository the host named, which may not be `repo`. Empty when it
+    /// named none.
     pub hint_repo: String,
     /// Whether the player trusts `hint_repo`.
     pub hint_repo_trusted: bool,
@@ -155,16 +165,117 @@ pub struct RuntimeMismatch {
     pub message: String,
 }
 
+/// The builds on the two sides, each as far as it is known.
+#[derive(Debug, Clone, Default)]
+pub struct Builds {
+    pub host: Option<BuildHash>,
+    pub installed: Option<BuildHash>,
+}
+
 /// Compares the runtime an instance has against the one its host requires.
 ///
-/// `None` means "nothing to say": the host advertises no runtime, advertises
-/// one with no tag, or the installed runtime already carries that tag.
+/// The build hashes decide when both are known, since TES3MP itself admits by
+/// them: equal ones match under any tag, and different ones are certain to be
+/// refused. When either is unknown the tags are compared.
+///
+/// `None` means "nothing to say".
+pub fn runtime_mismatch(
+    instance_id: &str,
+    hint: Option<&RuntimeSource>,
+    installed: Option<&RuntimeSource>,
+    builds: &Builds,
+    trusted: &TrustedRuntimeRepos,
+) -> Option<RuntimeMismatch> {
+    let by_tag = tag_mismatch(instance_id, hint, installed, trusted);
+    let (Some(host), Some(have)) = (&builds.host, &builds.installed) else {
+        return by_tag;
+    };
+    if host == have {
+        return None;
+    }
+    match by_tag {
+        Some(mismatch) if mismatch.offers_update => Some(mismatch),
+        _ => Some(build_mismatch(
+            instance_id,
+            hint,
+            installed,
+            host,
+            have,
+            trusted,
+        )),
+    }
+}
+
+/// Two builds that differ, with no update to offer for it.
+fn build_mismatch(
+    instance_id: &str,
+    hint: Option<&RuntimeSource>,
+    installed: Option<&RuntimeSource>,
+    host: &BuildHash,
+    have: &BuildHash,
+    trusted: &TrustedRuntimeRepos,
+) -> RuntimeMismatch {
+    let (hint_repo, required_tag) = match hint {
+        Some(RuntimeSource::GithubRelease { repo, tag, .. }) if !repo.trim().is_empty() => {
+            (repo.clone(), tag.trim().to_string())
+        }
+        Some(RuntimeSource::GithubRelease { tag, .. }) => {
+            (DEFAULT_TES3MP_REPO.to_string(), tag.trim().to_string())
+        }
+        _ => (String::new(), String::new()),
+    };
+    let (repo, installed_tag) = match installed {
+        Some(RuntimeSource::GithubRelease { repo, tag, .. }) => (repo.clone(), tag.clone()),
+        _ => (String::new(), String::new()),
+    };
+
+    let tags = if required_tag.is_empty() {
+        String::new()
+    } else if required_tag == installed_tag {
+        format!(" Both are called {required_tag}.")
+    } else {
+        format!(" It asks for TES3MP {required_tag}.")
+    };
+    let (host, have) = short_hashes(host, have);
+    let message = format!(
+        "This server runs a different build of TES3MP ({host}) from yours ({have}) and would \
+         turn you away.{tags} Ask the server's owner which build it is and where to get it, then \
+         add this server to Lerevar again and choose that build for it."
+    );
+
+    RuntimeMismatch {
+        instance_id: instance_id.to_string(),
+        required_tag,
+        installed_tag,
+        repo,
+        enforced: true,
+        offers_update: false,
+        hint_repo_trusted: trusted.is_trusted(&hint_repo),
+        hint_repo,
+        message,
+    }
+}
+
+/// Ten digits tell two builds apart and can be read out to someone. Where they
+/// do not, one hash is the other shortened, and both are shown in full.
+fn short_hashes<'a>(a: &'a BuildHash, b: &'a BuildHash) -> (&'a str, &'a str) {
+    let short = |hash: &'a BuildHash| hash.as_str().get(..10).unwrap_or(hash.as_str());
+    if short(a) == short(b) {
+        (a.as_str(), b.as_str())
+    } else {
+        (short(a), short(b))
+    }
+}
+
+/// The comparison by tag alone. `None` when the host advertises no runtime,
+/// advertises one with no tag, or the installed runtime already carries that
+/// tag.
 ///
 /// A host may only pin the *version*. Where that version comes from is the
 /// instance's own repository — so a mismatch reported against an untrusted
 /// hint still points the update at the repository the player chose, and says
 /// that the suggestion itself was not trusted.
-pub fn runtime_mismatch(
+fn tag_mismatch(
     instance_id: &str,
     hint: Option<&RuntimeSource>,
     installed: Option<&RuntimeSource>,
@@ -250,6 +361,7 @@ pub fn runtime_mismatch(
         installed_tag,
         repo,
         enforced,
+        offers_update: enforced,
         hint_repo,
         hint_repo_trusted,
         message,
@@ -444,6 +556,7 @@ mod tests {
                 "i1",
                 Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
                 Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
+                &Builds::default(),
                 &TrustedRuntimeRepos::builtin_only(),
             ),
             None
@@ -457,6 +570,7 @@ mod tests {
                 "i1",
                 None,
                 Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.0")),
+                &Builds::default(),
                 &TrustedRuntimeRepos::builtin_only(),
             ),
             None
@@ -472,6 +586,7 @@ mod tests {
                 "i1",
                 Some(&github(DEFAULT_TES3MP_REPO, "")),
                 Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.0")),
+                &Builds::default(),
                 &TrustedRuntimeRepos::builtin_only(),
             ),
             None
@@ -484,6 +599,7 @@ mod tests {
             "i1",
             Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
             Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.0")),
+            &Builds::default(),
             &TrustedRuntimeRepos::builtin_only(),
         )
         .expect("0.8.0 does not satisfy 0.8.1");
@@ -509,6 +625,7 @@ mod tests {
             "i1",
             Some(&github("attacker/tes3mp", "0.9.9")),
             Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
+            &Builds::default(),
             &TrustedRuntimeRepos::builtin_only(),
         )
         .expect("a different tag is a mismatch whoever suggested it");
@@ -538,6 +655,7 @@ mod tests {
                 "i1",
                 Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
                 Some(&installed),
+                &Builds::default(),
                 &TrustedRuntimeRepos::builtin_only(),
             )
             .expect("the requirement is still worth reporting");
@@ -557,6 +675,7 @@ mod tests {
             "i1",
             Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
             None,
+            &Builds::default(),
             &TrustedRuntimeRepos::builtin_only(),
         )
         .expect("worth reporting");
@@ -573,6 +692,7 @@ mod tests {
             "i1",
             Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
             Some(&RuntimeSource::from_legacy_release_id("65767406")),
+            &Builds::default(),
             &TrustedRuntimeRepos::builtin_only(),
         )
         .expect("an unknown version cannot be shown to match");
@@ -580,6 +700,126 @@ mod tests {
         assert!(mismatch.installed_tag.is_empty());
         assert!(
             mismatch.message.contains("never recorded"),
+            "{}",
+            mismatch.message
+        );
+    }
+
+    const OFFICIAL: &str = "68954091c54d0596037c4fb54d2812313b7582a1";
+    const FORK: &str = "f5d26f9ddc8c091b113cfcd9142959c1c7c8a92d";
+
+    fn builds(host: &str, installed: &str) -> Builds {
+        Builds {
+            host: BuildHash::parse(host),
+            installed: BuildHash::parse(installed),
+        }
+    }
+
+    fn every_kind_of_source() -> [Option<RuntimeSource>; 4] {
+        [
+            Some(github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
+            Some(RuntimeSource::LocalDirectory {
+                path: "/opt/tes3mp".to_string(),
+            }),
+            Some(RuntimeSource::Archive {
+                path: "/opt/tes3mp.tar.gz".to_string(),
+            }),
+            None,
+        ]
+    }
+
+    #[test]
+    fn the_same_build_matches_whatever_the_tags_and_the_source_say() {
+        for installed in every_kind_of_source() {
+            assert_eq!(
+                runtime_mismatch(
+                    "i1",
+                    Some(&github("attacker/tes3mp", "another-name")),
+                    installed.as_ref(),
+                    &builds(OFFICIAL, OFFICIAL),
+                    &TrustedRuntimeRepos::builtin_only(),
+                ),
+                None,
+                "{installed:?}"
+            );
+        }
+    }
+
+    /// The same tag, no tag and no hint at all leave nothing to fetch, and
+    /// neither does a runtime that came from the player's own disk.
+    #[test]
+    fn another_build_blocks_and_sends_the_player_to_the_owner() {
+        for installed in every_kind_of_source() {
+            for hint in [
+                None,
+                Some(github(DEFAULT_TES3MP_REPO, "")),
+                Some(github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
+            ] {
+                let mismatch = runtime_mismatch(
+                    "i1",
+                    hint.as_ref(),
+                    installed.as_ref(),
+                    &builds(FORK, OFFICIAL),
+                    &TrustedRuntimeRepos::builtin_only(),
+                )
+                .expect("TES3MP refuses another build");
+                assert!(mismatch.enforced, "{installed:?} {hint:?}");
+                assert!(!mismatch.offers_update, "{installed:?} {hint:?}");
+                for said in [
+                    "different build of TES3MP (f5d26f9ddc) from yours (68954091c5)",
+                    "Ask the server's owner",
+                ] {
+                    assert!(mismatch.message.contains(said), "{}", mismatch.message);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn another_build_under_another_tag_offers_the_update() {
+        let mismatch = runtime_mismatch(
+            "i1",
+            Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1")),
+            Some(&github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.0")),
+            &builds(OFFICIAL, FORK),
+            &TrustedRuntimeRepos::builtin_only(),
+        )
+        .expect("another tag and another build");
+        assert!(mismatch.enforced);
+        assert!(mismatch.offers_update);
+        assert_eq!(mismatch.required_tag, "tes3mp-0.8.1");
+    }
+
+    /// One known build says nothing: the tags decide, as without hashes.
+    #[test]
+    fn one_unknown_build_leaves_the_tags_to_decide() {
+        let trusted = TrustedRuntimeRepos::builtin_only();
+        let hint = github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1");
+        for installed in every_kind_of_source()
+            .into_iter()
+            .chain([Some(github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.0"))])
+        {
+            let compare = |builds: &Builds| {
+                runtime_mismatch("i1", Some(&hint), installed.as_ref(), builds, &trusted)
+            };
+            let by_tag = compare(&Builds::default());
+            assert_eq!(compare(&builds(OFFICIAL, "")), by_tag);
+            assert_eq!(compare(&builds("", OFFICIAL)), by_tag);
+        }
+    }
+
+    #[test]
+    fn a_shortened_hash_is_shown_beside_the_full_one() {
+        let mismatch = runtime_mismatch(
+            "i1",
+            None,
+            None,
+            &builds(&OFFICIAL[..10], OFFICIAL),
+            &TrustedRuntimeRepos::builtin_only(),
+        )
+        .expect("TES3MP compares the whole text");
+        assert!(
+            mismatch.message.contains(&format!("({OFFICIAL})")),
             "{}",
             mismatch.message
         );

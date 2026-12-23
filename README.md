@@ -146,7 +146,9 @@ Connection details can be edited later from the instance settings page without r
 
 Lerevar downloads and runs a TES3MP build, so **which repository that build comes from is your decision, never the server's**. The app trusts the official `tes3mp/tes3mp` repository and the MundusPatensMP fork (`loragea/MundusPatensMP`) out of the box, and **Settings → Trusted runtime sources** is where you add another — a fork whose releases you want to run — by typing its `owner/name` yourself.
 
-A server *can* say which TES3MP version it needs, and Lerevar honours that: at every sync it compares the required version with the one installed, offers to install the right one, and holds the launch until you do. If the server also suggests a repository you have not trusted, Lerevar tells you so and downloads nothing from it — it looks for the required version in the repository your instance already uses instead. A server owner running a fork will tell you which repository to add.
+A TES3MP server lets in only players whose TES3MP is the same build as its own. So at every sync, and before every launch, the server tells Lerevar which build it runs, and Lerevar compares that with your copy, wherever you got it from. If they differ, Lerevar holds the launch and says so. When the server also names a version you do not have, Lerevar offers to install it. Otherwise it asks you to find out from the server's owner which build to use. A server that does not say which build it runs is compared by the name of the version alone.
+
+That never decides where a build comes from. If the server also suggests a repository you have not trusted, Lerevar tells you so and downloads nothing from it — it looks for the required version in the repository your instance already uses instead. A server owner running a fork will tell you which repository to add.
 
 When a server suggests a build from a repository you already trust, joining asks you to confirm that one build — its version, the repository it comes from and how much there is to download — instead of showing the runtime picker; **Choose a different runtime** opens the picker if you want it.
 

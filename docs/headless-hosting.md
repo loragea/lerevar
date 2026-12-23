@@ -201,6 +201,13 @@ second line of `resources/version`, beside the server program that it starts.
 It reads it anew for every client, so restart the TES3MP server after you
 replace the install.
 
+At every sync a client compares that hash with its own copy of TES3MP, whether
+it came from a release, a folder or an archive. The same hash is the same build,
+whatever the release tags say. A different one holds the launch, since TES3MP
+would turn the player away. The player is offered an update when your
+`runtimeHint` below names a tag they do not have, and is otherwise told to ask
+you which build you run. So set the hint, or tell your players where to get it.
+
 `--check` prints the hash that players will be told:
 
 ```
@@ -229,10 +236,11 @@ chosen, and downloads nothing from yours. That is deliberate: a host that
 could name the repository could name one whose "TES3MP" is any executable it
 likes.
 
-The `tag`, though, is honoured either way. At every sync a connected client
-compares it against the build it has installed and, when they differ, offers
-to install the required version — from *its* repository for this instance —
-and refuses to launch until it has. So a fork server's players need to add
+The `tag`, though, is honoured either way. At every sync a client that does
+not already have the build this host runs compares the tag against the version
+it has installed and, when they differ, offers to install the required version
+— from *its* repository for this instance — and refuses to launch until it
+has. So a fork server's players need to add
 the fork's repository once, in Settings, before the hint does anything;
 without that they get the message and no download. Tell them the repository
 slug out of band, alongside your address and password.
@@ -260,8 +268,8 @@ slug out of band, alongside your address and password.
 `repo` is `owner/name`; `tag` is the release tag exactly as published there
 (the official repository's tags read `tes3mp-0.8.1`, not `0.8.1`), and is
 what the client matches against the repository's releases (`releaseId` may be
-left empty) *and* what it enforces against every connected player's installed
-runtime. Only `"kind": "githubRelease"` can be advertised — a path on this
+left empty) *and*, for a player whose build is not known to be this host's,
+what it enforces against the installed runtime. Only `"kind": "githubRelease"` can be advertised — a path on this
 machine means nothing on a player's — and the repository must be public, since
 Lerevar does not sign in to GitHub. Omit the key entirely to suggest nothing,
 which is the default; omit `tag` and you pin no version.

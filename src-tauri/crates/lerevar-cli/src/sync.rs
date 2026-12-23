@@ -37,11 +37,13 @@
 //! ...), plus two of its own: `sync-result` (the `SyncOutcome`) and
 //! `sync-error`. Diagnostics go to stderr (`RUST_LOG=debug` for more).
 //!
-//! A host may require a particular TES3MP version. When the installed runtime
-//! is not it, core emits `runtime-mismatch` and the outcome carries it:
+//! A server admits only the TES3MP build it runs itself. When the installed
+//! runtime is not it, core emits `runtime-mismatch` and the outcome carries it:
 //! `--install-runtime` then updates the runtime from the instance's own
-//! repository before continuing, and without it a requested `--launch` is
-//! refused (exit 1) rather than starting a client the server will not have.
+//! repository before continuing, where the host names a version to update to.
+//! Without the flag, without such a version, or when the update turns out to be
+//! another build still, a requested `--launch` is refused (exit 1) rather than
+//! starting a client the server will not have.
 //!
 //! A host sends its mods and never Morrowind's own files. When the player's
 //! copy lacks one the host's list needs, or has another edition of it, the run
@@ -59,7 +61,7 @@
 //! Exit codes: 0 sync ok (and, with --launch, the client exited with 0 or was
 //! stopped cleanly on a signal); 1 validation failed, the player's own
 //! Morrowind files are not what the host needs, or --launch was asked for while
-//! the host requires a TES3MP version this instance does not have; 2 error.
+//! the host runs a TES3MP build this instance does not have; 2 error.
 
 use std::io::Write;
 use std::path::Path;
@@ -74,9 +76,9 @@ use lerevar_core::process_manager::{launch_tes3mp_client, ProcessManager, Proces
 use lerevar_core::reporter::{emit_event, EventSink};
 use lerevar_core::runtime::{self, RuntimeMismatch, TargetPlatform, TrustedRuntimeRepos};
 use lerevar_core::sync_client::{
-    check_game_files_for_host, instance_game_folder, player_game_folder, refresh_instance_host,
-    sync_if_needed, touch_last_synced, write_synced_client_connection, GameFilesProblem,
-    GameFilesProblemEvent, SyncCoordinator,
+    check_game_files_for_host, check_instance_runtime, instance_game_folder, player_game_folder,
+    refresh_instance_host, sync_if_needed, touch_last_synced, write_synced_client_connection,
+    GameFilesProblem, GameFilesProblemEvent, SyncCoordinator,
 };
 
 use crate::cli::SyncArgs;
@@ -245,13 +247,14 @@ fn print_game_files_problem(problem: &GameFilesProblem) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MismatchAction {
     /// Report it and carry on: either nothing is being launched, or the
-    /// mismatch is one Lerevar cannot act on (a runtime installed from the
-    /// user's own folder or archive, whose version it cannot read).
+    /// mismatch is only a suspicion (a runtime from the user's own folder or
+    /// archive, compared with a host that does not say which build it runs).
     Report,
     /// Install the required version first — what `--install-runtime` asks for.
     Update,
-    /// Refuse: `--launch` was requested and nothing authorised an update, so
-    /// starting the client would connect a wrong build to the server.
+    /// Refuse: `--launch` was requested, and no update was authorised or none
+    /// is known, so starting the client would connect a wrong build to the
+    /// server.
     RefuseLaunch,
 }
 
@@ -268,7 +271,7 @@ pub fn mismatch_action(
     if !mismatch.enforced {
         return MismatchAction::Report;
     }
-    if install_runtime {
+    if install_runtime && mismatch.offers_update {
         MismatchAction::Update
     } else if launch {
         MismatchAction::RefuseLaunch
@@ -361,36 +364,42 @@ pub async fn run(args: SyncArgs) -> Result<i32, String> {
         return Ok(1);
     }
 
-    if let Some(mismatch) = &outcome.runtime_mismatch {
-        match mismatch_action(mismatch, args.install_runtime, args.launch) {
-            MismatchAction::Report => log::warn!("{}", mismatch.message),
-            MismatchAction::RefuseLaunch => {
-                eprintln!(
-                    "lerevar-cli sync: {} Re-run with --install-runtime to install it.",
-                    mismatch.message
-                );
-                return Ok(1);
-            }
-            MismatchAction::Update => {
-                log::info!("{} Installing {}.", mismatch.message, mismatch.required_tag);
-                let source = instance.runtime.clone().ok_or_else(|| {
-                    format!("Instance {instance_id} records no runtime source to update")
-                })?;
-                let updated = runtime::update_instance_runtime(
-                    &instance_tes3mp_dir(Path::new(&instance.path)),
-                    &source,
-                    &mismatch.required_tag,
-                    &trusted,
-                    TargetPlatform::current(),
-                    sink.clone(),
-                    None,
-                )
-                .await?;
-                instance.release_id = updated.legacy_release_id();
-                instance.runtime = Some(updated);
-                persist_synced_instance(&args.config, &mut config, instance.clone())?;
-            }
+    let mut mismatch = outcome.runtime_mismatch;
+    if let Some(found) = mismatch.take_if(|found| {
+        mismatch_action(found, args.install_runtime, args.launch) == MismatchAction::Update
+    }) {
+        log::info!("{} Installing {}.", found.message, found.required_tag);
+        let source = instance
+            .runtime
+            .clone()
+            .ok_or_else(|| format!("Instance {instance_id} records no runtime source to update"))?;
+        let updated = runtime::update_instance_runtime(
+            &instance_tes3mp_dir(Path::new(&instance.path)),
+            &source,
+            &found.required_tag,
+            &trusted,
+            TargetPlatform::current(),
+            sink.clone(),
+            None,
+        )
+        .await?;
+        instance.release_id = updated.legacy_release_id();
+        instance.runtime = Some(updated);
+        persist_synced_instance(&args.config, &mut config, instance.clone())?;
+        // The tag may hold another build than the one the host runs.
+        mismatch = check_instance_runtime(&*sink, &instance, &trusted).await;
+    }
+    if let Some(mismatch) = &mismatch {
+        if mismatch_action(mismatch, false, args.launch) == MismatchAction::RefuseLaunch {
+            let remedy = if mismatch.offers_update {
+                " Re-run with --install-runtime to install it."
+            } else {
+                ""
+            };
+            eprintln!("lerevar-cli sync: {}{remedy}", mismatch.message);
+            return Ok(1);
         }
+        log::warn!("{}", mismatch.message);
     }
 
     // What `launch_instance_client` does for a remote instance once the sync

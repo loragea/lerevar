@@ -23,5 +23,5 @@ pub use metadata::{apply_manifest_metadata, write_synced_client_connection};
 pub use resolve::{
     refresh_instance_host, resolve_reachable_address, resolve_reachable_host, ResolvedAddress,
 };
-pub use sync::{run_instance_sync, sync_if_needed, touch_last_synced};
+pub use sync::{check_instance_runtime, run_instance_sync, sync_if_needed, touch_last_synced};
 pub use types::*;

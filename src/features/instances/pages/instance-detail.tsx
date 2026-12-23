@@ -204,12 +204,12 @@ function ClientPlayControls({
   description: string;
   synced?: boolean;
   syncBusy?: boolean;
-  /** The host's TES3MP version requirement, when the installed build is not it. */
+  /** What the host needs of TES3MP, when the installed build is not it. */
   runtimeMismatch?: RuntimeMismatch | null;
 }) {
   const client = useInstanceProcess(instanceId, "client", synced);
   // A client on a different TES3MP build from the server it is joining does
-  // not work, so the launch waits for the update. The backend refuses it too;
+  // not work, so the launch waits until they match. The backend refuses it too;
   // this only saves the round trip and explains why.
   const versionBlocked = runtimeMismatch?.enforced ?? false;
 
@@ -227,7 +227,10 @@ function ClientPlayControls({
       {versionBlocked ? (
         <>
           <p className="font-serif text-sm text-destructive">
-            {runtimeMismatch?.message} Update the runtime above before playing.
+            {runtimeMismatch?.message}
+            {runtimeMismatch?.offersUpdate
+              ? " Update the runtime above before playing."
+              : null}
           </p>
           <Button
             variant="outline"
@@ -485,7 +488,7 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
           instanceName={instance.name}
           mismatch={sync.runtimeMismatch}
           disabled={syncBusy}
-          onUpdated={sync.clearRuntimeMismatch}
+          onUpdated={sync.setRuntimeMismatch}
         />
       ) : null}
 

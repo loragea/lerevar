@@ -70,16 +70,16 @@ pub struct InstanceSyncStatus {
 /// Everything a completed sync has to say.
 ///
 /// The file check is the sync's own verdict; the runtime mismatch is the
-/// host's version requirement measured against what this instance has
-/// installed, which a caller acts on separately — the app blocks the launch
-/// and offers the update, the CLI exits non-zero for `--launch`.
+/// host's TES3MP measured against what this instance has installed, which a
+/// caller acts on separately — the app blocks the launch and offers the update
+/// where there is one, the CLI exits non-zero for `--launch`.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SyncOutcome {
     pub validation: ManifestValidationResult,
-    /// `None` when the host requires no particular TES3MP version, or when
-    /// the installed runtime already satisfies the one it requires.
+    /// `None` when the host says nothing about its TES3MP, or when the
+    /// installed runtime matches it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_mismatch: Option<RuntimeMismatch>,
     /// Why the sync stopped before it downloaded anything: this player's own
@@ -98,8 +98,9 @@ impl SyncOutcome {
     }
 
     /// Whether the runtime mismatch is one that must be resolved before the
-    /// client may start. A mismatch Lerevar cannot act on (a runtime the
-    /// player installed from their own disk) is reported, not enforced.
+    /// client may start. One that is only a suspicion (a runtime the player
+    /// installed from their own disk, whose build or whose host's build is not
+    /// known) is reported, not enforced.
     pub fn blocks_launch(&self) -> bool {
         self.runtime_mismatch
             .as_ref()
