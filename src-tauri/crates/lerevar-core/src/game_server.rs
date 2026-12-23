@@ -369,8 +369,8 @@ pub fn restart(ctx: &ServerContext) -> Result<RestartOutcome, StartError> {
 /// Stops the game server, and nothing starts it again. Returns whether there
 /// was one to stop.
 ///
-/// Blocking: a start that has begun gives up or ends first, and the process
-/// group is gone when this returns.
+/// Blocking: a start that has begun gives up or ends first, and the whole process
+/// group has been killed when this returns.
 pub fn stop_for_good(ctx: &ServerContext) -> Result<bool, String> {
     ctx.game_server.should_run.store(false, Ordering::SeqCst);
     // A poisoned lock is one of the faults after which the host stops its

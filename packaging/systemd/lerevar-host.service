@@ -49,9 +49,9 @@ Environment=RUST_LOG=info
 Restart=on-failure
 RestartSec=5s
 
-# Shutdown: the daemon kills the TES3MP process group and waits for it to be
-# gone before exiting. KillMode=control-group (the default) is
-# the backstop that reaps anything it somehow missed.
+# Shutdown: the daemon kills the TES3MP process group before it exits.
+# KillMode=control-group (the default) is the backstop that reaps anything it
+# somehow missed.
 TimeoutStopSec=30
 
 # Filesystem: the daemon writes inside the instance tree (manifest, TES3MP's

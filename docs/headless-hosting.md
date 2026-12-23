@@ -426,8 +426,8 @@ A normal run does this, in order:
 3. Start the sync server on the sync port and activate hosting.
 4. Launch the TES3MP dedicated server, piping its output into the log.
 5. Wait, and [start the game server again](#when-the-game-server-goes-down) if it
-   goes down. On SIGTERM/SIGINT: stop the TES3MP process group, wait for the game
-   port to be released, deactivate hosting, exit 0.
+   goes down. On SIGTERM/SIGINT: kill the TES3MP process group, deactivate hosting,
+   exit 0.
 
 Rebuilding costs a checksum pass over the whole data directory at every start
 (seconds for a small list, longer for a big one). `--no-manifest-rebuild` skips
@@ -448,18 +448,20 @@ not stayed up. Meanwhile players can go on syncing and co-admins can still get i
 Each death and each start that failed is one line in the log:
 
 ```
-The TES3MP server stopped on its own (signal: 11 (SIGSEGV)). Starting it again in 5s; players can sync meanwhile
+The TES3MP server stopped on its own (exit status: 139). Starting it again in 5s; players can sync meanwhile
 The TES3MP server did not start, next try in 5s: Another program on the host uses its game port, UDP 25565.
 ```
 
 So **an active service does not mean that the game server is up.** `lerevar-cli admin
 status` and the app's co-admin page say since when it is down and why the last start
-failed.
+failed. TES3MP is run by a script, so a crash shows as an exit status above 128: 139 is a
+segmentation fault.
 
 Every start reads `tes3mp-server-default.cfg` again. If the password is gone from it,
 the server stays down until there is one, unless
 [the config allows servers without one](#2-a-tes3mp-server-install). After a change of
-the game port, restart the daemon: players are told the new one only then.
+the game port, restart the daemon: players are told the new one only then, or when a
+co-admin applies.
 
 A start does not look for changed mods. The game server requires the plugins of the
 manifest that players are served, until a restart of the daemon or an apply builds a new
