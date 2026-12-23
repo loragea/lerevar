@@ -1,9 +1,13 @@
 import { Button } from "@/components/ui/button";
-import { pickMorrowindDataFiles } from "@/features/instances/lib/morrowind-picker";
+import { chooseMorrowindCopy } from "@/features/instances/lib/morrowind-picker";
 import type { GameFilesProblem } from "@/types";
-import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, FolderOpen, Loader2 } from "lucide-react";
 import { useState } from "react";
+
+/** Whether the problem is with the player's files and not with the server. */
+export function anotherCopyMayHelp(problem: GameFilesProblem): boolean {
+  return problem.files.some((issue) => issue.fault !== "notSent");
+}
 
 /**
  * The player's own Morrowind files are not the ones this server needs.
@@ -25,28 +29,15 @@ export function GameFilesNotice({
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const anotherCopyMayHelp = problem.files.some(
-    (issue) => issue.fault !== "notSent",
-  );
+  const showChooser = anotherCopyMayHelp(problem);
 
   const chooseAnotherCopy = async () => {
     setError(null);
-    const picked = await pickMorrowindDataFiles();
-    if ("error" in picked) {
-      setError(picked.error);
-      return;
-    }
     setSaving(true);
-    try {
-      await invoke<void>("set_morrowind_data_files", {
-        morrowindDataFiles: picked.folder,
-      });
-      onChosen();
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setSaving(false);
-    }
+    const failure = await chooseMorrowindCopy();
+    setSaving(false);
+    setError(failure);
+    if (failure === null) onChosen();
   };
 
   return (
@@ -57,7 +48,7 @@ export function GameFilesNotice({
           {problem.message}
         </p>
       </div>
-      {anotherCopyMayHelp ? (
+      {showChooser ? (
         <>
           <Button
             type="button"
