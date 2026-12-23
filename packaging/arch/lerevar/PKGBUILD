@@ -1,7 +1,7 @@
 # Maintainer: Victor Persson <persson.victor.42@gmail.com>
 #
 # The Lerevar desktop app, built from the release tarball of a tag on
-# https://github.com/loragea/nerevar-rs.
+# https://github.com/loragea/lerevar.
 #
 # There is no check(): the workspace test suite is a second full compile of
 # every crate, and this PKGBUILD builds a tagged release that CI already ran
@@ -15,7 +15,7 @@ pkgver=0.2.0
 pkgrel=1
 pkgdesc="Morrowind Multiplayer (TES3MP) instance and mod-sync manager"
 arch=('x86_64')
-url="https://github.com/loragea/nerevar-rs"
+url="https://github.com/loragea/lerevar"
 license=('GPL-3.0-only')
 # The app has no tray icon, so no libappindicator here; webkit2gtk-4.1 pulls
 # in the rest of the webview stack, and TLS is rustls inside the binary.
@@ -26,7 +26,7 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 build() {
-	cd "nerevar-rs-$pkgver"
+	cd "lerevar-$pkgver"
 
 	# The Tauri build runs `pnpm build` first (beforeBuildCommand), so the
 	# frontend dependencies have to be there.
@@ -41,7 +41,7 @@ build() {
 }
 
 package() {
-	cd "nerevar-rs-$pkgver"
+	cd "lerevar-$pkgver"
 
 	local deb
 	deb=$(echo src-tauri/target/release/bundle/deb/*.deb)

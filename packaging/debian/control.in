@@ -5,7 +5,7 @@ Priority: optional
 Architecture: @ARCH@
 Installed-Size: @INSTALLED_SIZE@
 Maintainer: Victor Persson <persson.victor.42@gmail.com>
-Homepage: https://github.com/loragea/nerevar-rs
+Homepage: https://github.com/loragea/lerevar
 Depends: libc6, libgcc-s1, adduser
 Recommends: systemd
 Description: Headless TES3MP host daemon and command-line Lerevar client

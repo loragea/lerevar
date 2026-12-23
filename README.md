@@ -161,7 +161,7 @@ Every runtime install ends with two checks: that the expected files landed, and 
 ## Installing
 
 Native packages for every supported platform, on the
-[releases page](https://github.com/loragea/nerevar-rs/releases):
+[releases page](https://github.com/loragea/lerevar/releases):
 
 | Platform                    | Download                                |
 | --------------------------- | --------------------------------------- |
@@ -232,7 +232,7 @@ The sections below are for contributors, server operators who want deeper contex
 | Multiplayer   | TES3MP (bundled per instance)                      |
 | Engine config | OpenMW / OpenMW cfg generation and launch overlays |
 
-**Repository:** [github.com/loragea/nerevar-rs](https://github.com/loragea/nerevar-rs)
+**Repository:** [github.com/loragea/lerevar](https://github.com/loragea/lerevar)
 
 ---
 
@@ -317,8 +317,8 @@ Both types use isolated directories under the user’s Lerevar data root so conf
 **Development**
 
 ```bash
-git clone https://github.com/loragea/nerevar-rs.git
-cd nerevar-rs
+git clone https://github.com/loragea/lerevar.git
+cd lerevar
 pnpm install
 pnpm tauri dev
 ```

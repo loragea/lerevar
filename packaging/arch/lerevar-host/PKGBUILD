@@ -1,7 +1,7 @@
 # Maintainer: Victor Persson <persson.victor.42@gmail.com>
 #
 # The headless TES3MP host daemon and the command-line Lerevar client, built
-# from the release tarball of a tag on https://github.com/loragea/nerevar-rs.
+# from the release tarball of a tag on https://github.com/loragea/lerevar.
 # Neither binary depends on Tauri, so this needs no Node toolchain — which is
 # the point on a server.
 #
@@ -16,7 +16,7 @@ pkgver=0.2.0
 pkgrel=1
 pkgdesc="Headless TES3MP host daemon and command-line Lerevar client"
 arch=('x86_64')
-url="https://github.com/loragea/nerevar-rs"
+url="https://github.com/loragea/lerevar"
 license=('GPL-3.0-only')
 depends=('glibc' 'gcc-libs')
 makedepends=('rust' 'cargo')
@@ -26,17 +26,17 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 build() {
-	cd "nerevar-rs-$pkgver/src-tauri"
+	cd "lerevar-$pkgver/src-tauri"
 	cargo build --release --locked -p lerevar-host -p lerevar-cli
 }
 
 check() {
-	cd "nerevar-rs-$pkgver/src-tauri"
+	cd "lerevar-$pkgver/src-tauri"
 	cargo test --release --locked -p lerevar-host -p lerevar-cli
 }
 
 package() {
-	cd "nerevar-rs-$pkgver"
+	cd "lerevar-$pkgver"
 
 	install -Dm755 src-tauri/target/release/lerevar-host \
 		"$pkgdir/usr/bin/lerevar-host"

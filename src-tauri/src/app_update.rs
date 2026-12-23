@@ -31,7 +31,7 @@ use crate::data::{GithubAssetResponse, GithubReleaseResponse};
 use crate::github_getters;
 
 /// The repository whose releases an installed Lerevar tracks.
-pub const LEREVAR_REPO: &str = "loragea/nerevar-rs";
+pub const LEREVAR_REPO: &str = "loragea/lerevar";
 
 /// What the frontend should offer the user for an available update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -476,6 +476,6 @@ mod tests {
     /// change of address is a deliberate edit.
     #[test]
     fn updates_come_from_our_own_repository() {
-        assert_eq!(LEREVAR_REPO, "loragea/nerevar-rs");
+        assert_eq!(LEREVAR_REPO, "loragea/lerevar");
     }
 }

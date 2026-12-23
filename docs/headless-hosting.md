@@ -25,7 +25,7 @@ stderr, exits on SIGTERM, and lets systemd do the rest.
 ## Install the package
 
 Every release publishes a Debian package of the daemon and a plain tarball:
-<https://github.com/loragea/nerevar-rs/releases>.
+<https://github.com/loragea/lerevar/releases>.
 
 ```sh
 sudo apt install ./lerevar-host_<version>_amd64.deb

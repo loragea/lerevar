@@ -2,7 +2,7 @@
 
 Lerevar ships as native packages for the desktop app and as a separate package
 for the headless host daemon. Every download lives on the
-[releases page](https://github.com/loragea/nerevar-rs/releases).
+[releases page](https://github.com/loragea/lerevar/releases).
 
 - [Which package do I want?](#which-package-do-i-want)
 - [Debian and Ubuntu](#debian-and-ubuntu)
@@ -77,8 +77,8 @@ Two PKGBUILDs live in the repository — one for the desktop app, one for the
 daemon. They build from the release tarball of a tag:
 
 ```sh
-git clone https://github.com/loragea/nerevar-rs.git
-cd nerevar-rs/packaging/arch/lerevar
+git clone https://github.com/loragea/lerevar.git
+cd lerevar/packaging/arch/lerevar
 makepkg -si
 ```
 
@@ -110,7 +110,7 @@ needs no administrator rights.
 
 The installer is not signed, so Windows stops it the first time with "Windows
 protected your PC". Check that you downloaded it from the
-[releases page](https://github.com/loragea/nerevar-rs/releases), then choose
+[releases page](https://github.com/loragea/lerevar/releases), then choose
 **More info** and **Run anyway**.
 
 `Lerevar_<version>_x64_en-US.msi` is the same application as an MSI, for
