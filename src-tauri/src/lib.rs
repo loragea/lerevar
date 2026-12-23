@@ -490,9 +490,9 @@ pub fn run() {
                     label,
                     event: WindowEvent::CloseRequested { api, .. },
                     ..
-                } if manager.has_global_openmw_session() => {
+                } if manager.has_openmw_session() => {
                     // The game writes its settings when it quits, and someone has to
-                    // put the player's own back after that.
+                    // take the server's out of the player's after that.
                     api.prevent_close();
                     if let Some(window) = app_handle.get_webview_window(&label) {
                         let _ = window.unminimize();
@@ -501,7 +501,7 @@ pub fn run() {
                     let _ = app_handle.emit("close-held", ());
                 }
                 RunEvent::Exit | RunEvent::ExitRequested { .. } => {
-                    manager.restore_global_openmw_session_if_any();
+                    manager.restore_openmw_session_if_any();
                 }
                 _ => {}
             }

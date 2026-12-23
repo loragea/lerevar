@@ -10,11 +10,12 @@ use crate::instance_data::{
     write_instance_launch_cfg,
 };
 use crate::instance_setup::{instance_tes3mp_dir, write_required_data_files_for_resolved};
-use crate::openmw_ini_importer::begin_global_openmw_launch;
+use crate::openmw_ini_importer::{begin_openmw_launch, lerevar_openmw_scaffold_path};
 use crate::reporter::{emit_event, EventSink};
 use crate::runtime::TargetPlatform;
 use crate::sync_client::types::{ProcessOutputEvent, ProcessStatusEvent, ProcessStream};
 
+use super::profile::{direct_server, ClientProfile};
 use super::state::{spawn_exit_watcher, ProcessManager};
 use super::types::ProcessRole;
 
@@ -168,38 +169,38 @@ pub fn launch_tes3mp_client(
     instance_root: &Path,
     data_dir: &Path,
 ) -> Result<(), String> {
-    let (launch_cfg, launch_settings) = match prepare_launch_cfg(data_dir) {
-        Ok(paths) => paths,
-        Err(err) => return Err(err),
-    };
-
-    let global_session = match begin_global_openmw_launch(&launch_cfg, launch_settings.as_deref()) {
-        Ok(session) => session,
-        Err(err) => return Err(err),
-    };
-    manager.store_global_openmw_session(global_session)?;
-
+    let (launch_cfg, launch_settings) = prepare_launch_cfg(data_dir)?;
     let tes3mp_dir = instance_tes3mp_dir(instance_root);
     let exe = find_executable(&tes3mp_dir, CLIENT_EXE_NAMES, 5).ok_or_else(|| {
-        manager.restore_global_openmw_session_if_any();
         format!(
             "Could not find TES3MP client executable under {}",
             tes3mp_dir.display()
         )
     })?;
+    let exe_dir = exe.parent().unwrap_or(&tes3mp_dir);
 
     let mut command = Command::new(&exe);
-    configure_tes3mp_command(&mut command, exe.parent().unwrap_or(&tes3mp_dir));
-
-    log::info!(
-        "Launching TES3MP client using global openmw.cfg swap and launch overlay at {}",
-        launch_cfg.display()
-    );
+    configure_tes3mp_command(&mut command, exe_dir);
+    let profile = ClientProfile::of(instance_root)?;
+    profile.direct(&mut command, exe_dir)?;
+    manager.begin_openmw_session(|| {
+        let paths = profile.prepare()?;
+        log::info!(
+            "Launching the TES3MP client with its settings in {}",
+            paths.dir.display()
+        );
+        begin_openmw_launch(
+            paths,
+            &lerevar_openmw_scaffold_path()?,
+            &launch_cfg,
+            launch_settings.as_deref(),
+        )
+    })?;
 
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(err) => {
-            manager.restore_global_openmw_session_if_any();
+            manager.restore_openmw_session_if_any();
             return Err(format!("Failed to launch TES3MP client: {err}"));
         }
     };
@@ -230,7 +231,7 @@ pub fn launch_tes3mp_client(
 
     thread::sleep(Duration::from_millis(900));
     if let Ok(Some(status)) = child.try_wait() {
-        manager.restore_global_openmw_session_if_any();
+        manager.restore_openmw_session_if_any();
         let mut message = format!(
             "TES3MP client exited immediately (code {:?}). Check the client output console below.",
             status.code()
@@ -287,6 +288,7 @@ pub fn launch_tes3mp_server(
 
     let mut command = Command::new(&exe);
     configure_tes3mp_command(&mut command, exe.parent().unwrap_or(&tes3mp_dir));
+    direct_server(&mut command, instance_root)?;
 
     let mut child = command
         .spawn()

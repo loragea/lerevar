@@ -145,8 +145,13 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
 - **What a host sends is untrusted input.** A host may be hijacked, so nothing
   in its manifest or summary may start a program on a player's computer or
   name a path outside the instance.
-- **The player's own OpenMW files come back.** While TES3MP runs, an instance's
-  `openmw.cfg` and `settings.cfg` stand in for theirs. A record is on disk
+- **Every instance has its own settings folder,** `<instance>/profile`, shared with
+  no other instance and no OpenMW installed outside Lerevar
+  (`process_manager/profile.rs`). On Windows two things cannot be told to use it:
+  OpenMW 0.47, for which the instance's files stand in for the player's own, and
+  a TES3MP server.
+- **What the player had comes back.** While TES3MP runs, the server's `openmw.cfg`
+  and `settings.cfg` are in place in the folder it reads. A record is on disk
   before the first file is replaced, and nothing is put back before the game is
   gone, since it writes its settings as it quits
   (`openmw_ini_importer/global_cfg.rs`).

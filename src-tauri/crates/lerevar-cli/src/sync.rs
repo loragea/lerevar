@@ -26,9 +26,9 @@
 //!   --force     re-download every file instead of resuming from sync-state
 //!   --launch    after a valid sync, launch the instance's TES3MP client and
 //!               block until it exits or this process gets SIGTERM/SIGINT
-//!   --onboard   first write the global OpenMW scaffold (openmw.lerevar.cfg)
-//!               from that Data Files dir, exactly like the app's onboarding —
-//!               needed once per user profile before --launch can work
+//!   --onboard   first write the OpenMW scaffold (openmw.lerevar.cfg) from that
+//!               Data Files dir, exactly like the app's onboarding — needed
+//!               once per user before --launch can work
 //! ```
 //!
 //! Output: one JSON object per line on stdout, `{"event": <name>, "payload":
@@ -50,13 +50,12 @@
 //! stops with exit 1 before it downloads anything, the runtime included. Core
 //! emits `game-files-problem`, and stderr carries the message the app shows.
 //!
-//! `--launch` does the global `openmw.cfg` swap exactly like the app: it
-//! composes the profile's `openmw.lerevar.cfg` with the instance launch cfg
-//! into the per-user OpenMW config dir (`$XDG_CONFIG_HOME/openmw` on Linux,
-//! `Documents/My Games/OpenMW` on Windows, `~/Library/Preferences/openmw` on
-//! macOS) for the client's lifetime and restores it afterwards. Run it with
-//! the environment you want the client to see, and never two at once per
-//! profile.
+//! `--launch` gives the client its config exactly like the app: it composes
+//! `openmw.lerevar.cfg` with the instance launch cfg into the instance's own
+//! folder, `<instance>/profile/config/openmw`, for the client's lifetime. Official
+//! TES3MP 0.8.1 on Windows cannot be told to read that one, so there it is the
+//! player's `Documents/My Games/OpenMW`, which is restored afterwards. Never run
+//! two at once for one instance.
 //!
 //! Exit codes: 0 sync ok (and, with --launch, the client exited with 0 or was
 //! stopped cleanly on a signal); 1 validation failed, the player's own
@@ -305,10 +304,7 @@ async fn wait_for_shutdown_signal() {
 pub async fn run(args: SyncArgs) -> Result<i32, String> {
     if let Some(data_files) = &args.onboard {
         generate_default_global_openmw_config(data_files.to_string_lossy().into_owned()).await?;
-        log::info!(
-            "Wrote the global OpenMW scaffold from {}",
-            data_files.display()
-        );
+        log::info!("Wrote the OpenMW scaffold from {}", data_files.display());
     }
 
     let mut config = load_lerevar_config_at(&args.config)?;
@@ -426,7 +422,7 @@ pub async fn run(args: SyncArgs) -> Result<i32, String> {
     )?;
 
     // The exit watcher (not `is_running`) is the authority on "the client is
-    // gone": it is the path that restores the global openmw.cfg and emits the
+    // gone": it is the path that ends the settings session and emits the
     // final process-status, so waiting on its event never races it.
     let stopped_by_signal = tokio::select! {
         _ = wait_for_shutdown_signal() => true,

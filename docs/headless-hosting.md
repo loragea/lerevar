@@ -95,6 +95,7 @@ The layout the daemon expects, using `/srv/lerevar/mundus` as the instance root:
 ```
 /srv/lerevar/mundus/
 ├── tes3mp/            # the TES3MP install (tes3mp-server, its cfg, server/)
+├── profile/           # made at the first start: the server's logs
 └── data/              # one directory per mod package
     ├── Better Bodies/
     ├── Tamriel Rebuilt/
@@ -370,8 +371,8 @@ on the player's own disk: `screenshot format` in `[General]`, and `nav mesh path
 prefix` and `recast mesh path prefix` in `[Navigator]`.
 
 The manifest carries the whole file, so players receive changes on their next
-sync. Their client applies the OpenMW settings only while TES3MP runs and puts
-their own `openmw.cfg` and `settings.cfg` back afterwards. The TES3MP server
+sync. Their client applies the OpenMW settings only while TES3MP runs and takes
+them out of the player's own afterwards. The TES3MP server
 reads `config.lua` only when it starts, so a change to `tes3mpGameSettings`
 takes effect after a server restart.
 

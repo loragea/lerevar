@@ -63,6 +63,13 @@ pub fn default_instances_dir_under(user_data_dir: &Path) -> PathBuf {
         .join(DEFAULT_INSTANCES_DIR_NAME)
 }
 
+/// `<user data dir>/Lerevar`, for what belongs to this user and to no one instance.
+pub fn lerevar_user_data_dir() -> Result<PathBuf, String> {
+    let user_data_dir =
+        dirs::data_dir().ok_or_else(|| "Failed to resolve the user data directory".to_string())?;
+    Ok(user_data_dir.join(DEFAULT_DATA_DIR_NAME))
+}
+
 /// [`default_instances_dir_under`] applied to this user's data directory.
 pub fn default_instances_dir() -> Result<PathBuf, String> {
     let user_data_dir =
@@ -214,7 +221,7 @@ pub async fn set_root_path(state: &Mutex<AppState>, path: String) -> Result<(), 
     Ok(())
 }
 
-/// Generates the global OpenMW scaffold from a Morrowind `Data Files`
+/// Generates the OpenMW scaffold from a Morrowind `Data Files`
 /// directory and records the directory in `config.json`.
 ///
 /// Both halves of what onboarding's Morrowind step means, in the order that
@@ -609,7 +616,7 @@ pub async fn validate_global_openmw_config() -> Result<bool, String> {
     crate::openmw_ini_importer::validate_lerevar_openmw_scaffold()
 }
 
-/// Writes the global OpenMW scaffold from a Morrowind installation the user
+/// Writes the OpenMW scaffold from a Morrowind installation the user
 /// pointed at during onboarding. (Idea never built: fetch a TES3MP release and
 /// run its bundled `openmw-wizard` to derive this instead of asking for a path.)
 pub async fn generate_default_global_openmw_config(

@@ -180,12 +180,28 @@ you join and at every sync. When a file is missing, or is an edition the server
 does not accept, it says so before it downloads anything, and lets you choose
 another copy of the game.
 
-**Your own OpenMW settings.** While TES3MP runs, the server's `openmw.cfg` and
-graphics settings stand in for yours, and yours come back when the game ends.
-That is why Lerevar's window does not close while the game runs. If Lerevar or
-your computer went down in the middle, start Lerevar again. If you have written
-a new `openmw.cfg` by then, it stays, and the one from before the game is beside
-it as `openmw.before-lerevar.cfg`.
+**Your own OpenMW or TES3MP.** Each server you join has its own copy of TES3MP
+and its own settings, key bindings and logs, in the folder `profile` of its
+instance. Neither another server nor an OpenMW or TES3MP you installed yourself
+shares a file with it, and they may be of different versions. A new server starts
+with the settings you last played with on the same OpenMW version, or else with
+the `settings.cfg` of your own OpenMW.
+
+On Windows, three things still go by `Documents\My Games\OpenMW`:
+
+- **Official TES3MP 0.8.1 as you play.** While it runs, the server's `openmw.cfg`
+  and graphics settings stand in for yours there, and yours come back when the
+  game ends. What you change in the game's menus, keys included, is kept there
+  too, for every such server and for your own OpenMW. If Lerevar or your computer
+  went down in the middle, start Lerevar again. If you have written a new
+  `openmw.cfg` by then, it stays, and the one from before the game is beside it
+  as `openmw.before-lerevar.cfg`.
+- **A server you host,** whatever its version. It reads and logs there.
+- **A `tes3mp-client.cfg` of your own,** if you have made one there. It has a say
+  over the chat window, but not over which server you join.
+
+Lerevar's window does not close while the game runs, because it takes the
+server's graphics settings out of yours when the game ends.
 
 **Mods.** Mods come from the server you join, from that server's operator, and
 only for servers you choose to sync with. Read the mod-redistribution notice in

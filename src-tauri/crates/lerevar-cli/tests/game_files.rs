@@ -6,7 +6,7 @@
 //! here is a folder that does not exist, so trying to install it is an error
 //! and exit code 2.
 //!
-//! Linux only: `XDG_CONFIG_HOME` is what keeps the binary away from the
+//! Linux only: the XDG variables are what keep the binary away from the
 //! OpenMW configuration of whoever runs the test.
 #![cfg(target_os = "linux")]
 
@@ -113,6 +113,7 @@ async fn a_missing_game_file_stops_the_run_before_the_runtime_is_installed() {
         .arg("--config")
         .arg(&config)
         .env("XDG_CONFIG_HOME", root.join("xdg"))
+        .env("XDG_DATA_HOME", root.join("xdg-data"))
         .output()
         .await
         .unwrap();

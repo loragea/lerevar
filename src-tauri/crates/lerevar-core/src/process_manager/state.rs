@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use crate::openmw_ini_importer::GlobalOpenMwLaunchSession;
+use crate::openmw_ini_importer::OpenMwLaunchSession;
 use crate::reporter::{emit_event, EventSink};
 use crate::sync_client::types::ProcessStatusEvent;
 
@@ -22,38 +22,43 @@ pub struct ManagedProcess {
 
 pub struct ProcessManager {
     processes: Mutex<HashMap<String, ManagedProcess>>,
-    global_openmw_session: OpenMwSessionSlot,
+    openmw_session: OpenMwSessionSlot,
 }
 
-type OpenMwSessionSlot = Arc<Mutex<Option<GlobalOpenMwLaunchSession>>>;
+type OpenMwSessionSlot = Arc<Mutex<Option<OpenMwLaunchSession>>>;
 
 impl ProcessManager {
     pub fn new() -> Self {
         Self {
             processes: Mutex::new(HashMap::new()),
-            global_openmw_session: Arc::new(Mutex::new(None)),
+            openmw_session: Arc::new(Mutex::new(None)),
         }
     }
 
-    pub fn store_global_openmw_session(
+    /// Runs `begin`, which puts the files of a session in place, unless the last session still
+    /// has to put its own back.
+    pub fn begin_openmw_session(
         &self,
-        session: GlobalOpenMwLaunchSession,
+        begin: impl FnOnce() -> Result<OpenMwLaunchSession, String>,
     ) -> Result<(), String> {
         let mut guard = self
-            .global_openmw_session
+            .openmw_session
             .lock()
             .map_err(|_| "Process manager lock poisoned".to_string())?;
         if guard.is_some() {
-            return Err("Global OpenMW config is already swapped for launch".to_string());
+            return Err(
+                "The last TES3MP session has not ended yet. Close the game, or try again in a moment."
+                    .to_string(),
+            );
         }
-        *guard = Some(session);
+        *guard = Some(begin()?);
         Ok(())
     }
 
-    /// Puts the client on record with the stored session, for a Lerevar that comes after this
+    /// Puts the client on record with the session, for a Lerevar that comes after this
     /// one while the client still runs.
     pub fn client_started(&self, pid: u32) {
-        let Ok(mut guard) = self.global_openmw_session.lock() else {
+        let Ok(mut guard) = self.openmw_session.lock() else {
             return;
         };
         if let Some(Err(err)) = guard.as_mut().map(|session| session.game_started(pid)) {
@@ -61,16 +66,16 @@ impl ProcessManager {
         }
     }
 
-    /// Puts the player's own OpenMW files back, unless the client still runs. They then stay
-    /// on record for the next start of Lerevar.
-    pub fn restore_global_openmw_session_if_any(&self) {
-        restore_openmw_session(&self.global_openmw_session);
+    /// Puts the files the client found in its folder back, unless it still runs. They then
+    /// stay on record for the next launch or start of Lerevar.
+    pub fn restore_openmw_session_if_any(&self) {
+        restore_openmw_session(&self.openmw_session);
     }
 
-    /// Whether the player's OpenMW files are swapped for an instance's: from just before the
-    /// client starts until it is gone and they are back.
-    pub fn has_global_openmw_session(&self) -> bool {
-        self.global_openmw_session
+    /// Whether the client's folder holds what is there for one session only: from just before
+    /// the client starts until it is gone and the player's files are back.
+    pub fn has_openmw_session(&self) -> bool {
+        self.openmw_session
             .lock()
             .is_ok_and(|guard| guard.is_some())
     }
@@ -176,7 +181,7 @@ impl ProcessManager {
         let instance_id = instance_id.to_string();
         let role_str = role.as_str().to_string();
         let session = match role {
-            ProcessRole::Client => Some(self.global_openmw_session.clone()),
+            ProcessRole::Client => Some(self.openmw_session.clone()),
             ProcessRole::Server => None,
         };
         stop_child_in_background(
@@ -217,7 +222,7 @@ impl ProcessManager {
 
         let exit_code = kill_and_reap(&child_arc);
         if role == ProcessRole::Client {
-            self.restore_global_openmw_session_if_any();
+            self.restore_openmw_session_if_any();
         }
         let Some(exit_code) = exit_code else {
             // Already gone (raced with natural exit); the exit watcher
@@ -299,10 +304,10 @@ impl ProcessManager {
     /// loop, the delete guard), and an observer must never consume the exit.
     /// Only `spawn_exit_watcher` (natural exit) and the stop paths reap a
     /// child, because those are the paths that emit the final
-    /// `process-status` and restore the swapped global `openmw.cfg`; if a
+    /// `process-status` and end the session of the client's folder; if a
     /// poll cleared the slot first, the watcher would see an empty slot,
-    /// take it for a `stop()` and return silently — leaving the user's
-    /// `openmw.cfg` swapped out for the composed launch config.
+    /// take it for a `stop()` and return silently — leaving the host's settings
+    /// among the player's.
     ///
     /// So an exited-but-unreaped child reports `Ok(false)` while its entry
     /// stays in the map. `try_wait` caches the status, so the watcher still
@@ -350,8 +355,8 @@ fn restore_openmw_session(slot: &OpenMwSessionSlot) {
     let Some(session) = guard.take() else {
         return;
     };
-    if let Err(err) = crate::openmw_ini_importer::restore_global_openmw_launch(session) {
-        log::error!("Failed to restore global OpenMW config after TES3MP launch: {err}");
+    if let Err(err) = crate::openmw_ini_importer::restore_openmw_launch(session) {
+        log::error!("Failed to put the player's OpenMW files back after TES3MP: {err}");
     }
 }
 
@@ -482,7 +487,7 @@ pub fn spawn_exit_watcher(
 
         manager.remove(&instance_id, role);
         if role == ProcessRole::Client {
-            manager.restore_global_openmw_session_if_any();
+            manager.restore_openmw_session_if_any();
         }
         emit_event(
             &*sink,
@@ -635,17 +640,6 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(10));
         }
-
-        // The watcher also runs `restore_global_openmw_session_if_any` on
-        // this (client) path — the call that puts the user's own
-        // `openmw.cfg` back. It is a no-op here because no session is
-        // stored: `GlobalOpenMwLaunchSession` has private fields and is only
-        // built by `begin_global_openmw_launch`, which reads and writes the
-        // real per-user OpenMW config directory. Covering the restore itself
-        // therefore needs an end-to-end launch, not a unit test; what is
-        // pinned here is that the watcher reaches that code at all, which is
-        // precisely what the stolen-exit bug prevented.
-        assert!(manager.global_openmw_session.lock().unwrap().is_none());
     }
 
     /// The app's window may close as soon as the session is over, and must not before.
@@ -654,7 +648,9 @@ mod tests {
         let (session, dir, players_own) =
             crate::openmw_ini_importer::begun_session("stopped-client");
         let manager = ProcessManager::new();
-        manager.store_global_openmw_session(session).unwrap();
+        manager.begin_openmw_session(|| Ok(session)).unwrap();
+        let refused = manager.begin_openmw_session(|| panic!("no file is touched"));
+        assert!(refused.is_err());
         let client = Command::new(if cfg!(windows) { "ping" } else { "sleep" })
             .args(if cfg!(windows) {
                 &["-n", "60", "127.0.0.1"][..]
@@ -669,7 +665,7 @@ mod tests {
 
         assert!(manager.stop(None, "inst", ProcessRole::Client).unwrap());
         let start = Instant::now();
-        while manager.has_global_openmw_session() {
+        while manager.has_openmw_session() {
             assert!(start.elapsed() < DEADLINE, "the session never ended");
             thread::sleep(Duration::from_millis(1));
         }

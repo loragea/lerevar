@@ -202,7 +202,7 @@ The dashboard is the home screen after setup:
 - **Settings** — Lerevar-wide options such as sync port.
 - **MO2 plugin** — workflow for exporting a Mod Organizer 2 mod list into Lerevar.
 
-Each instance keeps its own TES3MP copy, data directory, and OpenMW launch configuration so different servers never overwrite each other. When you create an instance you choose where that TES3MP build comes from — a GitHub release Lerevar downloads for you (the official TES3MP repository, or a custom one such as a fork that publishes its own builds), a folder you already have unpacked, or a release archive on disk. Lerevar copies or extracts it into the instance either way; nothing is run from the original location.
+Each instance keeps its own TES3MP copy, data directory, OpenMW launch configuration, and settings, so different servers never overwrite each other and an OpenMW or TES3MP you installed yourself is left alone (with [one exception on Windows](docs/installing.md#what-lerevar-does-not-install)). When you create an instance you choose where that TES3MP build comes from — a GitHub release Lerevar downloads for you (the official TES3MP repository, or a custom one such as a fork that publishes its own builds), a folder you already have unpacked, or a release archive on disk. Lerevar copies or extracts it into the instance either way; nothing is run from the original location.
 
 ---
 
@@ -256,7 +256,7 @@ Lerevar splits responsibilities between a React frontend and a Rust backend invo
 | `instance_data`       | Manifest build/load, load order, MO2 CSV import, OpenMW resolution      |
 | `instance_setup`      | TES3MP server/client default cfg, instance layout                       |
 | `process_manager`     | Launch/stop TES3MP client and server, stdout/stderr streaming           |
-| `openmw_ini_importer` | Global OpenMW scaffold and per-instance launch cfg                      |
+| `openmw_ini_importer` | OpenMW scaffold and per-instance launch cfg                             |
 | `port_conflict`       | Detect processes blocking sync or game ports                            |
 | `config`              | Persistent `config.json` (instances, paths, sync port, onboarding flag) |
 

@@ -71,7 +71,7 @@ pub struct SyncArgs {
     #[arg(long)]
     pub launch: bool,
 
-    /// First write the global OpenMW scaffold from this Morrowind `Data
+    /// First write the OpenMW scaffold from this Morrowind `Data
     /// Files` directory, exactly like the app's onboarding.
     #[arg(long, value_name = "DATA FILES")]
     pub onboard: Option<PathBuf>,
