@@ -8,9 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lerevar_core::admin::{
-    add_admin, load_pending, save_pending, EXPECTED_REVISION_HEADER, ROLE_ADMIN,
+    add_admin, load_pending, save_pending, staged_package_dir, StagedPackage,
+    EXPECTED_REVISION_HEADER, ROLE_ADMIN,
 };
-use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
+use lerevar_core::instance_data::{
+    build_manifest, load_load_order, scan_and_merge_load_order, PackageKind,
+};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};
 use lerevar_core::reporter::{CollectingEventSink, EventSink};
@@ -23,6 +26,8 @@ pub struct CoAdminHost {
     pub token: String,
     /// What the host logs, one entry per event.
     pub journal: Arc<CollectingEventSink>,
+    /// The host's own state, to hold up what it does.
+    pub context: Arc<ServerContext>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -111,6 +116,7 @@ impl CoAdminHost {
             .shared();
         let listener = try_bind(0).await.unwrap();
         let port = listener.local_addr().unwrap().port();
+        let context = ctx.clone();
         let server = tokio::spawn(async move {
             let _ = serve(listener, ctx).await;
         });
@@ -122,6 +128,7 @@ impl CoAdminHost {
             address: format!("http://127.0.0.1:{port}"),
             token,
             journal,
+            context,
             server,
         }
     }
@@ -178,6 +185,23 @@ impl CoAdminHost {
             .unwrap()
             .enabled = false;
         pending.load_order = Some(order);
+        save_pending(&self.data_dir, &pending).unwrap();
+    }
+
+    /// Stages a package without files, as an upload that is on record.
+    pub fn stage_by_hand(&self, name: &str) {
+        std::fs::create_dir_all(staged_package_dir(&self.data_dir, name)).unwrap();
+        let mut pending = load_pending(&self.data_dir).unwrap();
+        pending.upsert_staged(StagedPackage {
+            name: name.to_string(),
+            kind: PackageKind::Mod,
+            plugins: Vec::new(),
+            replaces_existing: false,
+            archive_bytes: 0,
+            extracted_bytes: 0,
+            staged_at: format!("by hand, {}", uuid::Uuid::new_v4()),
+            staged_by: "bo".to_string(),
+        });
         save_pending(&self.data_dir, &pending).unwrap();
     }
 

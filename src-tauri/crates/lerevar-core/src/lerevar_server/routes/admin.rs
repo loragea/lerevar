@@ -6,7 +6,8 @@
 //! 1. [`authenticate`] — reads `Authorization: Bearer <token>`, re-reads
 //!    `admins.json` from the hosted instance, and either rejects (401) or puts
 //!    an [`AdminIdentity`] in the request extensions. Whatever the inner
-//!    layers decide, it then writes one audit line through the `EventSink`.
+//!    layers decide, it then writes one audit line through the `EventSink`,
+//!    also when the caller has gone by then.
 //! 2. A per-route capability guard — the route names the [`Capability`] it
 //!    needs; a role that does not grant it gets 403. No handler ever asks
 //!    whether the caller "is an admin".
@@ -25,11 +26,15 @@
 //! file cache are the new ones. Restart touches no files at all: it replaces
 //! the TES3MP process so the applied plugin list finally takes effect
 //! (`crate::admin::restart`). The download page is told to players at once: it
-//! changes no file of theirs, so there is nothing to stage. Apply and restart run on a blocking thread — apply hashes the
-//! whole data directory, restart waits for the game port to be released — and
-//! every write route serializes on [`ServerContext::admin_write_lock`], which
-//! those two take without waiting so a second concurrent one is a `409` rather
-//! than a queue.
+//! changes no file of theirs, so there is nothing to stage. Apply and restart
+//! run on a blocking thread — apply hashes the whole data directory, restart
+//! waits for the game port to be released — and every write route serializes on
+//! [`ServerContext::admin_write_lock`], which those two take without waiting so
+//! a second concurrent one is a `409` rather than a queue.
+//!
+//! **A request that has begun is finished** ([`to_the_end`]), whether or not
+//! its caller waits. The write lock is then held for as long as the files are
+//! being changed.
 //!
 //! **Two co-admins at once.** The load order is posted whole, and an apply or a
 //! discard takes whatever is staged. A caller that says which state it read
@@ -78,7 +83,8 @@ use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required,
 
 /// The largest archive `PUT /admin/packages/{name}` takes. 4 GiB is above the
 /// largest Morrowind package anyone ships (Tamriel Rebuilt is ~2 GiB unpacked)
-/// and still a real ceiling, so one upload cannot fill the host's disk.
+/// and still a real ceiling. It bounds the bytes of one upload: not how many
+/// arrive at once, nor how much an archive unpacks to.
 ///
 /// [`upload_package`] holds to it itself. axum's own body limit does not reach
 /// a handler that takes the raw `Body`, neither its 2 MiB default nor a
@@ -95,7 +101,8 @@ pub struct AdminIdentity {
 
 /// Audit payload for one authenticated `/admin` request. Emitted after the
 /// response is known, so `status` records what the caller actually got —
-/// including a 403 from the capability guard.
+/// including a 403 from the capability guard — and `error` why, which a caller
+/// who has gone does not get to read.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AdminRequestEvent {
@@ -104,7 +111,16 @@ struct AdminRequestEvent {
     method: String,
     path: String,
     status: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
+
+/// The reason in an [`error_response`], kept on the response for the audit line.
+#[derive(Clone)]
+struct RefusalReason(String);
+
+/// A reason may repeat what the caller sent, at any length.
+const MAX_LOGGED_REASON: usize = 600;
 
 #[derive(Serialize)]
 struct AdminErrorBody {
@@ -112,13 +128,9 @@ struct AdminErrorBody {
 }
 
 fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
-    (
-        status,
-        Json(AdminErrorBody {
-            error: message.into(),
-        }),
-    )
-        .into_response()
+    let error: String = message.into();
+    let logged = RefusalReason(error.chars().take(MAX_LOGGED_REASON).collect());
+    (status, Extension(logged), Json(AdminErrorBody { error })).into_response()
 }
 
 /// The `/admin` group. Takes the context by value rather than through
@@ -291,8 +303,10 @@ where
 }
 
 /// Runs `work` whether or not the caller waits for it. The server drops a
-/// handler whose connection is gone, and a change that has begun must not stop
-/// halfway because a co-admin closed the app or a proxy gave up.
+/// handler whose connection is gone, and with it the write lock, while what the
+/// handler started on a blocking thread goes on. A change that has begun must
+/// also not stop halfway because a co-admin closed the app or a proxy gave up.
+/// An upload whose caller goes ends on its own, since its body does.
 async fn to_the_end(work: impl Future<Output = Response> + Send + 'static) -> Response {
     tokio::spawn(work).await.unwrap_or_else(|error| {
         error_response(
@@ -372,21 +386,24 @@ async fn authenticate(
     };
 
     request.extensions_mut().insert(identity.clone());
-    let response = next.run(request).await;
-
-    emit_event(
-        &*ctx.sink,
-        ADMIN_REQUEST_EVENT,
-        &AdminRequestEvent {
-            admin: identity.name,
-            role: identity.role,
-            method: method.to_string(),
-            path,
-            status: response.status().as_u16(),
-        },
-    );
-
-    response
+    to_the_end(async move {
+        let response = next.run(request).await;
+        let reason = response.extensions().get::<RefusalReason>();
+        emit_event(
+            &*ctx.sink,
+            ADMIN_REQUEST_EVENT,
+            &AdminRequestEvent {
+                admin: identity.name,
+                role: identity.role,
+                method: method.to_string(),
+                path,
+                status: response.status().as_u16(),
+                error: reason.map(|reason| reason.0.clone()),
+            },
+        );
+        response
+    })
+    .await
 }
 
 /// Per-route guard: the caller authenticated, but does their role grant this?
@@ -498,16 +515,11 @@ async fn upload_package(
         Ok(bytes) => bytes,
         Err((status, reason)) => return error_response(status, reason),
     };
+    if announced_length(&headers).is_some_and(|length| length != archive_bytes) {
+        return error_response(StatusCode::BAD_REQUEST, "The upload did not arrive whole");
+    }
 
-    to_the_end(stage_received(
-        ctx,
-        identity,
-        hosted,
-        name,
-        received,
-        archive_bytes,
-    ))
-    .await
+    stage_received(ctx, identity, hosted, name, received, archive_bytes).await
 }
 
 /// Makes a staged package of an archive that has arrived whole.
@@ -864,14 +876,6 @@ async fn apply(
     Extension(identity): Extension<AdminIdentity>,
     headers: HeaderMap,
 ) -> Response {
-    to_the_end(apply_staged(ctx, identity, headers)).await
-}
-
-async fn apply_staged(
-    ctx: Arc<ServerContext>,
-    identity: AdminIdentity,
-    headers: HeaderMap,
-) -> Response {
     let Ok(_guard) = ctx.admin_write_lock.try_lock() else {
         return error_response(
             StatusCode::CONFLICT,
@@ -1010,10 +1014,6 @@ async fn restart(
     State(ctx): State<Arc<ServerContext>>,
     Extension(identity): Extension<AdminIdentity>,
 ) -> Response {
-    to_the_end(restart_server(ctx, identity)).await
-}
-
-async fn restart_server(ctx: Arc<ServerContext>, identity: AdminIdentity) -> Response {
     let Some(manager) = ctx.process_manager.clone() else {
         return error_response(
             StatusCode::CONFLICT,

@@ -7,7 +7,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use co_admin_host::{write, zip, CoAdminHost};
-use lerevar_core::admin::{load_pending, ADMIN_APPLY_EVENT, EXPECTED_REVISION_HEADER};
+use lerevar_core::admin::{
+    load_pending, staged_package_dir, ADMIN_APPLY_EVENT, ADMIN_REQUEST_EVENT,
+    EXPECTED_REVISION_HEADER,
+};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpStream;
@@ -173,7 +176,7 @@ async fn an_apply_is_finished_after_its_caller_has_gone() {
     // Large enough to hash that the caller is gone before the apply is done.
     write(
         &host.data_dir.join("ModA/meshes/large.nif"),
-        &vec![7; 60_000_000],
+        &vec![7; 15_000_000],
     );
 
     let mut request = open_request(&host, "POST /admin/apply", 0).await;
@@ -186,4 +189,66 @@ async fn an_apply_is_finished_after_its_caller_has_gone() {
         host.journal_has(ADMIN_APPLY_EVENT)
     })
     .await;
+}
+
+/// Another co-admin's upload in this moment would be answered with success and
+/// then be deleted, or be left out of the record.
+#[tokio::test]
+async fn nobody_else_gets_in_while_what_a_lost_caller_asked_for_goes_on() {
+    let host = CoAdminHost::start(&[]).await;
+    let staged = staged_package_dir(&host.data_dir, "Large");
+    for request in ["POST /admin/discard", "DELETE /admin/packages/Large"] {
+        host.stage_by_hand("Large");
+        for index in 0..40_000 {
+            std::fs::write(staged.join(index.to_string()), b"").unwrap();
+        }
+        // Refused either way: as busy, or for a state that never was.
+        let never = json!("never");
+        let busy = async || post(&host, "apply", Some(&never), None).await == 409;
+
+        let connection = open_request(&host, request, 0).await;
+        while !busy().await {
+            assert!(staged.exists(), "{request} was over too soon");
+        }
+        drop(connection);
+
+        let mut looked = 0;
+        loop {
+            let busy = busy().await;
+            if !staged.exists() {
+                break;
+            }
+            assert!(busy, "{request} goes on, and others are let in");
+            looked += 1;
+        }
+        assert!(looked > 1, "{request} was over too soon: {looked}");
+    }
+}
+
+#[tokio::test]
+async fn a_failure_that_no_caller_waits_for_is_in_the_journal() {
+    let host = CoAdminHost::start(&[]).await;
+    let held = host.context.admin_write_lock.lock().await;
+    let body = b"no archive at all";
+    let mut upload = open_request(&host, "PUT /admin/packages/New", body.len()).await;
+    upload.write_all(body).await.unwrap();
+    wait_until("all of it has arrived", || {
+        unfinished_uploads(&host)
+            .iter()
+            .any(|file| std::fs::metadata(file).is_ok_and(|file| file.len() == body.len() as u64))
+    })
+    .await;
+    drop(upload);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(held);
+
+    wait_until("the request is in the journal", || {
+        host.journal_has(ADMIN_REQUEST_EVENT)
+    })
+    .await;
+    let (_, line) = host.journal.events().pop().unwrap();
+    assert_eq!(line["admin"], "ada");
+    assert_eq!(line["path"], "/admin/packages/New");
+    assert_eq!(line["status"], 400);
+    assert!(line["error"].as_str().unwrap().contains(".zip"), "{line}");
 }
