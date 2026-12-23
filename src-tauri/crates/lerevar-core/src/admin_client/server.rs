@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
 use super::client::{AdminClient, Response};
-use super::host_text::{host_name, is_shown_as, with_clean_names};
+use super::host_text::{host_name, host_words, is_shown_as, with_clean_names};
 use super::load_order::{order_after_apply, plugin_order, LoadOrderEdit, Names};
 use super::problem::{AdminProblem, AdminProblemKind};
 use crate::admin::{
@@ -264,10 +264,17 @@ impl ManagedServer {
         let seen = state.seen();
         // An address is checked where it is parsed, and may be longer.
         let download_page = state.status.tes3mp_download_page.clone();
+        // A sentence, which may be longer than a name.
+        let server_down = state.status.tes3mp_server_down.clone().map(|mut down| {
+            down.since = host_name(&down.since);
+            down.last_start_error = down.last_start_error.as_deref().map(host_words);
+            down
+        });
         let mut state = state
             .with_clean_names()
             .map_err(|error| AdminProblem::new(AdminProblemKind::HostFailed, error))?;
         state.status.tes3mp_download_page = download_page;
+        state.status.tes3mp_server_down = server_down;
 
         let order = state.order_after_apply();
         let changes = apply_changes(&state, &order);

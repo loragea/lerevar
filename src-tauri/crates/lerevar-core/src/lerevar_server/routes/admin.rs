@@ -25,7 +25,7 @@
 //! `manifest.json`, and it re-activates hosting so the served manifest and the
 //! file cache are the new ones. Restart touches no files at all: it replaces
 //! the TES3MP process so the applied plugin list finally takes effect
-//! (`crate::admin::restart`). The download page is told to players at once: it
+//! (`crate::game_server`). The download page is told to players at once: it
 //! changes no file of theirs, so there is nothing to stage. Apply and restart
 //! run on a blocking thread — apply hashes the whole data directory, restart
 //! waits for the game port to be released — and every write route serializes on
@@ -67,17 +67,17 @@ use crate::admin::staging::{
 };
 use crate::admin::{
     build_admin_status, current_revision, execute_apply, instance_name_for_rebuild, load_admins,
-    read_load_order, read_pending, restart_tes3mp_server, role_grants, stage_uploaded_archive,
-    ApplyPlan, Capability, ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT,
-    ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
+    read_load_order, read_pending, role_grants, stage_uploaded_archive, ApplyPlan, Capability,
+    ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT,
+    EXPECTED_REVISION_HEADER,
 };
+use crate::game_server::{self, StartError};
 use crate::instance_data::{lerevar_dir, LoadOrder};
-use crate::instance_setup::password_to_host_with;
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::ProcessRole;
 use crate::reporter::emit_event;
-use crate::runtime::{advertised_download_page, save_download_page, DownloadPage};
-use crate::sync_host::{activate_hosting, set_hosting_sync_password};
+use crate::runtime::{advertised_download_page, save_download_page, DownloadPage, RuntimeHint};
+use crate::sync_host::activate_hosting;
 
 use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required, ManifestSummary};
 
@@ -457,12 +457,16 @@ async fn admin_status(State(ctx): State<Arc<ServerContext>>) -> Response {
         .filter(|_| tes3mp_server_running == Some(true))
         .and_then(|(manager, id)| manager.started_at(id, ProcessRole::Server).ok().flatten())
         .map(|started| started.to_rfc3339());
+    let tes3mp_server_down = (tes3mp_server_running == Some(false))
+        .then(|| ctx.game_server.down())
+        .flatten();
 
     Json(build_admin_status(
         instance_id,
         data_dir.as_deref(),
         tes3mp_server_running,
         tes3mp_server_started_at,
+        tes3mp_server_down,
         ctx.tes3mp_plugin_list_stale.load(Ordering::Relaxed),
     ))
     .into_response()
@@ -917,36 +921,25 @@ async fn apply(
         Err(error) => return error.into_response(),
     };
 
-    // The manifest on disk is new, so the cache indexed by the old one has to
-    // go; `activate_hosting` is the same call the GUI and the daemon make and
-    // it clears the cache as part of pointing hosting at the data directory.
-    if let Err(error) = activate_hosting(
-        &ctx.sync_host,
-        &ctx.manifest_cache,
-        hosted.instance_id.clone(),
-        hosted.data_dir.clone(),
-        hosted.instance_root.clone(),
-        hosted.sync_password.clone(),
-        runtime_hint.clone(),
-        ctx.sink.clone(),
-    ) {
-        return error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Applied, but re-activating hosting failed: {error}"),
-        );
-    }
-
-    // Apply deliberately does not restart TES3MP, which reads its plugin list
-    // once at start. A server that is positively not running cannot be stale;
-    // anything else (running, or an embedder that cannot tell) is.
-    let server_running = ctx.process_manager.as_ref().and_then(|manager| {
-        manager
-            .is_running(&hosted.instance_id, ProcessRole::Server)
-            .ok()
-    });
-    let stale = server_running != Some(false);
+    let activated = blocking({
+        let ctx = Arc::clone(&ctx);
+        let runtime_hint = runtime_hint.clone();
+        move || Ok(serve_applied(&ctx, runtime_hint)?)
+    })
+    .await;
+    let stale = match activated {
+        Ok(stale) => stale,
+        Err(error) => {
+            return error_response(
+                error.status,
+                format!(
+                    "Applied, but re-activating hosting failed: {}",
+                    error.message
+                ),
+            )
+        }
+    };
     if stale {
-        ctx.tes3mp_plugin_list_stale.store(true, Ordering::Relaxed);
         log::warn!(
             "Applied {} staged package(s) and {} removal(s) for \"{}\": the running TES3MP \
              server still enforces the old plugin list until it is restarted",
@@ -988,6 +981,45 @@ async fn apply(
     .into_response()
 }
 
+/// Has players served what an apply has put on disk. Returns whether the game
+/// server runs with the plugin list from before.
+///
+/// The host may start a dead game server at any moment, which reads that list
+/// and sets the sync password. So this waits for such a start to end, and takes
+/// the password from after it.
+fn serve_applied(ctx: &ServerContext, runtime_hint: Option<RuntimeHint>) -> Result<bool, String> {
+    let _held = ctx.game_server.hold();
+    let hosted = hosted_instance(ctx).map_err(|(_, message)| message.to_string())?;
+
+    // The manifest on disk is new, so the cache indexed by the old one has to
+    // go; `activate_hosting` is the same call the GUI and the daemon make and
+    // it clears the cache as part of pointing hosting at the data directory.
+    activate_hosting(
+        &ctx.sync_host,
+        &ctx.manifest_cache,
+        hosted.instance_id.clone(),
+        hosted.data_dir,
+        hosted.instance_root,
+        hosted.sync_password,
+        runtime_hint,
+        ctx.sink.clone(),
+    )?;
+
+    // Apply deliberately does not restart TES3MP, which reads its plugin list
+    // once at start. A server that is positively not running cannot be stale;
+    // anything else (running, or an embedder that cannot tell) is.
+    let server_running = ctx.process_manager.as_ref().and_then(|manager| {
+        manager
+            .is_running(&hosted.instance_id, ProcessRole::Server)
+            .ok()
+    });
+    let stale = server_running != Some(false);
+    if stale {
+        ctx.tes3mp_plugin_list_stale.store(true, Ordering::Relaxed);
+    }
+    Ok(stale)
+}
+
 /// Payload of the event a restart emits, next to the audit line every
 /// `/admin` request already writes.
 #[derive(Serialize)]
@@ -1009,7 +1041,9 @@ struct AdminRestartEvent {
 /// this. It kicks everyone connected, which is why the admin chooses the
 /// moment.
 ///
-/// Only the embedder that launched the game server can restart it, so a `409`
+/// A server that is down is started at once, also one that has never come up.
+///
+/// Only the embedder that supervises the game server can restart it, so a `409`
 /// — not a `500` — is the answer on the desktop app and on a `--sync-only`
 /// daemon, and nothing is attempted in either case. Serialized behind the same
 /// write lock as apply, taken without waiting: a restart queued behind a
@@ -1018,14 +1052,14 @@ async fn restart(
     State(ctx): State<Arc<ServerContext>>,
     Extension(identity): Extension<AdminIdentity>,
 ) -> Response {
-    let Some(manager) = ctx.process_manager.clone() else {
+    if ctx.process_manager.is_none() {
         return error_response(
             StatusCode::CONFLICT,
             "This host does not supervise a TES3MP dedicated server, so there is nothing to \
              restart",
         );
-    };
-    if !ctx.server_restart.is_supervising() {
+    }
+    if !ctx.game_server.is_supervising() {
         return error_response(
             StatusCode::CONFLICT,
             "This host is not running a TES3MP dedicated server (started with --sync-only), so \
@@ -1045,33 +1079,21 @@ async fn restart(
         Err((status, message)) => return error_response(status, message),
     };
 
-    // Before the stop, so that a refusal leaves the running server up.
-    let password = match password_to_host_with(ctx.open_servers_allowed, &hosted.instance_root) {
-        Ok(password) => password,
-        Err(error) => {
-            return error_response(
-                StatusCode::CONFLICT,
-                format!("Not restarted: {error} Only the host's owner can change this."),
-            )
+    let outcome = blocking({
+        let ctx = Arc::clone(&ctx);
+        move || {
+            game_server::restart(&ctx).map_err(|error| match error {
+                StartError::Refused(reason) => AdminError {
+                    status: StatusCode::CONFLICT,
+                    message: format!("Not restarted: {reason}"),
+                },
+                StartError::ShuttingDown => AdminError {
+                    status: StatusCode::SERVICE_UNAVAILABLE,
+                    message: "Not restarted: the host is being stopped".to_string(),
+                },
+                StartError::Failed(reason) => reason.into(),
+            })
         }
-    };
-
-    // Blocking: the stop reaps the process group so the game port is free
-    // before the relaunch binds it.
-    let sink = ctx.sink.clone();
-    let restart_state = ctx.server_restart.clone();
-    let instance_id = hosted.instance_id.clone();
-    let instance_root = hosted.instance_root.clone();
-    let data_dir = hosted.data_dir.clone();
-    let outcome = blocking(move || {
-        Ok(restart_tes3mp_server(
-            sink,
-            &manager,
-            &restart_state,
-            &instance_id,
-            &instance_root,
-            &data_dir,
-        )?)
     })
     .await;
 
@@ -1080,14 +1102,6 @@ async fn restart(
         Err(error) => return error.into_response(),
     };
 
-    // The new process asks for the password in the cfg now, so the sync port does too.
-    if let Err(error) = set_hosting_sync_password(&ctx.sync_host, &hosted.instance_id, password) {
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, error);
-    }
-
-    // The new process read the plugin list the last apply wrote, so whatever
-    // was stale about the old one is settled.
-    ctx.tes3mp_plugin_list_stale.store(false, Ordering::Relaxed);
     log::info!(
         "TES3MP server restarted by admin {} for instance \"{}\"{}",
         identity.name,

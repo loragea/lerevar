@@ -7,6 +7,7 @@
 use std::io::Write;
 
 use lerevar_core::admin::{AdminPendingChanges, AdminStatus, StagedPackage};
+use lerevar_core::admin_client::host_words;
 
 type Out<'a> = &'a mut dyn Write;
 
@@ -103,7 +104,20 @@ pub fn status(status: &AdminStatus, base_url: &str, out: Out) -> Result<(), Stri
     ) {
         (Some(true), Some(since)) => say!(out, "TES3MP      running since {since}"),
         (Some(true), None) => say!(out, "TES3MP      running"),
-        (Some(false), _) => say!(out, "TES3MP      not running"),
+        (Some(false), _) => match &status.tes3mp_server_down {
+            Some(down) => {
+                let since = host_words(&down.since);
+                say!(
+                    out,
+                    "TES3MP      DOWN since {since}. The host keeps trying to start it."
+                );
+                if let Some(error) = &down.last_start_error {
+                    let error = host_words(error);
+                    say!(out, "            The last start failed: {error}");
+                }
+            }
+            None => say!(out, "TES3MP      not running"),
+        },
         (None, _) => say!(
             out,
             "TES3MP      unknown — this host supervises no game server"
@@ -260,6 +274,7 @@ pub fn restarted(body: &serde_json::Value, out: Out) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lerevar_core::admin::AdminGameServerDown;
 
     #[test]
     fn bytes_reads_as_a_person_would_say_it() {
@@ -278,10 +293,8 @@ mod tests {
         assert_eq!(age(864_000), "10 days ago");
     }
 
-    #[test]
-    fn a_host_that_is_not_hosting_says_so_rather_than_printing_blanks() {
-        let mut out = Vec::new();
-        let empty = AdminStatus {
+    fn empty_status() -> AdminStatus {
+        AdminStatus {
             hosting: false,
             instance_id: None,
             instance_name: None,
@@ -289,13 +302,40 @@ mod tests {
             manifest: None,
             tes3mp_server_running: None,
             tes3mp_server_started_at: None,
+            tes3mp_server_down: None,
             pending_changes: None,
             tes3mp_plugin_list_stale: false,
             tes3mp_download_page: None,
             revision: None,
-        };
-        status(&empty, "http://myhost:25567", &mut out).unwrap();
-        let text = String::from_utf8(out).unwrap();
+        }
+    }
+
+    fn printed(shown: &AdminStatus) -> String {
+        let mut out = Vec::new();
+        status(shown, "http://myhost:25567", &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_game_server_that_is_down_says_since_when_and_why() {
+        let text = printed(&AdminStatus {
+            tes3mp_server_running: Some(false),
+            tes3mp_server_down: Some(AdminGameServerDown {
+                since: "2026-12-23T20:00:00+00:00".to_string(),
+                last_start_error: Some("This server needs a password.".to_string()),
+            }),
+            ..empty_status()
+        });
+        assert!(text.contains("DOWN since 2026-12-23T20:00"), "{text}");
+        assert!(
+            text.contains("last start failed: This server needs a password."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_host_that_is_not_hosting_says_so_rather_than_printing_blanks() {
+        let text = printed(&empty_status());
         assert!(text.contains("http://myhost:25567"), "{text}");
         assert!(text.contains("Hosting     no"), "{text}");
         assert!(text.contains("none built yet"), "{text}");

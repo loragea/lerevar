@@ -425,7 +425,8 @@ A normal run does this, in order:
    disagrees with the host's disk.
 3. Start the sync server on the sync port and activate hosting.
 4. Launch the TES3MP dedicated server, piping its output into the log.
-5. Wait. On SIGTERM/SIGINT: stop the TES3MP process group, wait for the game
+5. Wait, and [start the game server again](#when-the-game-server-goes-down) if it
+   goes down. On SIGTERM/SIGINT: stop the TES3MP process group, wait for the game
    port to be released, deactivate hosting, exit 0.
 
 Rebuilding costs a checksum pass over the whole data directory at every start
@@ -433,9 +434,35 @@ Rebuilding costs a checksum pass over the whole data directory at every start
 it — a fast restart, at the price of possibly serving a stale mod list, which
 the daemon warns about when the load order is newer than the manifest.
 
-Exit codes: `0` asked to stop, `1` startup or config failure, `69` the TES3MP
-server exited on its own (the daemon then shuts hosting down with it rather than
-stay up looking healthy while nobody can play).
+Exit codes: `0` asked to stop, `1` startup or config failure. A bad config or
+certificate, a missing load order, a server without a password and a missing
+TES3MP server program all end the daemon at its start. A game server that dies or
+does not start does not.
+
+### When the game server goes down
+
+The daemon starts a TES3MP server that died again after 5 seconds, and then every
+30 seconds until it stays up. One that stops within 30 seconds of its launch has
+not stayed up. Meanwhile players can go on syncing and co-admins can still get in.
+
+Each death and each start that failed is one line in the log:
+
+```
+The TES3MP server stopped on its own (signal: 11 (SIGSEGV)). Starting it again in 5s; players can sync meanwhile
+The TES3MP server did not start, next try in 5s: Another program on the host uses its game port, UDP 25565.
+```
+
+So **an active service does not mean that the game server is up.** `lerevar-cli admin
+status` and the app's co-admin page say since when it is down and why the last start
+failed.
+
+Every start reads `tes3mp-server-default.cfg` again. If the password is gone from it,
+the server stays down until there is one, unless
+[the config allows servers without one](#2-a-tes3mp-server-install). After a change of
+the game port, restart the daemon: players are told the new one only then.
+
+A game server that you stop by hand comes back too. Stop the daemon instead, or run it
+with `--sync-only`.
 
 ## Co-admins
 
@@ -515,7 +542,10 @@ TES3MP server is behind the served manifest (`tes3mpPluginListStale`), the page
 players are pointed to for TES3MP (`tes3mpDownloadPage`), and —
 when the daemon supervises the game server — whether TES3MP is running
 (`tes3mpServerRunning`) and when it was launched (`tes3mpServerStartedAt`,
-RFC 3339, `null` when it is not running). A missing or
+RFC 3339, `null` when it is not running). While the game server is
+[down](#when-the-game-server-goes-down), `tes3mpServerDown` holds `since` and
+`lastStartError`, which is `null` until a start has failed; otherwise it is
+`null`. A missing or
 unrecognised token is `401`; a valid token whose role does not grant the route's
 capability is `403`. Both come back as `{"error": "..."}`. Every authenticated
 request is logged with the admin's name, the method, the path, the response
@@ -611,11 +641,10 @@ curl -X POST -H "$A" "$H/admin/restart"
 The reply is `{"restarted": true, "pid": ..., "startedAt": ..., "wasRunning":
 ...}` with the new process's pid and launch time. The daemon stops the old
 process group, waits for the game port to be released, and relaunches with the
-`requiredDataFiles.json` the apply wrote; it does **not** treat its own restart
-as a crash, so the service stays up and `tes3mpPluginListStale` goes back to
-`false`. If the game server dies for any other reason — before, during, or
-after a restart — the daemon still exits `69` and leaves the recovery to the
-service manager. `systemctl restart lerevar-host` remains the equivalent from a
+`requiredDataFiles.json` the apply wrote, and `tes3mpPluginListStale` goes back
+to `false`. A game server that is down, also one that never came up, is started
+at once instead of at [the daemon's next try](#when-the-game-server-goes-down).
+`systemctl restart lerevar-host` remains the equivalent from a
 shell, at the cost of also dropping sync hosting for the few seconds the
 manifest rebuild takes. A restart is serialized with apply: a `409` means one
 of the two is already running. It is also a `409` on a `--sync-only` daemon,
@@ -906,9 +935,10 @@ you enter a URL address.
 
 [`packaging/systemd/lerevar-host.service`](../packaging/systemd/lerevar-host.service)
 is a complete example unit: `ExecStartPre` runs `--check` so a broken config
-fails the unit before any port is bound, `Restart=on-failure` covers both a
-crash and the exit-69 case above, and the filesystem-hardening block assumes the
-instances live under `/srv/lerevar`.
+fails the unit before any port is bound, `Restart=on-failure` covers a crash of
+the daemon itself ([the game server's](#when-the-game-server-goes-down) it handles
+on its own), and the filesystem-hardening block assumes the instances live under
+`/srv/lerevar`.
 
 ```sh
 sudo install -m 0644 packaging/systemd/lerevar-host.service /etc/systemd/system/

@@ -42,15 +42,15 @@ Environment=RUST_LOG=info
 #Environment=LEREVAR_TLS_CERT=/etc/letsencrypt/live/<host>/fullchain.pem
 #Environment=LEREVAR_TLS_KEY=/etc/letsencrypt/live/<host>/privkey.pem
 
-# Exit 0 = asked to stop (SIGTERM). Exit 1 = startup/config failure. Exit 69 =
-# the TES3MP dedicated server died on its own, and the daemon shut sync hosting
-# down with it rather than sit there looking healthy — restarting is exactly
-# what we want.
+# Exit 0 = asked to stop (SIGTERM). Exit 1 = startup/config failure. This is for
+# the daemon itself: a TES3MP server that dies is started again by the daemon,
+# which goes on serving mods meanwhile, so an active unit does not mean that the
+# game server is up. The log says so when it is not.
 Restart=on-failure
 RestartSec=5s
 
-# Shutdown: the daemon kills the TES3MP process group and waits for the game
-# port to be released before exiting. KillMode=control-group (the default) is
+# Shutdown: the daemon kills the TES3MP process group and waits for it to be
+# gone before exiting. KillMode=control-group (the default) is
 # the backstop that reaps anything it somehow missed.
 TimeoutStopSec=30
 

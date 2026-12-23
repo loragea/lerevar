@@ -10,15 +10,15 @@ mod tls;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use clap::Parser;
 
-use lerevar_core::admin::ServerRestartState;
+use lerevar_core::game_server::{keep_running, stop_for_good};
 use lerevar_core::instance_data::resolve_package_data_dir;
+use lerevar_core::instance_setup::instance_tes3mp_dir;
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{PlainHttp, Transport};
-use lerevar_core::process_manager::{launch_tes3mp_server, ProcessManager, ProcessRole};
+use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
 use lerevar_core::reporter::EventSink;
 use lerevar_core::runtime::normalize_runtime_hint;
 use lerevar_core::supervisor::run_server_supervisor;
@@ -28,21 +28,6 @@ use lerevar_core::sync_host::{
 
 use cli::{Cli, Command};
 use sink::LogEventSink;
-
-/// Exit code for "the TES3MP dedicated server exited on its own" — distinct
-/// from 1 (config/startup failure) so `systemctl status` tells the two apart.
-/// Either way a `Restart=on-failure` unit brings the whole thing back; see
-/// docs/headless-hosting.md.
-///
-/// 69 is sysexits.h's `EX_UNAVAILABLE`, which is what this is: the service the
-/// daemon exists to provide is gone. A small code would read worse — systemd
-/// renders 1-8 with LSB names, so exiting 3 makes `systemctl status` claim
-/// "status=3/NOTIMPLEMENTED".
-const EXIT_SERVER_DIED: i32 = 69;
-
-/// How often to check that the TES3MP child is still alive. Fast enough that
-/// a crash means seconds of downtime, slow enough to be free.
-const SERVER_WATCH_INTERVAL: Duration = Duration::from_secs(1);
 
 #[tokio::main]
 async fn main() {
@@ -60,14 +45,6 @@ async fn main() {
             std::process::exit(1);
         }
     }
-}
-
-/// Why the daemon stopped waiting.
-enum Stop {
-    /// SIGTERM/SIGINT — the service manager or an operator asked us to stop.
-    Signal,
-    /// The TES3MP dedicated server exited without being asked to.
-    ServerDied,
 }
 
 async fn run(cli: Cli) -> Result<i32, String> {
@@ -103,6 +80,18 @@ async fn run(cli: Cli) -> Result<i32, String> {
     }
 
     let sync_password = check::server_password(&resolved, &instance_root)?;
+
+    // A game server that does not start is tried again, but a program that is
+    // not there is a mistake in the setup. Trying on would leave the unit
+    // looking healthy with nothing to play on.
+    let tes3mp_dir = instance_tes3mp_dir(&instance_root);
+    if !cli.sync_only && find_tes3mp_server_exe(&tes3mp_dir).is_none() {
+        return Err(format!(
+            "Could not find a TES3MP server program under {}. Put a TES3MP release there, or \
+             host the mods alone with --sync-only.",
+            tes3mp_dir.display()
+        ));
+    }
 
     // Rebuild the manifest before hosting, exactly like the GUI's
     // set_hosting_instance: activating hosting without this served whatever
@@ -158,7 +147,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
     let (_enabled_tx, enabled_rx) = tokio::sync::watch::channel(true);
 
     let sink: Arc<dyn EventSink> = Arc::new(LogEventSink);
-    let process_manager = Arc::new(ProcessManager::new());
+    let process_manager = Arc::new(ProcessManager::ending_whole_groups());
 
     // The HTTP server's `/admin` routes need both: the sink so every
     // authenticated admin request lands in the journal, and the process
@@ -197,71 +186,54 @@ async fn run(cli: Cli) -> Result<i32, String> {
         scheme = if tls.is_some() { "https" } else { "http" }
     );
 
-    // The same `Arc` the `/admin` routes hold: it says whether there is a
-    // game server to restart, and it is how the watch below tells an
-    // admin-requested restart from a crash.
-    let restart_state = server_ctx.server_restart.clone();
+    // Before the game server is started: a signal that ended the process by
+    // itself from here on would leave the game server behind.
+    let mut shutdown = signal::ShutdownSignal::install()?;
 
     let supervisor_handle = tokio::spawn(run_server_supervisor(
         port_rx,
         retry_rx,
         enabled_rx,
-        server_ctx,
+        server_ctx.clone(),
         sink.clone(),
         transport,
     ));
 
-    if cli.sync_only {
+    let exit_code = if cli.sync_only {
         log::info!("--sync-only: not launching the TES3MP dedicated server");
+        shutdown.received().await;
+        log::info!("Shutting down...");
+        0
     } else {
-        process_manager.ensure_can_launch(&instance_id, ProcessRole::Server)?;
-        launch_tes3mp_server(
-            sink.clone(),
-            process_manager.clone(),
-            &instance_id,
-            &instance_root,
-            &data_dir,
-        )?;
-        log::info!(
-            "TES3MP dedicated server launched for instance \"{instance_name}\" on port {}",
-            hosted.tes3mp_server_port
-        );
-        // Only now is there something for `POST /admin/restart` to restart.
-        restart_state.mark_supervising();
-    }
+        server_ctx.game_server.mark_supervising();
+        let mut game_server = tokio::spawn(keep_running(server_ctx.clone()));
+        let exit_code = tokio::select! {
+            () = shutdown.received() => {
+                log::info!("Shutting down...");
+                0
+            }
+            // Only for a fault of the daemon itself, never for a game server
+            // that dies or does not start.
+            ended = &mut game_server => {
+                let error = match ended {
+                    Ok(Ok(())) => "it ended unasked".to_string(),
+                    Ok(Err(error)) => error,
+                    Err(error) => error.to_string(),
+                };
+                log::error!("Can no longer look after the TES3MP server: {error}");
+                1
+            }
+        };
 
-    let stop = wait_for_stop(
-        &process_manager,
-        &instance_id,
-        cli.sync_only,
-        &restart_state,
-    )
-    .await;
-    let exit_code = match stop {
-        Stop::Signal => {
-            log::info!("Shutting down...");
-            0
-        }
-        Stop::ServerDied => {
-            log::error!(
-                "TES3MP dedicated server exited on its own; shutting down sync hosting too so \
-                 the service manager can restart the whole instance (exit {EXIT_SERVER_DIED})"
-            );
-            EXIT_SERVER_DIED
-        }
-    };
-
-    if !cli.sync_only {
-        // Still worth trying after ServerDied: the tracked child is the
-        // wrapper script, and TES3MP's real ELF runs as its child, so the
-        // wrapper dying does not guarantee the game port is free. A
-        // process-group kill is the only thing that reliably reaps both.
-        match process_manager.stop_blocking(Some(sink.clone()), &instance_id, ProcessRole::Server) {
-            Ok(true) => log::info!("TES3MP dedicated server stopped"),
-            Ok(false) => log::warn!("TES3MP dedicated server was not running at shutdown"),
+        let stopping = server_ctx.clone();
+        match tokio::task::spawn_blocking(move || stop_for_good(&stopping)).await {
+            Ok(Ok(true)) => log::info!("TES3MP dedicated server stopped"),
+            Ok(Ok(false)) => log::info!("TES3MP dedicated server was not running at shutdown"),
+            Ok(Err(err)) => log::error!("Failed to stop TES3MP dedicated server: {err}"),
             Err(err) => log::error!("Failed to stop TES3MP dedicated server: {err}"),
         }
-    }
+        exit_code
+    };
 
     if let Err(err) = deactivate_hosting(&sync_host, &manifest_cache, sink.clone()) {
         log::error!("Failed to deactivate hosting: {err}");
@@ -270,64 +242,4 @@ async fn run(cli: Cli) -> Result<i32, String> {
     supervisor_handle.abort();
     log::info!("lerevar-host exiting with code {exit_code}");
     Ok(exit_code)
-}
-
-/// Waits for whichever comes first: a shutdown signal, or (unless
-/// `--sync-only`) the TES3MP dedicated server exiting by itself. Without the
-/// second arm the daemon sat there with sync hosting up and no game server —
-/// the unit still `active (running)`, the friend group still unable to
-/// connect, and nothing restarting anything.
-async fn wait_for_stop(
-    manager: &Arc<ProcessManager>,
-    instance_id: &str,
-    sync_only: bool,
-    restart_state: &Arc<ServerRestartState>,
-) -> Stop {
-    if sync_only {
-        signal::wait_for_shutdown_signal().await;
-        return Stop::Signal;
-    }
-
-    tokio::select! {
-        _ = signal::wait_for_shutdown_signal() => Stop::Signal,
-        _ = watch_server(manager, instance_id, restart_state) => Stop::ServerDied,
-    }
-}
-
-/// Resolves once the managed TES3MP server is no longer running *and* nobody
-/// asked for that. A lock error counts as "gone": supervision is broken at
-/// that point, and exiting hands the problem to the service manager instead of
-/// hiding it.
-///
-/// `POST /admin/restart` stops the same child on purpose, which without the
-/// mark below reads exactly like a crash and would take the whole daemon down
-/// every time a co-admin published a mod list. The mark is taken *before* the
-/// liveness check, so a restart that begins and ends inside one tick is caught
-/// too; see `lerevar_core::admin::restart`. Once the restart is over, a death
-/// of the new process is a death again.
-async fn watch_server(
-    manager: &Arc<ProcessManager>,
-    instance_id: &str,
-    restart_state: &Arc<ServerRestartState>,
-) {
-    loop {
-        tokio::time::sleep(SERVER_WATCH_INTERVAL).await;
-        let mark = restart_state.mark();
-        match manager.is_running(instance_id, ProcessRole::Server) {
-            Ok(true) => continue,
-            Ok(false) => {
-                if restart_state.is_unrequested_death(mark) {
-                    return;
-                }
-                log::info!(
-                    "TES3MP dedicated server is down because an admin restart is in progress; \
-                     not treating it as a crash"
-                );
-            }
-            Err(err) => {
-                log::error!("Cannot tell whether the TES3MP server is running: {err}");
-                return;
-            }
-        }
-    }
 }

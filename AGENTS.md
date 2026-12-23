@@ -22,7 +22,8 @@ Tauri 2 application, three parts:
     (`admin_client/`: the HTTP client, `server.rs` for what a co-admin sees and
     changes, `saved_hosts.rs` for the tokens the app remembers — which never go
     to the web view, a log or an event — and `upload.rs`), the embedded HTTP server (`lerevar_server/`),
-    process management (`process_manager/`), config (`config/`), the client-pulled
+    process management (`process_manager/`), the loop that starts a headless
+    host's dead game server again (`game_server.rs`), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
     build comes from — a release of any GitHub repository over the releases
     API (`github_getters.rs`; official `tes3mp/tes3mp` by default), a
