@@ -16,7 +16,10 @@ use lerevar_core::admin::{add_admin, AdminGameServerDown, ROLE_ADMIN};
 use lerevar_core::game_server::{
     keep_running, restart, stop_for_good, GameServer, Pauses, RestartOutcome, StartError,
 };
-use lerevar_core::instance_data::scan_and_merge_load_order;
+use lerevar_core::instance_data::{
+    build_manifest, load_load_order, load_manifest, manifest_path, scan_and_merge_load_order,
+    LerevarManifest,
+};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};
 use lerevar_core::process_manager::ProcessManager;
@@ -127,7 +130,18 @@ impl Host {
         };
         host.set_password("swordfish");
         host.set_mode("run");
+        let load_order = load_load_order(&host.data_dir()).unwrap();
+        let (root, data_dir) = (host.root.join("instance"), host.data_dir());
+        build_manifest("kept", "Kept", &root, &data_dir, &load_order, &mut None).unwrap();
         host
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        self.root.join("instance/data")
+    }
+
+    fn manifest(&self) -> LerevarManifest {
+        load_manifest(&self.data_dir()).unwrap()
     }
 
     fn set_password(&self, password: &str) {
@@ -268,8 +282,7 @@ async fn a_server_that_lost_its_password_stays_down_and_says_why() {
     assert_eq!(host.sync_password().as_deref(), Some("swordfish"));
 
     // Co-admins get in meanwhile, and are told.
-    let data_dir = host.root.join("instance/data");
-    let token = add_admin(&data_dir, "ada", ROLE_ADMIN)
+    let token = add_admin(&host.data_dir(), "ada", ROLE_ADMIN)
         .unwrap()
         .token;
     let listener = try_bind(0).await.unwrap();
@@ -470,4 +483,44 @@ async fn a_taken_game_port_is_named_and_waited_for() {
     drop(port);
     host.restart().await.unwrap();
     host.until_up(1).await;
+}
+
+/// The owner updates a mod and means to restart the daemon later. Until then
+/// players are told the old file, so that is what the game has to ask for.
+#[tokio::test]
+async fn the_game_requires_what_players_are_told() {
+    let host = Host::new("plugins", pauses());
+    let required = || {
+        let path = host.tes3mp.join("server/data/requiredDataFiles.json");
+        std::fs::read_to_string(path).unwrap()
+    };
+    let told = host.manifest().required_data_files;
+    let checksum = &told[0].checksums[0];
+    assert_eq!((told.len(), told[0].file.as_str()), (1, "a.esp"));
+
+    std::fs::write(host.data_dir().join("ModA/a.esp"), "updated").unwrap();
+    std::fs::write(host.data_dir().join("ModA/new.esp"), "new").unwrap();
+    scan_and_merge_load_order(&host.data_dir(), &mut None).unwrap();
+    host.keep_running();
+    host.until_up(1).await;
+    let first = required();
+    assert!(
+        first.contains(checksum) && !first.contains("new.esp"),
+        "{first}"
+    );
+
+    std::fs::write(host.tes3mp.join("server/data/requiredDataFiles.json"), "").unwrap();
+    host.kill_the_wrapper();
+    host.until_up(2).await;
+    assert_eq!(required(), first);
+    host.restart().await.unwrap();
+    assert_eq!(required(), first);
+
+    // A manifest from before it carried the list.
+    let mut old = host.manifest();
+    old.required_data_files.clear();
+    let old = serde_json::to_string(&old).unwrap();
+    std::fs::write(manifest_path(&host.data_dir()), old).unwrap();
+    host.restart().await.unwrap();
+    assert!(!required().contains(checksum), "{}", required());
 }

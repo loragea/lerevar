@@ -5,11 +5,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use crate::data::RequiredDataFileEntry;
 use crate::instance_data::{
     launch_cfg_path, launch_settings_overlay_path, resolve_instance_openmw_config,
     write_instance_launch_cfg,
 };
-use crate::instance_setup::{instance_tes3mp_dir, write_required_data_files_for_resolved};
+use crate::instance_setup::{
+    build_required_data_files, instance_tes3mp_dir, write_required_data_files,
+};
 use crate::openmw_ini_importer::{begin_openmw_launch, lerevar_openmw_scaffold_path};
 use crate::reporter::{emit_event, EventSink};
 use crate::runtime::TargetPlatform;
@@ -265,6 +268,8 @@ pub fn launch_tes3mp_client(
     Ok(())
 }
 
+/// Launches the dedicated server and has it require the plugins that are on disk
+/// now.
 pub fn launch_tes3mp_server(
     sink: Arc<dyn EventSink>,
     manager: Arc<ProcessManager>,
@@ -278,7 +283,20 @@ pub fn launch_tes3mp_server(
     let (_launch_cfg, _launch_settings) = prepare_launch_cfg(data_dir)?;
     let tes3mp_dir = instance_tes3mp_dir(instance_root);
     let resolved = resolve_instance_openmw_config(data_dir)?;
-    write_required_data_files_for_resolved(&tes3mp_dir, &resolved)?;
+    let required = build_required_data_files(&resolved, &tes3mp_dir)?;
+    launch_tes3mp_server_requiring(sink, manager, instance_id, instance_root, &required)
+}
+
+/// Launches the dedicated server and has it require `required` of players.
+pub fn launch_tes3mp_server_requiring(
+    sink: Arc<dyn EventSink>,
+    manager: Arc<ProcessManager>,
+    instance_id: &str,
+    instance_root: &Path,
+    required: &[RequiredDataFileEntry],
+) -> Result<(), String> {
+    let tes3mp_dir = instance_tes3mp_dir(instance_root);
+    write_required_data_files(&tes3mp_dir, required)?;
     let exe = find_executable(&tes3mp_dir, SERVER_EXE_NAMES, 5).ok_or_else(|| {
         format!(
             "Could not find TES3MP server executable under {}",

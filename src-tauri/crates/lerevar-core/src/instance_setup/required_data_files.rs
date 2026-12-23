@@ -96,14 +96,6 @@ pub fn write_required_data_files(
     Ok(path)
 }
 
-pub fn write_required_data_files_for_resolved(
-    tes3mp_dir: &Path,
-    resolved: &ResolvedOpenMwConfig,
-) -> Result<PathBuf, String> {
-    let entries = build_required_data_files(resolved, tes3mp_dir)?;
-    write_required_data_files(tes3mp_dir, &entries)
-}
-
 /// Whether this instance's runtime implicitly loads `builtin.omwscripts`.
 /// Decided from `resources/version` when the install records one; a runtime that
 /// doesn't (an unusual hand-assembled tree) falls back to whether the file is

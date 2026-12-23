@@ -7,9 +7,7 @@ pub use instance_paths::{
     ensure_instance_path_available, instance_folder_name, instance_paths, unique_instance_name,
     InstancePaths, INSTANCE_DATA_DIR_NAME,
 };
-pub use required_data_files::{
-    build_required_data_files, write_required_data_files, write_required_data_files_for_resolved,
-};
+pub use required_data_files::{build_required_data_files, write_required_data_files};
 // Runtime inspection (`runtime::inspect`) locates the same pieces these
 // modules already know how to find; it reuses their finders rather than
 // growing a second set that could drift from them.

@@ -8,7 +8,9 @@
 //! **There is one way to start it,** `start`, for the first start, the one after
 //! a death and the one a co-admin asks for ([`restart`]). It reads the server's
 //! cfg anew, so an owner's change is in force from then on, and a server whose
-//! password was taken out of it does not come up open.
+//! password was taken out of it does not come up open. The plugins it requires
+//! are those of the manifest that players are served, whatever is on disk by
+//! then, or a mod updated since would lock every player out.
 //!
 //! **Starting and stopping are done under one lock,** and whoever gets it looks
 //! again. A server found not running with the lock in hand has died: a restart
@@ -34,7 +36,9 @@ use crate::instance_setup::{
     instance_tes3mp_dir, password_to_host_with, read_tes3mp_server_settings, Tes3mpServerSettings,
 };
 use crate::lerevar_server::state::ServerContext;
-use crate::process_manager::{launch_tes3mp_server, ProcessManager, ProcessRole};
+use crate::process_manager::{
+    launch_tes3mp_server, launch_tes3mp_server_requiring, ProcessManager, ProcessRole,
+};
 use crate::sync_host::set_hosting_sync_password;
 
 /// How long the loop waits for what.
@@ -377,9 +381,6 @@ pub fn stop_for_good(ctx: &ServerContext) -> Result<bool, String> {
 
 /// Everything that starting the daemon does for its game server. `_held` shows
 /// that the caller has the lock.
-///
-/// The launch rewrites `requiredDataFiles.json` from what is on disk now, which
-/// is how a restart picks up an apply's new plugin list.
 fn start(
     ctx: &ServerContext,
     supervised: &Supervised,
@@ -399,6 +400,7 @@ fn start(
         StartError::Refused(format!("{error} Only the host's owner can change this."))
     })?;
     let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(root))?;
+    let manifest = load_manifest(data_dir)?;
 
     manager.stop_blocking(Some(ctx.sink.clone()), id, ProcessRole::Server)?;
     server.state().launched = None;
@@ -406,19 +408,24 @@ fn start(
     set_hosting_sync_password(&ctx.sync_host, id, password)?;
     wait_for_game_port(server, &settings)?;
     server.still_wanted()?;
-    if let Ok(manifest) = load_manifest(data_dir) {
-        let (told, port) = (manifest.tes3mp_server_port, settings.port);
-        if told != port {
-            log::warn!(
-                "tes3mp-server-default.cfg now says game port {port}, but players are told {told} \
-                 until the daemon is restarted or a co-admin applies"
-            );
-        }
+    let (told, port) = (manifest.tes3mp_server_port, settings.port);
+    if told != port {
+        log::warn!(
+            "tes3mp-server-default.cfg now says game port {port}, but players are told {told} \
+             until the daemon is restarted or a co-admin applies"
+        );
     }
 
-    // Before the launch reads the plugin list: an apply after that sets it again.
+    // An apply that ends after this finds the server up and sets it again.
     ctx.tes3mp_plugin_list_stale.store(false, Ordering::Relaxed);
-    launch_tes3mp_server(ctx.sink.clone(), Arc::clone(manager), id, root, data_dir)?;
+    let (sink, manager) = (ctx.sink.clone(), Arc::clone(manager));
+    let required = &manifest.required_data_files;
+    if required.is_empty() {
+        // One from before manifests carried the list.
+        launch_tes3mp_server(sink, manager, id, root, data_dir)?;
+    } else {
+        launch_tes3mp_server_requiring(sink, manager, id, root, required)?;
+    }
     server.note_launch();
     log::info!(
         "TES3MP dedicated server launched for instance \"{id}\" on port {}",

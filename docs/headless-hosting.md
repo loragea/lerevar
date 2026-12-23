@@ -461,6 +461,10 @@ the server stays down until there is one, unless
 [the config allows servers without one](#2-a-tes3mp-server-install). After a change of
 the game port, restart the daemon: players are told the new one only then.
 
+A start does not look for changed mods. The game server requires the plugins of the
+manifest that players are served, until a restart of the daemon or an apply builds a new
+one.
+
 A game server that you stop by hand comes back too. Stop the daemon instead, or run it
 with `--sync-only`.
 
