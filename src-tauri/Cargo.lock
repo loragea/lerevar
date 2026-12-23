@@ -2850,6 +2850,91 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
+name = "lerevar"
+version = "0.2.0"
+dependencies = [
+ "lerevar-core",
+ "log",
+ "notify",
+ "opener",
+ "reqwest",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-log",
+ "tauri-plugin-opener",
+ "tokio",
+ "ts-rs",
+]
+
+[[package]]
+name = "lerevar-cli"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "lerevar-core",
+ "log",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "lerevar-core"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "crc32fast",
+ "csv",
+ "dirs",
+ "encoding_rs",
+ "flate2",
+ "futures-util",
+ "getrandom 0.4.2",
+ "lerevar-core",
+ "libc",
+ "log",
+ "netstat2",
+ "rayon",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sysinfo",
+ "tar",
+ "tokio",
+ "tokio-util",
+ "ts-rs",
+ "urlencoding",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "lerevar-host"
+version = "0.2.0"
+dependencies = [
+ "axum-server",
+ "clap",
+ "env_logger",
+ "lerevar-core",
+ "log",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "rustls-pemfile",
+ "serde_json",
+ "tokio",
+ "x509-parser",
+]
+
+[[package]]
 name = "libappindicator"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3077,91 +3162,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
-]
-
-[[package]]
-name = "nerevar"
-version = "0.2.0"
-dependencies = [
- "log",
- "nerevar-core",
- "notify",
- "opener",
- "reqwest",
- "rfd",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-log",
- "tauri-plugin-opener",
- "tokio",
- "ts-rs",
-]
-
-[[package]]
-name = "nerevar-cli"
-version = "0.2.0"
-dependencies = [
- "clap",
- "log",
- "nerevar-core",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "nerevar-core"
-version = "0.2.0"
-dependencies = [
- "axum",
- "chrono",
- "crc32fast",
- "csv",
- "dirs",
- "encoding_rs",
- "flate2",
- "futures-util",
- "getrandom 0.4.2",
- "libc",
- "log",
- "nerevar-core",
- "netstat2",
- "rayon",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sysinfo",
- "tar",
- "tokio",
- "tokio-util",
- "ts-rs",
- "urlencoding",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "nerevar-host"
-version = "0.2.0"
-dependencies = [
- "axum-server",
- "clap",
- "env_logger",
- "log",
- "nerevar-core",
- "rcgen",
- "reqwest",
- "rustls",
- "rustls-pemfile",
- "serde_json",
- "tokio",
- "x509-parser",
 ]
 
 [[package]]

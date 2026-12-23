@@ -113,8 +113,8 @@
   --destructive-text: 0 55% 38%;
   --destructive-foreground: 36 80% 98%;
 
-  --nerevar-glow: 36 45% 75%;
-  --nerevar-bg-end: 36 22% 88%;
+  --lerevar-glow: 36 45% 75%;
+  --lerevar-bg-end: 36 22% 88%;
 
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
@@ -364,7 +364,7 @@
       1;
   }
 
-  .nerevar-bg {
+  .lerevar-bg {
     background: hsl(var(--background));
   }
 
@@ -372,13 +372,13 @@
     app-region: drag;
   }
 
-  [id^="nerevar-ember-"] {
+  [id^="lerevar-ember-"] {
     z-index: 0;
     width: 100%;
     height: 100%;
   }
 
-  [id^="nerevar-ember-"] canvas {
+  [id^="lerevar-ember-"] canvas {
     display: block;
     width: 100% !important;
     height: 100% !important;
@@ -553,8 +553,8 @@
   --destructive-text: 0 80% 70%;
   --destructive-foreground: 36 80% 92%;
 
-  --nerevar-glow: 0 40% 14%;
-  --nerevar-bg-end: 0 28% 3%;
+  --lerevar-glow: 0 40% 14%;
+  --lerevar-bg-end: 0 28% 3%;
 
   --chart-1: 34 52% 58%;
   --chart-2: 34 40% 48%;

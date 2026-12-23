@@ -1,9 +1,9 @@
-//! In-app update checking against this fork's GitHub releases.
+//! In-app update checking against this repository's GitHub releases.
 //!
 //! Two outcomes, decided by the platform the app is running on:
 //!
 //! - **Windows** — the release carries an NSIS installer (`*-setup.exe`), so
-//!   Nerevar downloads it, launches it detached, and exits. Nothing else
+//!   Lerevar downloads it, launches it detached, and exits. Nothing else
 //!   installs the app there.
 //! - **Everywhere else** — the Linux packages (deb/rpm/PKGBUILD, and the
 //!   AppImage a player may have downloaded) own the install, so self-updating
@@ -20,30 +20,29 @@ use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::process::Command;
 
+#[cfg(not(windows))]
+use log::error;
 use log::info;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-#[cfg(not(windows))]
-use log::error;
 
 use crate::data::{GithubAssetResponse, GithubReleaseResponse};
 use crate::github_getters;
 
-/// The fork's repository. Upstream (`kyaustad/nerevar-rs`) stopped at 0.1.10;
-/// this fork's releases are the ones an installed Nerevar tracks.
-pub const NEREVAR_REPO: &str = "loragea/nerevar-rs";
+/// The repository whose releases an installed Lerevar tracks.
+pub const LEREVAR_REPO: &str = "loragea/nerevar-rs";
 
 /// What the frontend should offer the user for an available update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum AppUpdateAction {
-    /// Windows: `download_and_run_nerevar_update` fetches the installer named
+    /// Windows: `download_and_run_lerevar_update` fetches the installer named
     /// by `installerAssetName` and runs it.
     RunInstaller,
     /// Linux/macOS: open `htmlUrl` in a browser. The distro package (or the
-    /// AppImage the player downloaded) installs the new version, not Nerevar.
+    /// AppImage the player downloaded) installs the new version, not Lerevar.
     OpenReleasePage,
 }
 
@@ -105,7 +104,7 @@ pub fn current_app_version() -> String {
 
 pub async fn check_for_update() -> Result<AppUpdateStatus, String> {
     let current_version = current_app_version();
-    let releases = github_getters::get_nerevar_releases(NEREVAR_REPO).await?;
+    let releases = github_getters::get_lerevar_releases(LEREVAR_REPO).await?;
 
     let Some(latest) = find_latest_release(&releases) else {
         return Ok(AppUpdateStatus {
@@ -143,7 +142,7 @@ pub async fn download_and_run_installer(release_id: u64) -> Result<(), String> {
         );
     }
 
-    let releases = github_getters::get_nerevar_releases(NEREVAR_REPO).await?;
+    let releases = github_getters::get_lerevar_releases(LEREVAR_REPO).await?;
     let release = releases
         .iter()
         .find(|release| release.id == release_id)
@@ -153,14 +152,14 @@ pub async fn download_and_run_installer(release_id: u64) -> Result<(), String> {
         .ok_or_else(|| format!("No Windows installer (.exe) found for release {release_id}"))?;
 
     info!(
-        "Downloading Nerevar update {} ({})",
+        "Downloading Lerevar update {} ({})",
         release.tag_name, asset.name
     );
 
     let client = Client::new();
     let bytes = client
         .get(&asset.browser_download_url)
-        .header("User-Agent", format!("Nerevar-{}", current_app_version()))
+        .header("User-Agent", format!("Lerevar-{}", current_app_version()))
         .send()
         .await
         .map_err(|e| e.to_string())?
@@ -168,14 +167,14 @@ pub async fn download_and_run_installer(release_id: u64) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    let temp_dir = std::env::temp_dir().join(format!("nerevar-update-{release_id}"));
+    let temp_dir = std::env::temp_dir().join(format!("lerevar-update-{release_id}"));
     std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
     let installer_path: PathBuf = temp_dir.join(&asset.name);
     std::fs::write(&installer_path, bytes).map_err(|e| e.to_string())?;
 
     spawn_installer_detached(&installer_path)?;
     info!(
-        "Launched installer at {} and exiting Nerevar",
+        "Launched installer at {} and exiting Lerevar",
         installer_path.display()
     );
     Ok(())
@@ -232,8 +231,8 @@ fn find_latest_release(releases: &[GithubReleaseResponse]) -> Option<&GithubRele
 /// Picks the Windows installer out of a release's assets.
 ///
 /// The release workflow publishes both Windows bundles Tauri produces:
-/// `Nerevar_<version>_x64-setup.exe` (NSIS) and
-/// `Nerevar_<version>_x64_en-US.msi` (WiX). Only the `.exe` is selected: an
+/// `Lerevar_<version>_x64-setup.exe` (NSIS) and
+/// `Lerevar_<version>_x64_en-US.msi` (WiX). Only the `.exe` is selected: an
 /// `.msi` is data for `msiexec`, not something `CreateProcess` can run, so
 /// launching one detached would silently do nothing.
 ///
@@ -319,7 +318,7 @@ fn spawn_installer_detached(path: &Path) -> Result<(), String> {
 
     #[cfg(not(windows))]
     {
-        error!("Nerevar in-app updates are only supported on Windows");
+        error!("Lerevar in-app updates are only supported on Windows");
         Err("In-app updates are only supported on Windows".into())
     }
 }
@@ -340,8 +339,8 @@ mod tests {
         GithubReleaseResponse {
             id: 7,
             tag_name: tag.to_string(),
-            name: format!("Nerevar {tag}"),
-            html_url: format!("https://github.com/{NEREVAR_REPO}/releases/tag/{tag}"),
+            name: format!("Lerevar {tag}"),
+            html_url: format!("https://github.com/{LEREVAR_REPO}/releases/tag/{tag}"),
             assets,
             ..Default::default()
         }
@@ -351,12 +350,12 @@ mod tests {
     /// that share the release.
     fn release_assets() -> Vec<GithubAssetResponse> {
         vec![
-            asset("Nerevar_0.2.0_amd64.deb"),
-            asset("Nerevar-0.2.0-1.x86_64.rpm"),
-            asset("Nerevar_0.2.0_amd64.AppImage"),
-            asset("nerevar-host_0.2.0_amd64.deb"),
-            asset("Nerevar_0.2.0_x64_en-US.msi"),
-            asset("Nerevar_0.2.0_x64-setup.exe"),
+            asset("Lerevar_0.2.0_amd64.deb"),
+            asset("Lerevar-0.2.0-1.x86_64.rpm"),
+            asset("Lerevar_0.2.0_amd64.AppImage"),
+            asset("lerevar-host_0.2.0_amd64.deb"),
+            asset("Lerevar_0.2.0_x64_en-US.msi"),
+            asset("Lerevar_0.2.0_x64-setup.exe"),
         ]
     }
 
@@ -365,7 +364,7 @@ mod tests {
         assert_eq!(version_compare("0.1.4", "0.1.3"), Ordering::Greater);
         assert_eq!(version_compare("0.1.4", "0.1.4"), Ordering::Equal);
         assert_eq!(version_compare("0.1.3", "0.2.0"), Ordering::Less);
-        // The fork's first line is ahead of everything upstream shipped.
+        // By number and not by text.
         assert_eq!(version_compare("0.2.0", "0.1.10"), Ordering::Greater);
     }
 
@@ -373,7 +372,7 @@ mod tests {
     fn parses_version_from_tag_and_name() {
         assert_eq!(parse_semver_from_tag("v0.1.4"), Some("0.1.4".into()));
         assert_eq!(
-            parse_semver_from_name("Nerevar v0.1.4"),
+            parse_semver_from_name("Lerevar v0.1.4"),
             Some("0.1.4".into())
         );
     }
@@ -382,7 +381,7 @@ mod tests {
     fn picks_the_nsis_installer_out_of_a_full_release() {
         let release = release("v0.2.0", release_assets());
         let asset = find_installer_asset(&release).expect("an installer");
-        assert_eq!(asset.name, "Nerevar_0.2.0_x64-setup.exe");
+        assert_eq!(asset.name, "Lerevar_0.2.0_x64-setup.exe");
     }
 
     /// An `.msi` is data for msiexec, not a runnable image — selecting one
@@ -392,8 +391,8 @@ mod tests {
         let release = release(
             "v0.2.0",
             vec![
-                asset("Nerevar_0.2.0_x64_en-US.msi"),
-                asset("Nerevar_0.2.0_amd64.AppImage"),
+                asset("Lerevar_0.2.0_x64_en-US.msi"),
+                asset("Lerevar_0.2.0_amd64.AppImage"),
                 asset("sha256sums.txt"),
             ],
         );
@@ -405,13 +404,13 @@ mod tests {
         let release = release(
             "v0.2.0",
             vec![
-                asset("nerevar_0.2.0_x64.exe"),
-                asset("Nerevar_0.2.0_x64-setup.exe"),
+                asset("lerevar_0.2.0_x64.exe"),
+                asset("Lerevar_0.2.0_x64-setup.exe"),
             ],
         );
         assert_eq!(
             find_installer_asset(&release).unwrap().name,
-            "Nerevar_0.2.0_x64-setup.exe"
+            "Lerevar_0.2.0_x64-setup.exe"
         );
     }
 
@@ -422,13 +421,13 @@ mod tests {
         assert_eq!(update.action, AppUpdateAction::RunInstaller);
         assert_eq!(
             update.installer_asset_name.as_deref(),
-            Some("Nerevar_0.2.0_x64-setup.exe")
+            Some("Lerevar_0.2.0_x64-setup.exe")
         );
         assert!(update
             .installer_download_url
             .as_deref()
             .unwrap()
-            .ends_with("Nerevar_0.2.0_x64-setup.exe"));
+            .ends_with("Lerevar_0.2.0_x64-setup.exe"));
     }
 
     /// Linux packages own the install, so even a release that carries a
@@ -443,7 +442,7 @@ mod tests {
         assert_eq!(update.installer_download_url, None);
         assert_eq!(
             update.html_url,
-            format!("https://github.com/{NEREVAR_REPO}/releases/tag/v0.2.0")
+            format!("https://github.com/{LEREVAR_REPO}/releases/tag/v0.2.0")
         );
     }
 
@@ -451,7 +450,7 @@ mod tests {
     /// Windows; it degrades to the release page.
     #[test]
     fn windows_falls_back_to_the_release_page_when_no_installer_shipped() {
-        let release = release("v0.2.0", vec![asset("Nerevar_0.2.0_amd64.deb")]);
+        let release = release("v0.2.0", vec![asset("Lerevar_0.2.0_amd64.deb")]);
         let update = to_update_release(&release, UpdatePlatform::Windows).unwrap();
         assert_eq!(update.action, AppUpdateAction::OpenReleasePage);
         assert_eq!(update.installer_asset_name, None);
@@ -473,10 +472,10 @@ mod tests {
         );
     }
 
-    /// The update check points at this fork, not the upstream repository it
-    /// was forked from — upstream stopped at 0.1.10 and would never offer one.
+    /// Whoever owns this repository can replace every installed Lerevar, so a
+    /// change of address is a deliberate edit.
     #[test]
-    fn the_update_repository_is_the_fork() {
-        assert_eq!(NEREVAR_REPO, "loragea/nerevar-rs");
+    fn updates_come_from_our_own_repository() {
+        assert_eq!(LEREVAR_REPO, "loragea/nerevar-rs");
     }
 }

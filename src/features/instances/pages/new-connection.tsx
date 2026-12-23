@@ -73,12 +73,12 @@ export function NewConnectionPage() {
   });
 
   const connectionName = form.watch("connectionName");
-  const nerevarRoot = config?.rootPath ?? "";
+  const lerevarRoot = config?.rootPath ?? "";
 
   useEffect(() => {
     let cancelled = false;
     void invoke<string>("preview_connection_instance_path", {
-      rootPath: nerevarRoot,
+      rootPath: lerevarRoot,
       connectionName,
     })
       .then((path) => {
@@ -87,12 +87,12 @@ export function NewConnectionPage() {
       .catch(() => {
         // No name typed yet, or nothing usable survives sanitising: there is
         // no instance folder to name, so the data directory stands alone.
-        if (!cancelled) setInstancePath(nerevarRoot);
+        if (!cancelled) setInstancePath(lerevarRoot);
       });
     return () => {
       cancelled = true;
     };
-  }, [connectionName, nerevarRoot]);
+  }, [connectionName, lerevarRoot]);
 
   /**
    * Preselects the runtime the host advertises, if it advertises one this
@@ -122,7 +122,7 @@ export function NewConnectionPage() {
       syncPassword: values.syncPassword || null,
     };
     const { host, summary } = await invoke<ResolvedAddress>(
-      "resolve_remote_nerevar_address",
+      "resolve_remote_lerevar_address",
       connection,
     );
     if (host !== values.remoteHost) {
@@ -167,9 +167,9 @@ export function NewConnectionPage() {
         runtime: values.runtime,
         connectionName: values.connectionName,
         connectionDescription: values.connectionDescription,
-        // Just the Nerevar data directory: the command derives the
+        // Just the Lerevar data directory: the command derives the
         // instance's own paths from it and the connection name.
-        rootPath: nerevarRoot,
+        rootPath: lerevarRoot,
         remoteHost: values.remoteHost,
         remoteSyncPort: values.remoteSyncPort,
         syncPassword: values.syncPassword,
@@ -242,7 +242,7 @@ export function NewConnectionPage() {
               New connection
             </h1>
             <p className="mt-2 font-serif text-sm text-foreground/75">
-              Connect to a Nerevar host, download its manifest, and sync mod
+              Connect to a Lerevar host, download its manifest, and sync mod
               data into a local TES3MP instance.
             </p>
           </div>
@@ -311,7 +311,7 @@ export function NewConnectionPage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel className={SECTION_LABEL} htmlFor="remoteHost">
-                  Nerevar host
+                  Lerevar host
                 </FieldLabel>
                 <Input
                   id="remoteHost"

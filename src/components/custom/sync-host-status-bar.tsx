@@ -9,7 +9,7 @@ import { Loader2, Radio, Server, Square } from "lucide-react";
 import { toast } from "sonner";
 
 /**
- * What Nerevar shares with the network, and the sync in progress. Without an
+ * What Lerevar shares with the network, and the sync in progress. Without an
  * instance of one's own there is nothing to share, so only the sync shows.
  */
 export function SyncHostStatusBar() {

@@ -11,35 +11,35 @@ mod reporter;
 mod sync_client;
 mod sync_host;
 
-// nerevar-core module shims (leaf-layer split, step 5): these modules now
-// live in nerevar-core; re-exporting them here as `crate::x` keeps every
+// lerevar-core module shims (leaf-layer split, step 5): these modules now
+// live in lerevar-core; re-exporting them here as `crate::x` keeps every
 // existing `crate::data::...`, `crate::instance_setup::...`, etc. path in
 // untouched files resolving unchanged.
-pub(crate) use nerevar_core::data;
-pub(crate) use nerevar_core::github_getters;
-pub(crate) use nerevar_core::instance_setup;
+pub(crate) use lerevar_core::data;
+pub(crate) use lerevar_core::github_getters;
+pub(crate) use lerevar_core::instance_setup;
 // `sync_auth`'s only remaining app-side consumer was `sync_roundtrip_test.rs`
-// (`#[cfg(test)]`): its production call sites (`nerevar_server`, `sync_client`) moved into
+// (`#[cfg(test)]`): its production call sites (`lerevar_server`, `sync_client`) moved into
 // core in the mid-layer split (step 6), and the test itself relocated into
-// `nerevar-core/tests/sync_roundtrip.rs` (step 8), so this shim has no consumers left and
+// `lerevar-core/tests/sync_roundtrip.rs` (step 8), so this shim has no consumers left and
 // is dropped. `sync_paths` has no remaining app-side consumer at all (same reason) and its
 // step-5 shim is dropped outright.
 // `openmw_ini_importer`'s only remaining app-side consumers
 // (`validate_global_openmw_config`/`generate_default_global_openmw_config`) moved into
-// core's `config::nerevar_config` in the top-layer split (step 7), so this shim is now
+// core's `config::lerevar_config` in the top-layer split (step 7), so this shim is now
 // unused and dropped outright too — same reasoning as `sync_paths`.
 
-// nerevar-core module shims (mid-layer split, step 6): `process_manager` and
-// `nerevar_server` moved wholesale (no app-side command residue — process launching has
+// lerevar-core module shims (mid-layer split, step 6): `process_manager` and
+// `lerevar_server` moved wholesale (no app-side command residue — process launching has
 // no #[tauri::command] fns of its own, and the embedded server has no Tauri surface at
 // all), so they're pure re-exports here like the step-5 leaf modules above.
 // `instance_data`/`instance_settings`/`sync_host`/`sync_client`/`port_conflict` are NOT
 // shimmed this way: each kept a real app-side file (its `commands.rs`, or `sync.rs` /
 // `port_conflict.rs`) that itself re-exports the rest of its core-side module.
-pub(crate) use nerevar_core::nerevar_server;
-pub(crate) use nerevar_core::process_manager;
+pub(crate) use lerevar_core::lerevar_server;
+pub(crate) use lerevar_core::process_manager;
 
-// nerevar-core module shims (top-layer split, step 7): `app_state` and
+// lerevar-core module shims (top-layer split, step 7): `app_state` and
 // `supervisor` moved wholesale (no app-side command residue — `AppState` is
 // a plain data type with no `#[tauri::command]` fns of its own, and the
 // supervisor's async fns are called directly from `run()` below, not
@@ -49,18 +49,18 @@ pub(crate) use nerevar_core::process_manager;
 // each keeps a real app-side file (its `mod.rs`, `commands.rs`, or
 // `instance_delete.rs`/`instance_edit.rs`) that itself re-exports the rest
 // of its core-side module.
-pub(crate) use nerevar_core::supervisor;
-pub(crate) use nerevar_core::AppState;
+pub(crate) use lerevar_core::supervisor;
+pub(crate) use lerevar_core::AppState;
 
 use crate::data::GithubReleaseResponse;
-use crate::data::NerevarConfig;
+use crate::data::LerevarConfig;
 use crate::data::NewInstanceConfig;
 use crate::process_manager::ProcessManager;
 use crate::reporter::{EventSink, TauriEventSink};
 use crate::sync_client::SyncCoordinator;
 use crate::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
-use nerevar_core::morrowind_locate::MorrowindCandidate;
-use nerevar_core::runtime::{
+use lerevar_core::morrowind_locate::MorrowindCandidate;
+use lerevar_core::runtime::{
     resolve_runtime_hint, select_release_asset, RuntimeHint, RuntimeHintResolution,
     RuntimeInspection, RuntimeSource, TargetPlatform, TrustedRepo, TrustedRuntimeRepos,
 };
@@ -91,7 +91,7 @@ async fn check_for_app_update() -> Result<app_update::AppUpdateStatus, String> {
 }
 
 #[tauri::command]
-async fn download_and_run_nerevar_update(
+async fn download_and_run_lerevar_update(
     app: tauri::AppHandle,
     release_id: u64,
 ) -> Result<(), String> {
@@ -101,10 +101,10 @@ async fn download_and_run_nerevar_update(
 }
 
 #[tauri::command]
-fn load_or_create_nerevar_config(
+fn load_or_create_lerevar_config(
     state: State<'_, Mutex<AppState>>,
-) -> Result<NerevarConfig, String> {
-    config::load_or_create_nerevar_config(state.inner())
+) -> Result<LerevarConfig, String> {
+    config::load_or_create_lerevar_config(state.inner())
 }
 
 #[tauri::command]
@@ -144,7 +144,7 @@ fn pick_runtime_archive() -> Result<String, String> {
 /// A `githubRelease` errors: nothing of it is on disk to look at yet.
 #[tauri::command]
 fn inspect_runtime_source(source: RuntimeSource) -> Result<RuntimeInspection, String> {
-    nerevar_core::runtime::inspect_source(&source)
+    lerevar_core::runtime::inspect_source(&source)
 }
 
 /// The GitHub repositories this player trusts for TES3MP runtimes.
@@ -186,7 +186,7 @@ fn resolve_host_runtime_hint(
         .map_err(|_| "App state lock poisoned".to_string())?;
     Ok(resolve_runtime_hint(
         hint.as_ref(),
-        &TrustedRuntimeRepos::from_config(&guard.nerevar_config),
+        &TrustedRuntimeRepos::from_config(&guard.lerevar_config),
         TargetPlatform::current(),
     ))
 }
@@ -260,7 +260,7 @@ async fn generate_default_global_openmw_config(
 /// picker, which is what every install did before this.
 #[tauri::command]
 fn find_morrowind_installations() -> Vec<MorrowindCandidate> {
-    nerevar_core::morrowind_locate::find_morrowind_data_files()
+    lerevar_core::morrowind_locate::find_morrowind_data_files()
 }
 
 /// Where the joining path puts instances unless the player opens "advanced"
@@ -268,7 +268,7 @@ fn find_morrowind_installations() -> Vec<MorrowindCandidate> {
 /// directory that exists.
 #[tauri::command]
 fn default_player_data_directory() -> Result<String, String> {
-    nerevar_core::config::ensure_default_instances_dir()
+    lerevar_core::config::ensure_default_instances_dir()
 }
 
 /// Writes the OpenMW scaffold from a Morrowind `Data Files` directory and
@@ -278,7 +278,7 @@ async fn set_morrowind_data_files(
     state: State<'_, Mutex<AppState>>,
     morrowind_data_files: String,
 ) -> Result<(), String> {
-    nerevar_core::config::set_morrowind_data_files(state.inner(), morrowind_data_files).await
+    lerevar_core::config::set_morrowind_data_files(state.inner(), morrowind_data_files).await
 }
 
 /// A free instance name near `desired_name` — the join flow names an instance
@@ -291,8 +291,8 @@ fn unique_synced_instance_name(
     let guard = state
         .lock()
         .map_err(|_| "App state lock poisoned".to_string())?;
-    Ok(nerevar_core::config::unique_synced_instance_name(
-        &guard.nerevar_config,
+    Ok(lerevar_core::config::unique_synced_instance_name(
+        &guard.lerevar_config,
         &desired_name,
     ))
 }
@@ -312,19 +312,19 @@ pub fn run() {
             app.state::<Mutex<AppState>>()
                 .lock()
                 .unwrap()
-                .nerevar_config_path = config::nerevar_config_file_path()
+                .lerevar_config_path = config::lerevar_config_file_path()
                 .to_string_lossy()
                 .to_string();
 
             let config =
-                config::load_or_create_nerevar_config(app.state::<Mutex<AppState>>().inner())
+                config::load_or_create_lerevar_config(app.state::<Mutex<AppState>>().inner())
                     .unwrap();
 
             // Set the config
             app.state::<Mutex<AppState>>()
                 .lock()
                 .unwrap()
-                .nerevar_config = config;
+                .lerevar_config = config;
 
             // Build the sink once and reuse it everywhere below (AppState,
             // the startup port probe, and the server supervisor) instead of
@@ -343,14 +343,14 @@ pub fn run() {
                 .state::<Mutex<AppState>>()
                 .lock()
                 .unwrap()
-                .nerevar_config
+                .lerevar_config
                 .sync_port;
 
             let needs_sync_server = app
                 .state::<Mutex<AppState>>()
                 .lock()
                 .unwrap()
-                .nerevar_config
+                .lerevar_config
                 .needs_sync_server();
 
             let (tx, rx) = watch::channel(initial_port);
@@ -375,18 +375,17 @@ pub fn run() {
             app.manage(manifest_cache.clone());
             app.manage(Arc::new(SyncCoordinator::new()));
             app.manage(Arc::new(ProcessManager::new()));
-            if let Err(err) =
-                nerevar_core::openmw_ini_importer::restore_interrupted_openmw_launch()
+            if let Err(err) = lerevar_core::openmw_ini_importer::restore_interrupted_openmw_launch()
             {
                 log::error!("Could not put back the OpenMW config of the last session: {err}");
             }
 
-            let server_ctx = nerevar_server::state::ServerContext::new(sync_host, manifest_cache);
+            let server_ctx = lerevar_server::state::ServerContext::new(sync_host, manifest_cache);
             let startup_config = app
                 .state::<Mutex<AppState>>()
                 .lock()
                 .unwrap()
-                .nerevar_config
+                .lerevar_config
                 .clone();
 
             if startup_config.onboarding_complete {
@@ -407,7 +406,7 @@ pub fn run() {
                 enabled_rx,
                 server_ctx,
                 sink,
-                std::sync::Arc::new(nerevar_core::nerevar_server::PlainHttp),
+                std::sync::Arc::new(lerevar_core::lerevar_server::PlainHttp),
             ));
             Ok(())
         })
@@ -418,8 +417,8 @@ pub fn run() {
             select_runtime_asset,
             get_app_version,
             check_for_app_update,
-            download_and_run_nerevar_update,
-            load_or_create_nerevar_config,
+            download_and_run_lerevar_update,
+            load_or_create_lerevar_config,
             complete_onboarding,
             open_directory_picker,
             open_csv_file_picker,
@@ -456,7 +455,7 @@ pub fn run() {
             sync_host::commands::clear_hosting_instance,
             sync_host::commands::get_sync_host_status,
             connection::commands::preview_connection_instance_path,
-            connection::commands::resolve_remote_nerevar_address,
+            connection::commands::resolve_remote_lerevar_address,
             connection::commands::check_game_files,
             connection::commands::add_synced_connection,
             connection::commands::sync_instance_from_remote,

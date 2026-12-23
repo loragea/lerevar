@@ -76,7 +76,7 @@ export function SyncedInstancesOverview() {
     return (
       <div className="mx-auto flex w-full max-w-lg flex-col items-center justify-center gap-8">
         <p className="text-center font-display text-xs tracking-[0.15em] text-foreground/65 uppercase">
-          {`You haven't connected to any Nerevar servers yet.`}
+          {`You haven't connected to any Lerevar servers yet.`}
         </p>
         <NewConnectionCard className="min-w-64" />
       </div>

@@ -6,7 +6,7 @@ import type { GameFileIssue } from "./GameFileIssue";
  */
 export type GameFilesProblem = { files: Array<GameFileIssue>, 
 /**
- * The folder that was looked in; `None` when Nerevar knows of none.
+ * The folder that was looked in; `None` when Lerevar knows of none.
  */
 folder: string | null, 
 /**

@@ -24,17 +24,17 @@ use crate::sync_client::{
     SyncOutcome,
 };
 use crate::AppState;
-use nerevar_core::config::nerevar_config::{
+use lerevar_core::config::lerevar_config::{
     build_synced_instance_config, persist_synced_instance_to_config,
 };
-use nerevar_core::runtime::{self, TargetPlatform, TrustedRuntimeRepos};
+use lerevar_core::runtime::{self, TargetPlatform, TrustedRuntimeRepos};
 
 /// The first contact the New Connection page and the join flow make: finds
 /// the address the host answers on — retrying a bare host over HTTPS when
 /// nothing listens on its sync port — and reads its manifest summary there.
 /// The returned `host` is what the form should show and submit.
 #[tauri::command]
-pub async fn resolve_remote_nerevar_address(
+pub async fn resolve_remote_lerevar_address(
     remote_host: String,
     remote_sync_port: u16,
     sync_password: Option<String>,
@@ -45,7 +45,7 @@ pub async fn resolve_remote_nerevar_address(
 /// Whether this player's own Morrowind files are the ones the host needs, for
 /// the join flow to ask before it downloads anything. `None` means they are.
 ///
-/// `remote_host` is the address `resolve_remote_nerevar_address` settled on.
+/// `remote_host` is the address `resolve_remote_lerevar_address` settled on.
 #[tauri::command]
 pub async fn check_game_files(
     remote_host: String,
@@ -135,7 +135,7 @@ pub async fn add_synced_connection(
             .ok_or_else(|| "Event sink not initialized".to_string())?;
         (
             sink,
-            TrustedRuntimeRepos::from_config(&guard.nerevar_config),
+            TrustedRuntimeRepos::from_config(&guard.lerevar_config),
         )
     };
     trusted.require_trusted_source(&new_connection.runtime)?;
@@ -247,12 +247,12 @@ fn resolve_instance_and_trust(
     let guard = state
         .lock()
         .map_err(|_| "App state lock poisoned".to_string())?;
-    let instance = find_instance_by_id(&guard.nerevar_config, instance_id)
+    let instance = find_instance_by_id(&guard.lerevar_config, instance_id)
         .ok_or_else(|| format!("Instance not found: {instance_id}"))?
         .clone();
     Ok((
         instance,
-        TrustedRuntimeRepos::from_config(&guard.nerevar_config),
+        TrustedRuntimeRepos::from_config(&guard.lerevar_config),
     ))
 }
 
@@ -405,7 +405,7 @@ pub fn launch_instance_server(
         let guard = state
             .lock()
             .map_err(|_| "App state lock poisoned".to_string())?;
-        find_instance_by_id(&guard.nerevar_config, &instance_id)
+        find_instance_by_id(&guard.lerevar_config, &instance_id)
             .ok_or_else(|| format!("Instance not found: {instance_id}"))?
             .clone()
     };

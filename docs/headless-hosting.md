@@ -1,10 +1,10 @@
-# Headless hosting with `nerevar-host`
+# Headless hosting with `lerevar-host`
 
-The desktop app is one way to host a Nerevar instance; `nerevar-host` is the
+The desktop app is one way to host a Lerevar instance; `lerevar-host` is the
 other. It is a small foreground daemon that hosts **one owned instance** on a
 machine with no desktop: it rebuilds the instance's manifest, serves it (and the
-mod files) to Nerevar clients over HTTP, and runs the instance's TES3MP
-dedicated server. Everything it does, it does through the same `nerevar-core`
+mod files) to Lerevar clients over HTTP, and runs the instance's TES3MP
+dedicated server. Everything it does, it does through the same `lerevar-core`
 code paths the GUI uses — same config file, same manifest format, same load
 order — so a host can be managed from the app on a desktop and then handed to a
 server, or run headless from the start.
@@ -28,35 +28,35 @@ Every release publishes a Debian package of the daemon and a plain tarball:
 <https://github.com/loragea/nerevar-rs/releases>.
 
 ```sh
-sudo apt install ./nerevar-host_<version>_amd64.deb
+sudo apt install ./lerevar-host_<version>_amd64.deb
 ```
 
 That gives you:
 
 | Path | What |
 | ---- | ---- |
-| `/usr/bin/nerevar-host` | the daemon |
-| `/usr/bin/nerevar-cli` | the command-line client and co-admin tool |
-| `/lib/systemd/system/nerevar-host.service` | the unit, **installed disabled** |
-| `/etc/nerevar/` | where the daemon looks for `config.json` |
-| `/usr/share/doc/nerevar-host/headless-hosting.md` | this guide |
+| `/usr/bin/lerevar-host` | the daemon |
+| `/usr/bin/lerevar-cli` | the command-line client and co-admin tool |
+| `/lib/systemd/system/lerevar-host.service` | the unit, **installed disabled** |
+| `/etc/lerevar/` | where the daemon looks for `config.json` |
+| `/usr/share/doc/lerevar-host/headless-hosting.md` | this guide |
 
-plus a `nerevar` system user with its home at `/srv/nerevar`, which is where
+plus a `lerevar` system user with its home at `/srv/lerevar`, which is where
 the instance layout below assumes the instances live.
 
 Nothing is started. The daemon refuses to invent a config file, so set an
 instance up first ([below](#set-up-an-instance-without-the-gui)) and then
-`systemctl enable --now nerevar-host`.
+`systemctl enable --now lerevar-host`.
 
-`nerevar-host --version` should answer straight away.
+`lerevar-host --version` should answer straight away.
 
 **Not on a Debian derivative?** Three other routes, same contents:
 
-- **Arch** — `packaging/arch/nerevar-host/PKGBUILD`; `makepkg -si` from that
+- **Arch** — `packaging/arch/lerevar-host/PKGBUILD`; `makepkg -si` from that
   directory.
-- **rpm** — `packaging/rpm/nerevar-host.spec`; `rpmbuild -ba` it against the
+- **rpm** — `packaging/rpm/lerevar-host.spec`; `rpmbuild -ba` it against the
   release tarball. No prebuilt rpm is published.
-- **Tarball** — `nerevar-host-<version>-linux-x86_64.tar.gz` carries both
+- **Tarball** — `lerevar-host-<version>-linux-x86_64.tar.gz` carries both
   binaries, this guide, and the unit file. Unpack it, put the binaries where
   you want them, and do the service user and the unit by hand as below.
 
@@ -67,13 +67,13 @@ Node, because it does not depend on the GUI crate:
 
 ```sh
 cd src-tauri
-cargo build --release -p nerevar-host -p nerevar-cli
-sudo install -m 0755 target/release/nerevar-host /usr/local/bin/
-sudo install -m 0755 target/release/nerevar-cli /usr/local/bin/
+cargo build --release -p lerevar-host -p lerevar-cli
+sudo install -m 0755 target/release/lerevar-host /usr/local/bin/
+sudo install -m 0755 target/release/lerevar-cli /usr/local/bin/
 ```
 
 A from-source install owns none of the paths in the table above, so the service
-user, `/etc/nerevar/`, and the systemd unit are yours to create — see
+user, `/etc/lerevar/`, and the systemd unit are yours to create — see
 [Run it under systemd](#run-it-under-systemd). The example unit's `ExecStart`
 points at `/usr/local/bin`, which is where the commands above put the binary;
 the packages rewrite it to `/usr/bin`.
@@ -86,19 +86,19 @@ either is GUI-specific, so both can be created by hand.
 ### 1. A service user and a home for the instances
 
 ```sh
-sudo useradd --system --home-dir /srv/nerevar --create-home nerevar
-sudo -u nerevar mkdir -p /srv/nerevar/mundus/tes3mp /srv/nerevar/mundus/data
+sudo useradd --system --home-dir /srv/lerevar --create-home lerevar
+sudo -u lerevar mkdir -p /srv/lerevar/mundus/tes3mp /srv/lerevar/mundus/data
 ```
 
-The layout the daemon expects, using `/srv/nerevar/mundus` as the instance root:
+The layout the daemon expects, using `/srv/lerevar/mundus` as the instance root:
 
 ```
-/srv/nerevar/mundus/
+/srv/lerevar/mundus/
 ├── tes3mp/            # the TES3MP install (tes3mp-server, its cfg, server/)
 └── data/              # one directory per mod package
     ├── Better Bodies/
     ├── Tamriel Rebuilt/
-    └── .nerevar/      # Nerevar's own state: load-order.json, manifest.json
+    └── .lerevar/      # Lerevar's own state: load-order.json, manifest.json
 ```
 
 ### 2. A TES3MP server install
@@ -108,7 +108,7 @@ Unpack a TES3MP release into `tes3mp/`. Any layout works as long as
 below it — the daemon searches a few levels deep, so
 `tes3mp/TES3MP-0.8.1/tes3mp-server` is fine.
 
-Then edit `tes3mp-server-default.cfg`. This file — not the Nerevar config — is
+Then edit `tes3mp-server-default.cfg`. This file — not the Lerevar config — is
 the source of truth for the game port, the server password, and the player cap:
 
 ```ini
@@ -122,8 +122,8 @@ password = choose-something    # doubles as the sync password (see below)
 enabled = true                 # false keeps the server off the public browser
 ```
 
-The `[General] password` value is what Nerevar clients must send to sync
-(`X-Nerevar-Sync-Password`), and it is what the game client asks for on connect.
+The `[General] password` value is what Lerevar clients must send to sync
+(`X-Lerevar-Sync-Password`), and it is what the game client asks for on connect.
 An empty password means anyone who can reach the sync port can download the mod
 list.
 
@@ -135,7 +135,7 @@ root, and so on) — exactly what the app's data manager builds. Copy them in
 however you like:
 
 ```sh
-sudo -u nerevar rsync -a --delete "Better Bodies/" /srv/nerevar/mundus/data/"Better Bodies"/
+sudo -u lerevar rsync -a --delete "Better Bodies/" /srv/lerevar/mundus/data/"Better Bodies"/
 ```
 
 Do not put base-game data files in a package — see the mod-redistribution notice
@@ -152,19 +152,19 @@ Your players need their own copy of each of the three `.esm` files that is in
 that folder, and it has to be an edition your server accepts: the English or the
 Russian Game of the Year Edition, or the same files as yours. TES3MP compares
 them when a player connects and closes the connection on a difference. So
-Nerevar makes the comparison first, when a player joins and at every sync. A
+Lerevar makes the comparison first, when a player joins and at every sync. A
 player whose files will not do downloads nothing and is told which file it is
 and what to do about it.
 
 `config.enforceDataFiles = false` in the server's `server/scripts/config.lua`
-switches TES3MP's comparison off. Nerevar then lets in any edition too, from the
+switches TES3MP's comparison off. Lerevar then lets in any edition too, from the
 next player on, but still asks for the files themselves: a player without an
 expansion would be in another world than the rest. The TES3MP server reads the
 setting when it starts, so restart it after a change.
 
-### 4. The Nerevar config file
+### 4. The Lerevar config file
 
-`/etc/nerevar/config.json`, the service-account default the daemon looks for
+`/etc/lerevar/config.json`, the service-account default the daemon looks for
 when `--config` is not given (a desktop user's per-user GUI config is checked
 first — see [Run it](#run-it)). The daemon **never creates it**: unlike the app,
 there is no onboarding to walk you through.
@@ -177,18 +177,18 @@ there is no onboarding to walk you through.
       "id": "mundus",
       "name": "Mundus Patens",
       "description": "Friend-group server",
-      "path": "/srv/nerevar/mundus",
-      "dataDir": "/srv/nerevar/mundus/data"
+      "path": "/srv/lerevar/mundus",
+      "dataDir": "/srv/lerevar/mundus/data"
     }
   ],
   "syncedInstances": null,
-  "rootPath": "/srv/nerevar",
+  "rootPath": "/srv/lerevar",
   "syncPort": 25567
 }
 ```
 
 Every key shown is required (`syncedInstances`/`rootPath` may be `null`).
-`syncPort` is the TCP port the manifest/file server listens on — Nerevar's own
+`syncPort` is the TCP port the manifest/file server listens on — Lerevar's own
 port, distinct from the TES3MP game port. `id` is what `--instance` matches
 (name works too).
 
@@ -224,8 +224,8 @@ slug out of band, alongside your address and password.
   "id": "mundus",
   "name": "Mundus Patens",
   "description": "Friend-group server",
-  "path": "/srv/nerevar/mundus",
-  "dataDir": "/srv/nerevar/mundus/data",
+  "path": "/srv/lerevar/mundus",
+  "dataDir": "/srv/lerevar/mundus/data",
   "runtimeHint": {
     "kind": "githubRelease",
     "repo": "owner/name",
@@ -245,7 +245,7 @@ what the client matches against the repository's releases (`releaseId` may be
 left empty) *and* what it enforces against every connected player's installed
 runtime. Only `"kind": "githubRelease"` can be advertised — a path on this
 machine means nothing on a player's — and the repository must be public, since
-Nerevar does not sign in to GitHub. Omit the key entirely to suggest nothing,
+Lerevar does not sign in to GitHub. Omit the key entirely to suggest nothing,
 which is the default; omit `tag` and you pin no version.
 
 `platformAssets` is optional and only for a repository whose release files are
@@ -268,11 +268,11 @@ so when a hint is unusable and will be ignored:
 
 ### 5. A load order
 
-The load order (`data/.nerevar/load-order.json`) decides which packages are
+The load order (`data/.lerevar/load-order.json`) decides which packages are
 served, in what order, with which plugins enabled. Build it from what is on disk:
 
 ```sh
-sudo -u nerevar nerevar-host --config /etc/nerevar/config.json --scan --check
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json --scan --check
 ```
 
 `--scan` scans `data/` and merges the result into `load-order.json` — new
@@ -285,15 +285,15 @@ does at startup. `--check` then prints what would be hosted and exits without
 starting anything:
 
 ```
-nerevar-host --check
-  config path:    /etc/nerevar/config.json
+lerevar-host --check
+  config path:    /etc/lerevar/config.json
   instance:       Mundus Patens (mundus)
-  instance root:  /srv/nerevar/mundus
-  data dir:       /srv/nerevar/mundus/data
+  instance root:  /srv/lerevar/mundus
+  data dir:       /srv/lerevar/mundus/data
   sync port:      25567
-  tes3mp server:  found (/srv/nerevar/mundus/tes3mp/tes3mp-server)
+  tes3mp server:  found (/srv/lerevar/mundus/tes3mp/tes3mp-server)
   load order:     4 package(s), 4 enabled, 3 plugin(s)
-  manifest:       none yet (…/data/.nerevar/manifest.json) — a run rebuilds it
+  manifest:       none yet (…/data/.lerevar/manifest.json) — a run rebuilds it
   result:         OK
 ```
 
@@ -304,7 +304,7 @@ on each plugin). Base-game data goes in `baseGameData`:
 ```json
 {
   "version": 1,
-  "baseGameData": "/srv/nerevar/morrowind-data",
+  "baseGameData": "/srv/lerevar/morrowind-data",
   "entries": [ … ]
 }
 ```
@@ -314,7 +314,7 @@ player's game does. `--check` and every start warn about it.
 
 ### 6. Instance settings (optional)
 
-`data/.nerevar/instance-settings.json` holds the per-instance game and OpenMW
+`data/.lerevar/instance-settings.json` holds the per-instance game and OpenMW
 settings that the app's settings page edits. Every manifest rebuild reads it:
 at daemon start (unless `--no-manifest-rebuild`) and on each
 `POST /admin/apply`. `--scan` on its own does not read it; the rebuild that
@@ -350,26 +350,26 @@ takes effect after a server restart.
 ## Run it
 
 ```
-nerevar-host [--config <path>] [--instance <id-or-name>] [--port <n>]
+lerevar-host [--config <path>] [--instance <id-or-name>] [--port <n>]
              [--scan] [--no-manifest-rebuild] [--sync-only] [--check]
              [--tls-cert <path> --tls-key <path>]
 ```
 
-With no subcommand it runs as the daemon, as below. `nerevar-host admin …`
+With no subcommand it runs as the daemon, as below. `lerevar-host admin …`
 manages co-admin tokens and exits without binding anything — see
 [Co-admins](#co-admins).
 
 | Flag | Effect |
 | --- | --- |
-| `--config <path>` | Config file to read. Default: the per-user GUI config (`$XDG_DATA_HOME/dev.kyleaustad.nerevar/config.json`) if it exists, else `/etc/nerevar/config.json`. Never created automatically. |
+| `--config <path>` | Config file to read. Default: the per-user GUI config (`$XDG_DATA_HOME/io.github.loragea.lerevar/config.json`) if it exists, else `/etc/lerevar/config.json`. Never created automatically. |
 | `--instance <id-or-name>` | Which owned instance to host (id first, then name). Optional when the config has exactly one. |
 | `--port <n>` | Sync-port override for this run only; the config file is not touched. |
 | `--scan` | Rescan `data/` and merge into `load-order.json` before hosting. |
 | `--no-manifest-rebuild` | Serve the `manifest.json` already on disk instead of rebuilding it. |
 | `--sync-only` | Host sync only; don't launch the TES3MP server. |
 | `--check` | Print the summary above and exit 0/1 without starting anything. |
-| `--tls-cert <path>` | PEM certificate chain; serves the sync port over HTTPS. Requires `--tls-key`. Also read from `NEREVAR_TLS_CERT`. See [HTTPS](#https). |
-| `--tls-key <path>` | PEM private key for that certificate. Requires `--tls-cert`. Also read from `NEREVAR_TLS_KEY`. |
+| `--tls-cert <path>` | PEM certificate chain; serves the sync port over HTTPS. Requires `--tls-key`. Also read from `LEREVAR_TLS_CERT`. See [HTTPS](#https). |
+| `--tls-key <path>` | PEM private key for that certificate. Requires `--tls-cert`. Also read from `LEREVAR_TLS_KEY`. |
 
 `RUST_LOG` sets the log level (`info` by default; `RUST_LOG=debug` adds sync and
 scan progress events).
@@ -407,21 +407,21 @@ credentials.
 Create one:
 
 ```
-nerevar-host [--config <path>] [--instance <id-or-name>] admin add ada
+lerevar-host [--config <path>] [--instance <id-or-name>] admin add ada
 ```
 
 The token — 64 hex characters, 32 random bytes — is printed to **stdout,
-alone**, so `nerevar-host admin add ada > ada.token` captures the secret and
+alone**, so `lerevar-host admin add ada > ada.token` captures the secret and
 nothing else. Everything else the command says goes to stderr. It is shown
 once and cannot be recovered: only its SHA-256 is stored. If it is lost,
 revoke the name and add it again.
 
 ```
-nerevar-host admin list             # name, role, created-at (never hashes)
-nerevar-host admin revoke ada       # the token stops working immediately
+lerevar-host admin list             # name, role, created-at (never hashes)
+lerevar-host admin revoke ada       # the token stops working immediately
 ```
 
-The store is `<data dir>/.nerevar/admins.json`, owned by the daemon and
+The store is `<data dir>/.lerevar/admins.json`, owned by the daemon and
 written `0600`. The GUI never touches it, so a desktop user editing the same
 instance will not wipe it. The daemon re-reads it on every admin request, so
 `admin add` and `admin revoke` take effect against a running daemon — no
@@ -448,12 +448,12 @@ RFC 3339, `null` when it is not running). A missing or
 unrecognised token is `401`; a valid token whose role does not grant the route's
 capability is `403`. Both come back as `{"error": "..."}`. Every authenticated
 request is logged with the admin's name, the method, the path, and the response
-status, at `info`, so `journalctl -u nerevar-host` is the audit trail.
+status, at `info`, so `journalctl -u lerevar-host` is the audit trail.
 
 ### Changing the mod list over HTTP
 
 Co-admin writes are **staged, then applied**. Everything a co-admin uploads or
-marks lands in `<data dir>/.nerevar/staging/` — never in `data/` — and one
+marks lands in `<data dir>/.lerevar/staging/` — never in `data/` — and one
 `POST /admin/apply` turns the whole set into a new `data/`, a new
 `load-order.json` and a new `manifest.json`. So a co-admin can stage over
 several days, another admin can review `GET /admin/status` first, and one
@@ -475,7 +475,7 @@ holds **exactly one entry and it is a directory**, that wrapper is stripped and
 its contents become the package; anything else is taken as-is, and only one
 level is ever removed. A name that already exists in `data/` means *replace at
 apply*, which `status` reports. A name is one plain path segment: no `/`, no
-`..`, no `.`-leading or reserved names (`data`, `tes3mp`, `.nerevar`), at most
+`..`, no `.`-leading or reserved names (`data`, `tes3mp`, `.lerevar`), at most
 128 characters. The body limit on this route only is **4 GiB**; if you front the
 daemon with a reverse proxy, raise its limit for `PUT /admin/packages/*` too.
 
@@ -531,42 +531,42 @@ process group, waits for the game port to be released, and relaunches with the
 as a crash, so the service stays up and `tes3mpPluginListStale` goes back to
 `false`. If the game server dies for any other reason — before, during, or
 after a restart — the daemon still exits `69` and leaves the recovery to the
-service manager. `systemctl restart nerevar-host` remains the equivalent from a
+service manager. `systemctl restart lerevar-host` remains the equivalent from a
 shell, at the cost of also dropping sync hosting for the few seconds the
 manifest rebuild takes. A restart is serialized with apply: a `409` means one
 of the two is already running. It is also a `409` on a `--sync-only` daemon,
 which has no game server to restart.
 
-### The nerevar-cli command
+### The lerevar-cli command
 
-`nerevar-cli admin` is the same routes with the `curl` removed. It ships from
-this repo (`cargo build --release -p nerevar-cli`), needs no Node or Tauri
+`lerevar-cli admin` is the same routes with the `curl` removed. It ships from
+this repo (`cargo build --release -p lerevar-cli`), needs no Node or Tauri
 toolchain, and runs on the co-admin's own machine — the host does not have to
 have it. The `--host` address is the one the desktop app's connection form
 takes: a hostname or IP plus `--port` (default 25567), or a full `http(s)://`
 URL, which then carries its own port.
 
-The token goes in `--token-file <path>`, or in `NEREVAR_ADMIN_TOKEN`, or —
+The token goes in `--token-file <path>`, or in `LEREVAR_ADMIN_TOKEN`, or —
 last resort, because the process list is not private — in `--token`. It is
 never printed and never appears in an error message.
 
 On the host, once:
 
 ```
-nerevar-host admin add ada > ada.token     # hand the file to Ada, privately
+lerevar-host admin add ada > ada.token     # hand the file to Ada, privately
 ```
 
 Then, from anywhere Ada is:
 
 ```
-export NEREVAR_ADMIN_TOKEN=$(cat ada.token)
+export LEREVAR_ADMIN_TOKEN=$(cat ada.token)
 export H=https://mw.example.org            # or: --host myhost --port 25567
 
-nerevar-cli admin --host $H status
-nerevar-cli admin --host $H upload "Better Bodies.zip"
-nerevar-cli admin --host $H enable "Better Bodies"
-nerevar-cli admin --host $H apply
-nerevar-cli admin --host $H restart
+lerevar-cli admin --host $H status
+lerevar-cli admin --host $H upload "Better Bodies.zip"
+lerevar-cli admin --host $H enable "Better Bodies"
+lerevar-cli admin --host $H apply
+lerevar-cli admin --host $H restart
 ```
 
 `upload` streams the archive off disk, so a multi-gigabyte package never lands
@@ -612,13 +612,13 @@ takes a hostname or IP. When the address is a URL the sync port field is
 ignored: the URL carries its own port, explicitly
 (`https://mw.example.org:8443`) or by its scheme.
 
-A bare hostname works too: the app and `nerevar-cli` try it on the sync port
+A bare hostname works too: the app and `lerevar-cli` try it on the sync port
 first and, only if nothing answers there, once more as `https://<hostname>`
 on port 443, then keep whichever address answered. A full URL skips that
 guess, and is the only way to reach a proxy on another port or under a path.
 
 Only the *sync* port is ever HTTPS. TES3MP is UDP straight to the game port, so
-that port stays open on the host and is reached by hostname; Nerevar derives
+that port stays open on the host and is reached by hostname; Lerevar derives
 that hostname from the URL for you.
 
 Clients verify the certificate against the operating system's trust store, and
@@ -632,13 +632,13 @@ host's own certificate is a possible follow-up; it does not exist yet.)
 Point the daemon at a PEM certificate chain and its private key:
 
 ```
-nerevar-host --config /etc/nerevar/config.json \
+lerevar-host --config /etc/lerevar/config.json \
              --tls-cert /etc/letsencrypt/live/mw.example.org/fullchain.pem \
              --tls-key  /etc/letsencrypt/live/mw.example.org/privkey.pem
 ```
 
 Both flags or neither — one without the other is a startup error (exit 1).
-`NEREVAR_TLS_CERT` and `NEREVAR_TLS_KEY` set the same two paths, which is the
+`LEREVAR_TLS_CERT` and `LEREVAR_TLS_KEY` set the same two paths, which is the
 tidier form inside a systemd unit. They are command-line/environment settings
 rather than config-file keys because `config.json` is the desktop app's file and
 is shared with GUI users; certificate paths belong to this host only.
@@ -656,11 +656,11 @@ is shared with GUI users; certificate paths belong to this host only.
 example systemd unit runs it as `ExecStartPre`:
 
 ```
-$ nerevar-host --config /etc/nerevar/config.json --check \
+$ lerevar-host --config /etc/lerevar/config.json --check \
       --tls-cert /etc/letsencrypt/live/mw.example.org/fullchain.pem \
       --tls-key  /etc/letsencrypt/live/mw.example.org/privkey.pem
-nerevar-host --check
-  config path:    /etc/nerevar/config.json
+lerevar-host --check
+  config path:    /etc/lerevar/config.json
   instance:       Mundus Patens (mundus)
   …
   sync port:      25567 (https)
@@ -675,7 +675,7 @@ certificate, fails the check and, on a real run, exits 1 as any other config
 failure does. Startup logs one line naming the address and the certificate:
 
 ```
-nerevar-host[2451]: [INFO  nerevar_core::nerevar_server] NEREVAR SERVER: serving HTTPS on 0.0.0.0:25567 with certificate /etc/letsencrypt/live/mw.example.org/fullchain.pem
+lerevar-host[2451]: [INFO  lerevar_core::lerevar_server] LEREVAR SERVER: serving HTTPS on 0.0.0.0:25567 with certificate /etc/letsencrypt/live/mw.example.org/fullchain.pem
 ```
 
 **Getting a certificate with certbot.** The daemon does not speak ACME; obtain
@@ -684,8 +684,8 @@ challenge:
 
 ```sh
 sudo certbot certonly --standalone -d mw.example.org
-sudo setfacl -R -m u:nerevar:rX /etc/letsencrypt/live /etc/letsencrypt/archive
-sudo systemctl restart nerevar-host
+sudo setfacl -R -m u:lerevar:rX /etc/letsencrypt/live /etc/letsencrypt/archive
+sudo systemctl restart lerevar-host
 ```
 
 The daemon runs as an unprivileged user, so it needs read access to
@@ -697,7 +697,7 @@ service user owns is another.
 certificate once, at startup. Add the restart to the renewal:
 
 ```sh
-sudo certbot renew --deploy-hook 'systemctl restart nerevar-host'
+sudo certbot renew --deploy-hook 'systemctl restart lerevar-host'
 ```
 
 A restart drops connected clients mid-sync; they resume on their next attempt.
@@ -713,12 +713,12 @@ bind-address option, so when the proxy runs on another machine the plain
 sync port is still reachable from that network: keep it firewalled from
 anywhere but the proxy. This is the better fit when the host
 already sits behind a web server, when TLS should be mounted under a subpath
-(`https://example.org/nerevar` works as a host address; a path prefix is
+(`https://example.org/lerevar` works as a host address; a path prefix is
 preserved), or when you want certificate renewal to need no service restart.
 
 The proxy has three jobs beyond TLS:
 
-- **Pass `Authorization` and `X-Nerevar-Sync-Password` through unchanged.** Both
+- **Pass `Authorization` and `X-Lerevar-Sync-Password` through unchanged.** Both
   are how the daemon knows who is calling; a proxy that strips or rewrites them
   turns every request into a `401`.
 - **Allow large request bodies** on `PUT /admin/packages/*`, which uploads a mod
@@ -765,52 +765,52 @@ Caddy needs no body-size directive unless you add one; if you do, give
 
 Only the *sync* traffic goes through the proxy. TES3MP itself is UDP straight to
 the game port, so that port stays open on the host and the game connection is
-made to the proxy's hostname, not its URL — Nerevar derives that for you when
+made to the proxy's hostname, not its URL — Lerevar derives that for you when
 you enter a URL address.
 
 ## Run it under systemd
 
-[`packaging/systemd/nerevar-host.service`](../packaging/systemd/nerevar-host.service)
+[`packaging/systemd/lerevar-host.service`](../packaging/systemd/lerevar-host.service)
 is a complete example unit: `ExecStartPre` runs `--check` so a broken config
 fails the unit before any port is bound, `Restart=on-failure` covers both a
 crash and the exit-69 case above, and the filesystem-hardening block assumes the
-instances live under `/srv/nerevar`.
+instances live under `/srv/lerevar`.
 
 ```sh
-sudo install -m 0644 packaging/systemd/nerevar-host.service /etc/systemd/system/
+sudo install -m 0644 packaging/systemd/lerevar-host.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now nerevar-host
-journalctl -u nerevar-host -f
+sudo systemctl enable --now lerevar-host
+journalctl -u lerevar-host -f
 ```
 
 If you installed [the package](#install-the-package), the unit is already
-there (at `/lib/systemd/system/nerevar-host.service`, with `ExecStart` pointing
+there (at `/lib/systemd/system/lerevar-host.service`, with `ExecStart` pointing
 at `/usr/bin`) and only the last two commands apply. Edit it with
-`systemctl edit nerevar-host` rather than in place, so a package upgrade does
+`systemctl edit lerevar-host` rather than in place, so a package upgrade does
 not overwrite your changes.
 
 The daemon's own lines and the TES3MP server's output both land in the journal;
 server output is tagged with the `tes3mp` log target:
 
 ```
-nerevar-host[2451]: [INFO  nerevar_host::manifest] Built manifest: 4 package(s), 664 file(s), 70.3 MiB, 6 required plugin(s)
-nerevar-host[2451]: [INFO  nerevar_host] Sync hosting active for instance "Mundus Patens" (mundus) on port 25567
-nerevar-host[2451]: [INFO  tes3mp] [INFO]: TES3MP dedicated server 0.8.1 (Linux 64-bit)
+lerevar-host[2451]: [INFO  lerevar_host::manifest] Built manifest: 4 package(s), 664 file(s), 70.3 MiB, 6 required plugin(s)
+lerevar-host[2451]: [INFO  lerevar_host] Sync hosting active for instance "Mundus Patens" (mundus) on port 25567
+lerevar-host[2451]: [INFO  tes3mp] [INFO]: TES3MP dedicated server 0.8.1 (Linux 64-bit)
 ```
 
 To try it without root, the same unit works as a user unit — drop it in
 `~/.config/systemd/user/`, remove `User=`/`Group=`/`ProtectHome=` and point the
 paths at a directory you own, then `systemctl --user daemon-reload && systemctl
---user start nerevar-host`.
+--user start lerevar-host`.
 
 ## Day-2 operations
 
 **Add or update mods.** Copy the package directories in, rescan, restart:
 
 ```sh
-sudo -u nerevar rsync -a "New Mod/" /srv/nerevar/mundus/data/"New Mod"/
-sudo -u nerevar nerevar-host --config /etc/nerevar/config.json --scan --check
-sudo systemctl restart nerevar-host
+sudo -u lerevar rsync -a "New Mod/" /srv/lerevar/mundus/data/"New Mod"/
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json --scan --check
+sudo systemctl restart lerevar-host
 ```
 
 The restart rebuilds the manifest, so connected clients pick the changes up on
@@ -839,7 +839,7 @@ config).
 **Check what is being served** without disturbing the running service:
 
 ```sh
-curl -H "X-Nerevar-Sync-Password: <server password>" http://localhost:25567/
+curl -H "X-Lerevar-Sync-Password: <server password>" http://localhost:25567/
 curl http://localhost:25567/health      # no password needed; "ok" if hosting is up
 ```
 
@@ -847,7 +847,7 @@ curl http://localhost:25567/health      # no password needed; "ok" if hosting is
 
 | Port | Protocol | Who connects | Notes |
 | --- | --- | --- | --- |
-| `syncPort` (e.g. 25567) | TCP | Nerevar clients, co-admins | HTTP, or HTTPS when `--tls-cert`/`--tls-key` are set (never both on one port). Manifest + mod-file downloads, password-protected when the server password is set; also the `/admin` routes, which take a bearer token instead. |
+| `syncPort` (e.g. 25567) | TCP | Lerevar clients, co-admins | HTTP, or HTTPS when `--tls-cert`/`--tls-key` are set (never both on one port). Manifest + mod-file downloads, password-protected when the server password is set; also the `/admin` routes, which take a bearer token instead. |
 | `[General] port` (e.g. 25565) | UDP | TES3MP game clients | The game itself. |
 
 Both need to be reachable from the internet (or your VPN) for friends to sync

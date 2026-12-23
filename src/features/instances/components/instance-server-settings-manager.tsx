@@ -229,7 +229,7 @@ function ManualOverridesSection({
           Manual overrides
         </h3>
         <p className="font-serif text-sm leading-relaxed text-foreground/65">
-          Add OpenMW keys Nerevar does not expose in the UI. These are saved
+          Add OpenMW keys Lerevar does not expose in the UI. These are saved
           with your instance settings, synced through the manifest, and merged
           into each player&apos;s config at launch.
         </p>

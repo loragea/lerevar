@@ -12,7 +12,7 @@ import { toast } from "sonner";
  * The version is the host's to name; where the build comes from is not — the
  * update fetches the required tag from the repository this instance was
  * installed from, and `mismatch.message` says so when the host suggested a
- * repository the player has not trusted. A mismatch Nerevar cannot act on (a
+ * repository the player has not trusted. A mismatch Lerevar cannot act on (a
  * runtime installed from the player's own folder or archive) has no update
  * button: there is no release list to look a tag up in.
  */

@@ -40,7 +40,7 @@ import { Link, useParams } from "wouter";
 const detailCardClass =
   "gap-0 border-border/80 bg-card/70 py-0 shadow-[0_0_15px_hsl(var(--accent)/0.08)] ring-1 ring-accent/20";
 
-async function activateNerevarSync(instanceId: string) {
+async function activateLerevarSync(instanceId: string) {
   try {
     await invoke("activate_hosting_instance", { instanceId });
     toast.success("Hosting active — serving your last saved manifest");
@@ -144,7 +144,7 @@ function InstanceDetailShell({
 
           <DetailSection
             title="Danger zone"
-            description="Remove this instance from Nerevar. You can optionally delete its files from disk."
+            description="Remove this instance from Lerevar. You can optionally delete its files from disk."
           >
             <DeleteInstanceSection instance={instance} backHref={backHref} />
           </DetailSection>
@@ -375,7 +375,7 @@ function OwnedInstanceDetail({ instance }: { instance: InstanceConfig }) {
       <Separator className="bg-border/60" />
 
       <DetailSection
-        title="Nerevar sync"
+        title="Lerevar sync"
         description="Share mods and settings with connected players. Hosting uses the manifest already saved from the data manager — it does not rescan or rebuild files."
       >
         <Button
@@ -384,7 +384,7 @@ function OwnedInstanceDetail({ instance }: { instance: InstanceConfig }) {
             "h-10 w-full font-display text-base tracking-[0.15em] uppercase",
             "border-accent/40 hover:border-accent/60 hover:bg-accent/5",
           )}
-          onClick={() => void activateNerevarSync(instance.id)}
+          onClick={() => void activateLerevarSync(instance.id)}
         >
           <Network data-icon="inline-start" />
           Start hosting last manifest
@@ -503,8 +503,8 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
         title="Connection"
         description={
           instance.remoteHost
-            ? `Nerevar sync at ${formatSyncAddress(instance.remoteHost, instance.remoteSyncPort)} · TES3MP game port ${instance.tes3mpServerPort ?? "?"}`
-            : "Manage your link to this Nerevar server."
+            ? `Lerevar sync at ${formatSyncAddress(instance.remoteHost, instance.remoteSyncPort)} · TES3MP game port ${instance.tes3mpServerPort ?? "?"}`
+            : "Manage your link to this Lerevar server."
         }
       >
         <Button
@@ -529,7 +529,7 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
 
       <DetailSection
         title="Settings"
-        description="Edit connection name, Nerevar host, sync port, and password."
+        description="Edit connection name, Lerevar host, sync port, and password."
       >
         <InstanceEditSection instanceId={instance.id} isSynced />
       </DetailSection>

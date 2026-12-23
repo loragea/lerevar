@@ -13,7 +13,7 @@ export function anotherCopyMayHelp(problem: GameFilesProblem): boolean {
  * The player's own Morrowind files are not the ones this server needs.
  *
  * `problem.message` is core's: it names the files, the folder that was looked
- * in and what the player can do. The one of those things Nerevar can do for
+ * in and what the player can do. The one of those things Lerevar can do for
  * them is the button. It is left out when only the server's owner can put the
  * problem right.
  */

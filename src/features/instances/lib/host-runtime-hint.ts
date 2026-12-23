@@ -36,7 +36,7 @@ export type HostRuntimeHint = {
  * (`resolve_host_runtime_hint`, over the trusted-source list in Settings), and
  * only then is it preselected along with the release it names. A repository
  * the player has not trusted preselects nothing but the official one, with no
- * release chosen, and says so — Nerevar will not download from a repository a
+ * release chosen, and says so — Lerevar will not download from a repository a
  * server named.
  *
  * A trusted resolution also carries the asset file name the host chose for

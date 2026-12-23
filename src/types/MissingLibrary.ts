@@ -2,7 +2,7 @@
 
 /**
  * One shared library the loader could not resolve, with the package to
- * install for it on the three distribution families Nerevar's players
+ * install for it on the three distribution families Lerevar's players
  * actually run.
  *
  * Hints are *hints*: a family's package name is stable enough to search for

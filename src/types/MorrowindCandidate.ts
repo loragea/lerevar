@@ -2,6 +2,6 @@
 import type { MorrowindCandidateSource } from "./MorrowindCandidateSource";
 
 /**
- * A directory that holds `Morrowind.esm`, and how Nerevar found it.
+ * A directory that holds `Morrowind.esm`, and how Lerevar found it.
  */
 export type MorrowindCandidate = { path: string, source: MorrowindCandidateSource, };

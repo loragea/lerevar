@@ -77,7 +77,7 @@ export function UpdateAvailablePage() {
     if (!release) return;
     setInstalling(true);
     try {
-      await invoke("download_and_run_nerevar_update", { releaseId: release.id });
+      await invoke("download_and_run_lerevar_update", { releaseId: release.id });
     } catch (error) {
       toast.error(String(error));
       setInstalling(false);
@@ -119,8 +119,8 @@ export function UpdateAvailablePage() {
               </div>
               <CardDescription className="max-w-xl font-serif text-base leading-relaxed text-foreground/75">
                 {selfInstalls
-                  ? "A newer Nerevar release is ready. Review the notes below, then install the update. Nerevar will download the installer, launch it, and close so you can finish upgrading."
-                  : "A newer Nerevar release is ready. Review the notes below, then update Nerevar the way you installed it — through your package manager, or from the downloads on the release page."}
+                  ? "A newer Lerevar release is ready. Review the notes below, then install the update. Lerevar will download the installer, launch it, and close so you can finish upgrading."
+                  : "A newer Lerevar release is ready. Review the notes below, then update Lerevar the way you installed it — through your package manager, or from the downloads on the release page."}
               </CardDescription>
             </div>
             <Badge

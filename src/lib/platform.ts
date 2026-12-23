@@ -19,7 +19,7 @@ export function exampleMorrowindDataFilesPath(): string {
     : "/path/to/Morrowind/Data Files";
 }
 
-/** Example Nerevar data directory path, tailored to the current platform. */
+/** Example Lerevar data directory path, tailored to the current platform. */
 export function exampleDataDirPath(): string {
-  return isWindowsPlatform() ? "C:\\Games\\Nerevar" : "/home/you/Games/Nerevar";
+  return isWindowsPlatform() ? "C:\\Games\\Lerevar" : "/home/you/Games/Lerevar";
 }

@@ -84,7 +84,7 @@ function platformAssetsOf(draft: AssetDraft): PlatformAssets | undefined {
  * and a release rather than the full runtime picker.
  *
  * Under "advanced" is the per-platform asset name: which *file* of the release
- * is the runtime. Nerevar works that out from the official TES3MP naming for
+ * is the runtime. Lerevar works that out from the official TES3MP naming for
  * itself, so these stay empty for a fork that follows it and are filled in by
  * one that does not.
  */
@@ -175,7 +175,7 @@ export function RuntimeHintSection({ instance }: { instance: InstanceConfig }) {
         <div className="flex flex-col gap-3 rounded-lg border border-border/50 bg-background/30 p-3">
           <p className="font-serif text-sm text-foreground/60">
             Which file of the release is the runtime, per platform. Leave a
-            platform blank and Nerevar picks it by the official TES3MP asset
+            platform blank and Lerevar picks it by the official TES3MP asset
             naming; fill it in when this repository names its builds its own
             way.
           </p>

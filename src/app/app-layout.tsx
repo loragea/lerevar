@@ -1,4 +1,4 @@
-import { NerevarHeader } from "@/components/custom/nerevar-header";
+import { LerevarHeader } from "@/components/custom/lerevar-header";
 
 export function AppLayout({
   children,
@@ -9,7 +9,7 @@ export function AppLayout({
 }) {
   return (
     <div className="relative flex min-h-full flex-col px-4 py-6 md:px-6 mt-8">
-      <NerevarHeader title="NEREVAR" subtitle={subtitle} />
+      <LerevarHeader title="LEREVAR" subtitle={subtitle} />
       <main className="mx-auto w-full max-w-5xl flex-1">{children}</main>
     </div>
   );

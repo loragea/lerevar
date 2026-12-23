@@ -99,8 +99,8 @@ export function InstanceEditSection({
     }
   });
 
-  const hostLabel = isSynced ? "Nerevar host" : "Server hostname";
-  const portLabel = isSynced ? "Nerevar sync port" : "Game port";
+  const hostLabel = isSynced ? "Lerevar host" : "Server hostname";
+  const portLabel = isSynced ? "Lerevar sync port" : "Game port";
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4">
@@ -187,7 +187,7 @@ export function InstanceEditSection({
         />
         <p className="font-serif text-sm text-foreground/60">
           {isSynced
-            ? "Used for Nerevar sync and TES3MP client connection. Leave blank if the host has no password."
+            ? "Used for Lerevar sync and TES3MP client connection. Leave blank if the host has no password."
             : "Written to tes3mp-server-default.cfg. Leave blank for no password."}
         </p>
         {form.formState.errors.password ? (

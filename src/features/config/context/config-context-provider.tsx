@@ -2,33 +2,33 @@
 // event "on_config_change" to update the config in the context
 
 import { createContext, useContext, useEffect, useState } from "react";
-import type { NerevarConfig } from "@/types";
+import type { LerevarConfig } from "@/types";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 
-const ConfigContext = createContext<NerevarConfig | null>(null);
+const ConfigContext = createContext<LerevarConfig | null>(null);
 
 export function ConfigContextProvider({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const [config, setConfig] = useState<NerevarConfig | null>(null);
+  const [config, setConfig] = useState<LerevarConfig | null>(null);
   useEffect(() => {
-    const handleGetNerevarConfig = async () => {
+    const handleGetLerevarConfig = async () => {
       try {
-        const config = await invoke<NerevarConfig>(
-          "load_or_create_nerevar_config",
+        const config = await invoke<LerevarConfig>(
+          "load_or_create_lerevar_config",
         );
         setConfig(config);
       } catch (error) {
         console.error(error);
       }
     };
-    handleGetNerevarConfig();
+    handleGetLerevarConfig();
     const unlisten = listen("on_config_change", (event) => {
       try {
-        const config = event.payload as NerevarConfig;
+        const config = event.payload as LerevarConfig;
         setConfig(config);
       } catch (error) {
         console.error(error);

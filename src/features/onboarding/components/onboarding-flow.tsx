@@ -1,4 +1,4 @@
-import { NerevarHeader } from "@/components/custom/nerevar-header";
+import { LerevarHeader } from "@/components/custom/lerevar-header";
 import { Button } from "@/components/ui/button";
 import {
   CardContent,
@@ -81,7 +81,7 @@ export function OnboardingFlow({
 
   return (
     <div className="flex h-full w-full flex-col items-center justify-center px-4 py-10">
-      <NerevarHeader title="NEREVAR" subtitle="Setup" />
+      <LerevarHeader title="LEREVAR" subtitle="Setup" />
 
       <OnboardingProgress steps={STAGES} currentIndex={stageIndex} />
 
@@ -158,7 +158,7 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
       morrowindDataFiles: morrowindInstallationPath,
     })
       .then(() => {
-        toast.success("Nerevar OpenMW scaffold created");
+        toast.success("Lerevar OpenMW scaffold created");
         validateOpenMWConfig();
       })
       .catch((error) => {
@@ -182,7 +182,7 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
           Locate Morrowind Installation
         </CardTitle>
         <CardDescription className="font-serif text-base font-light tracking-[0.05em] leading-relaxed text-foreground/75">
-          Nerevar keeps your personal{" "}
+          Lerevar keeps your personal{" "}
           <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
             openmw.cfg
           </code>{" "}
@@ -192,9 +192,9 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
           </code>{" "}
           and create{" "}
           <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
-            openmw.nerevar.cfg
+            openmw.lerevar.cfg
           </code>{" "}
-          as the base config used when launching TES3MP through Nerevar. A{" "}
+          as the base config used when launching TES3MP through Lerevar. A{" "}
           <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
             Morrowind.ini
           </code>{" "}
@@ -217,7 +217,7 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
                 />
               </motion.div>
               <p className="text-sm text-accent max-w-xs text-center">
-                Nerevar OpenMW scaffold is ready. Your existing global config was preserved in{" "}
+                Lerevar OpenMW scaffold is ready. Your existing global config was preserved in{" "}
                 <code className="font-mono text-xs">openmw.backup.cfg</code> if one existed.
               </p>
             </div>
@@ -234,15 +234,15 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
                 <XIcon className="size-8 text-destructive" strokeWidth={2} />
               </motion.div>
               <p className="text-sm text-accent max-w-xs text-center">
-                Select your Morrowind.esm file so Nerevar can create{" "}
-                <code className="font-mono text-xs">openmw.nerevar.cfg</code>.
+                Select your Morrowind.esm file so Lerevar can create{" "}
+                <code className="font-mono text-xs">openmw.lerevar.cfg</code>.
               </p>
             </div>
             <Label
               htmlFor="morrowind-installation-path"
               className="text-xl font-display text-foreground"
             >
-              Find your Morrowind.esm file for Nerevar
+              Find your Morrowind.esm file for Lerevar
             </Label>
             <div className="flex gap-2 w-full">
               <Input
@@ -271,7 +271,7 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
               }
               onClick={handleGenerateDefaultOpenMWConfig}
             >
-              Generate Nerevar OpenMW scaffold
+              Generate Lerevar OpenMW scaffold
             </Button>
           </div>
         )}
@@ -316,7 +316,7 @@ function SelectDataDirStep({
           Choose data directory
         </CardTitle>
         <CardDescription className="font-serif text-base font-light tracking-[0.05em] leading-relaxed text-foreground/75">
-          Pick where Nerevar stores TES3MP, instances, and downloaded mod files.
+          Pick where Lerevar stores TES3MP, instances, and downloaded mod files.
           This is separate from the app&apos;s own config folder.
         </CardDescription>
       </CardHeader>
@@ -452,7 +452,7 @@ function CompleteStep({
           {`You're ready`}
         </h2>
         <p className="mt-3 max-w-sm font-serif text-[0.95rem] tracking-[0.05em] font-light leading-relaxed text-foreground/75">
-          {`Setup is complete. Welcome to Nerevar!.`}
+          {`Setup is complete. Welcome to Lerevar!.`}
         </p>
 
         <Button
@@ -461,7 +461,7 @@ function CompleteStep({
           className="mt-8 h-10 px-6"
           onClick={onFinish}
         >
-          Enter Nerevar
+          Enter Lerevar
           <Sparkles data-icon="inline-end" className="size-4" />
         </Button>
         <Button

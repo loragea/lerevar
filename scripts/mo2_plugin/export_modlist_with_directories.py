@@ -17,10 +17,10 @@ class ExportModlistCSV(mobase.IPluginTool):
         return True
 
     def name(self):
-        return "Export Enabled Mods CSV for Nerevar"
+        return "Export Enabled Mods CSV for Lerevar"
 
     def author(self):
-        return "Nerevar"
+        return "Lerevar"
 
     def description(self):
         return "Exports enabled mods and plugins to CSV"
@@ -32,7 +32,7 @@ class ExportModlistCSV(mobase.IPluginTool):
         return []
 
     def displayName(self):
-        return "Export Enabled Mods CSV for Nerevar"
+        return "Export Enabled Mods CSV for Lerevar"
 
     def tooltip(self):
         return "Export enabled mods and plugins"

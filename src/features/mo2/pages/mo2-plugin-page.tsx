@@ -30,14 +30,14 @@ const steps = [
   },
   {
     title: "Install this plugin into MO2",
-    body: "Copy the Nerevar export plugin into MO2's plugins folder so it appears under Tools in Mod Organizer.",
+    body: "Copy the Lerevar export plugin into MO2's plugins folder so it appears under Tools in Mod Organizer.",
   },
   {
     title: "Export from MO2",
-    body: "In MO2, open Tools → Export Enabled Mods CSV for Nerevar and save a CSV file.",
+    body: "In MO2, open Tools → Export Enabled Mods CSV for Lerevar and save a CSV file.",
   },
   {
-    title: "Import in Nerevar",
+    title: "Import in Lerevar",
     body: "Open your instance data manager and use Import MO2 CSV to apply mod priorities and plugin load order.",
   },
 ];
@@ -85,11 +85,11 @@ export function Mo2PluginPage() {
             </span>
           </div>
           <CardTitle className="font-display text-3xl tracking-[0.08em] text-gradient-gold">
-            Nerevar MO2 export plugin
+            Lerevar MO2 export plugin
           </CardTitle>
           <CardDescription className="font-serif text-left text-[1rem] leading-relaxed text-foreground/75">
             For players who manage TES3MP mods in Mod Organizer 2 and want to
-            use an MO2 instance mods directory as a Nerevar instance data
+            use an MO2 instance mods directory as a Lerevar instance data
             folder.
           </CardDescription>
         </CardHeader>
@@ -101,7 +101,7 @@ export function Mo2PluginPage() {
             </h2>
             <p className="font-serif text-base leading-relaxed text-foreground/75">
               The plugin exports your enabled MO2 mods and plugins to a CSV file
-              that Nerevar understands. That CSV includes each mod&apos;s folder
+              that Lerevar understands. That CSV includes each mod&apos;s folder
               name on disk, MO2 priority, plugin names, enabled state, and load
               order — the same fields used by{" "}
               <span className="font-mono text-sm">Import MO2 CSV</span> in the
@@ -110,7 +110,7 @@ export function Mo2PluginPage() {
             <p className="font-serif text-base leading-relaxed text-foreground/75">
               This workflow is for setups where your mod folders already live
               under an MO2 instance and you do not want to duplicate them into
-              a separate Nerevar-managed data tree.
+              a separate Lerevar-managed data tree.
             </p>
           </section>
 
@@ -151,7 +151,7 @@ export function Mo2PluginPage() {
               <code className="rounded bg-background/60 px-1 py-0.5 font-mono text-[0.7rem]">
                 Mod Organizer 2\plugins
               </code>
-              . Nerevar will write{" "}
+              . Lerevar will write{" "}
               <code className="rounded bg-background/60 px-1 py-0.5 font-mono text-[0.7rem]">
                 export_modlist_with_directories.py
               </code>{" "}
@@ -183,14 +183,14 @@ export function Mo2PluginPage() {
                 <ListOrdered className="mt-0.5 size-4 shrink-0 text-accent/70" />
                 In MO2, open the Tools menu and run{" "}
                 <span className="font-mono text-xs">
-                  Export Enabled Mods CSV for Nerevar
+                  Export Enabled Mods CSV for Lerevar
                 </span>
                 .
               </li>
               <li className="flex items-start gap-2">
                 <FolderOpen className="mt-0.5 size-4 shrink-0 text-accent/70" />
                 Save the CSV anywhere convenient, then import it from your
-                instance data manager in Nerevar.
+                instance data manager in Lerevar.
               </li>
             </ul>
           </section>

@@ -3,25 +3,24 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, State};
 
-use crate::data::NerevarConfig;
+use crate::data::LerevarConfig;
 use crate::instance_data::{
-    find_instance_by_id, load_manifest, manifest_path, resolve_package_data_dir,
-    NerevarManifest,
+    find_instance_by_id, load_manifest, manifest_path, resolve_package_data_dir, LerevarManifest,
 };
 use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use crate::reporter::{EventSink, TauriEventSink};
+use crate::sync_client::ping_lerevar_server;
 use crate::sync_host::SharedHostingManifestCache;
-use crate::sync_client::ping_nerevar_server;
 use crate::AppState;
 
 use super::{activate_hosting, deactivate_hosting, SharedSyncHost, SyncHostStatus};
 
-fn instance_name(config: &NerevarConfig, instance_id: &str) -> Option<String> {
+fn instance_name(config: &LerevarConfig, instance_id: &str) -> Option<String> {
     find_instance_by_id(config, instance_id).map(|instance| instance.name.clone())
 }
 
 fn build_status(
-    config: &NerevarConfig,
+    config: &LerevarConfig,
     hosting_instance_id: Option<String>,
     hosting_data_dir: Option<&Path>,
     server_online: bool,
@@ -49,19 +48,21 @@ pub async fn get_sync_host_status(
     sync_host: State<'_, SharedSyncHost>,
 ) -> Result<SyncHostStatus, String> {
     let (config, hosting_instance_id, hosting_data_dir) = {
-        let guard = state.lock().map_err(|_| "App state lock poisoned".to_string())?;
+        let guard = state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?;
         let host = sync_host
             .lock()
             .map_err(|_| "Sync host lock poisoned".to_string())?;
         (
-            guard.nerevar_config.clone(),
+            guard.lerevar_config.clone(),
             host.hosting_instance_id.clone(),
             host.hosting_data_dir.clone(),
         )
     };
 
     let port = config.sync_port as u16;
-    let server_online = ping_nerevar_server("127.0.0.1", port).await.is_ok();
+    let server_online = ping_lerevar_server("127.0.0.1", port).await.is_ok();
 
     Ok(build_status(
         &config,
@@ -79,10 +80,12 @@ pub fn activate_hosting_instance(
     sync_host: State<'_, SharedSyncHost>,
     manifest_cache: State<'_, SharedHostingManifestCache>,
     instance_id: String,
-) -> Result<NerevarManifest, String> {
+) -> Result<LerevarManifest, String> {
     let instance = {
-        let guard = state.lock().map_err(|_| "App state lock poisoned".to_string())?;
-        find_instance_by_id(&guard.nerevar_config, &instance_id)
+        let guard = state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?;
+        find_instance_by_id(&guard.lerevar_config, &instance_id)
             .ok_or_else(|| format!("Instance not found: {instance_id}"))?
             .clone()
     };

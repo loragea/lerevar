@@ -10,7 +10,7 @@
  * instance rather than on the whole config.
  *
  * Every variant installs *into* the instance's `tes3mp/` directory. Nothing
- * is ever run in place: Nerevar patches the cfgs and `requiredDataFiles.json`
+ * is ever run in place: Lerevar patches the cfgs and `requiredDataFiles.json`
  * inside the install and deletes it with the instance, so a local directory
  * or archive is a template to copy from, not a runtime to borrow.
  */

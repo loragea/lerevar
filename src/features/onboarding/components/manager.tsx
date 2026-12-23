@@ -12,7 +12,7 @@ path:
 
 */
 
-import { NerevarBackgroundShell } from "@/components/custom/nerevar-background-shell";
+import { LerevarBackgroundShell } from "@/components/custom/lerevar-background-shell";
 import { useConfig } from "@/features/config/context/config-context-provider";
 import { JoinFlow } from "@/features/onboarding/components/join-flow";
 import {
@@ -38,11 +38,11 @@ export function OnboardingManager({
 
   if (!config) {
     return (
-      <NerevarBackgroundShell className="flex h-full min-h-full flex-col items-center justify-center">
+      <LerevarBackgroundShell className="flex h-full min-h-full flex-col items-center justify-center">
         <p className="font-display text-xs tracking-[0.25em] text-foreground/60 uppercase animate-pulse">
           Loading...
         </p>
-      </NerevarBackgroundShell>
+      </LerevarBackgroundShell>
     );
   }
 
@@ -52,14 +52,14 @@ export function OnboardingManager({
     config.rootPath.length > 0
   ) {
     return (
-      <NerevarBackgroundShell className="min-h-full">
+      <LerevarBackgroundShell className="min-h-full">
         {children}
-      </NerevarBackgroundShell>
+      </LerevarBackgroundShell>
     );
   }
 
   return (
-    <NerevarBackgroundShell className="h-full min-h-full">
+    <LerevarBackgroundShell className="h-full min-h-full">
       {path === null ? (
         <OnboardingPathChoice onChoose={setPath} />
       ) : path === "join" ? (
@@ -72,6 +72,6 @@ export function OnboardingManager({
           onLeavePath={() => setPath(null)}
         />
       )}
-    </NerevarBackgroundShell>
+    </LerevarBackgroundShell>
   );
 }

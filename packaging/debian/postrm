@@ -1,6 +1,6 @@
 #!/bin/sh
-# On purge, drop /etc/nerevar if the operator never put anything in it. The
-# `nerevar` user and /srv/nerevar are deliberately left alone: the instance
+# On purge, drop /etc/lerevar if the operator never put anything in it. The
+# `lerevar` user and /srv/lerevar are deliberately left alone: the instance
 # trees, mod packages, and world saves under them are the operator's data and
 # are owned by that uid.
 set -e
@@ -13,7 +13,7 @@ remove)
 	;;
 
 purge)
-	rmdir /etc/nerevar 2>/dev/null || true
+	rmdir /etc/lerevar 2>/dev/null || true
 	if [ -d /run/systemd/system ]; then
 		systemctl daemon-reload >/dev/null 2>&1 || true
 	fi

@@ -100,9 +100,9 @@ jobs:
       # Release files are collected in release-assets/, never in dist/, which is
       # where the web build puts the app's own pages.
 
-      # The daemon package: nerevar-host + nerevar-cli under /usr/bin, the
-      # systemd unit (disabled), /etc/nerevar, and the operator guide.
-      - name: Build the nerevar-host deb
+      # The daemon package: lerevar-host + lerevar-cli under /usr/bin, the
+      # systemd unit (disabled), /etc/lerevar, and the operator guide.
+      - name: Build the lerevar-host deb
         run: packaging/build-host-deb.sh --out-dir "$GITHUB_WORKSPACE/release-assets"
 
       # A plain tarball for anyone not on a deb/rpm/Arch distro, or installing
@@ -113,15 +113,15 @@ jobs:
         run: |
           set -euo pipefail
           cd src-tauri
-          cargo build --release -p nerevar-host -p nerevar-cli
+          cargo build --release -p lerevar-host -p lerevar-cli
           cd ..
-          stage="nerevar-host-${VERSION}-linux-x86_64"
+          stage="lerevar-host-${VERSION}-linux-x86_64"
           mkdir -p "$stage"
-          cp src-tauri/target/release/nerevar-host "$stage/"
-          cp src-tauri/target/release/nerevar-cli "$stage/"
-          strip --strip-unneeded "$stage/nerevar-host" "$stage/nerevar-cli"
+          cp src-tauri/target/release/lerevar-host "$stage/"
+          cp src-tauri/target/release/lerevar-cli "$stage/"
+          strip --strip-unneeded "$stage/lerevar-host" "$stage/lerevar-cli"
           cp docs/headless-hosting.md LICENSE "$stage/"
-          cp packaging/systemd/nerevar-host.service "$stage/"
+          cp packaging/systemd/lerevar-host.service "$stage/"
           mkdir -p release-assets
           tar -czf "release-assets/${stage}.tar.gz" "$stage"
 
@@ -218,7 +218,7 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Nerevar ${GITHUB_REF_NAME}" \
+            --title "Lerevar ${GITHUB_REF_NAME}" \
             --generate-notes \
             "${flags[@]}" \
             release-assets/*

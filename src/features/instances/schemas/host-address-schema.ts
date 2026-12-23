@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 /**
- * The address of a Nerevar sync host, as typed into a connection form.
+ * The address of a Lerevar sync host, as typed into a connection form.
  *
- * Mirrors `nerevar-core`'s `sync_client::host_address::base_url`, which is the
+ * Mirrors `lerevar-core`'s `sync_client::host_address::base_url`, which is the
  * authority: a bare hostname, IP, or bracketed IPv6 literal is combined with the
  * configured sync port as `http://{host}:{port}` unless it names a port of its own, while a full `http://` or
  * `https://` URL — the form a host behind a reverse proxy takes — is used as the

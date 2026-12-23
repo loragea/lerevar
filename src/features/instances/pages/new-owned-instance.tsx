@@ -146,20 +146,20 @@ export function NewInstancePage() {
   }, []);
 
   const instanceName = form.watch("instanceName");
-  const nerevarRoot = config?.rootPath ?? "";
+  const lerevarRoot = config?.rootPath ?? "";
 
   useEffect(() => {
     form.setValue(
       "instanceRootPath",
-      buildInstanceRootPath(nerevarRoot, instanceName),
+      buildInstanceRootPath(lerevarRoot, instanceName),
       { shouldValidate: true },
     );
     form.setValue(
       "instanceDataDir",
-      buildInstanceDataDir(nerevarRoot, instanceName),
+      buildInstanceDataDir(lerevarRoot, instanceName),
       { shouldValidate: true },
     );
-  }, [nerevarRoot, instanceName, form]);
+  }, [lerevarRoot, instanceName, form]);
 
   const onSubmit = async (data: NewInstanceFormValues) => {
     try {
@@ -234,7 +234,7 @@ export function NewInstancePage() {
                 <InstanceFormField
                   id="new-instance-release"
                   label="TES3MP Runtime"
-                  description="Where this instance's TES3MP build comes from. A GitHub release is downloaded for you — the latest non-VR release TES3MP 0.8.1 is the only supported one. You can also point Nerevar at an install you already have, or at a release archive on disk; either is copied into this instance."
+                  description="Where this instance's TES3MP build comes from. A GitHub release is downloaded for you — the latest non-VR release TES3MP 0.8.1 is the only supported one. You can also point Lerevar at an install you already have, or at a release archive on disk; either is copied into this instance."
                   invalid={fieldState.invalid}
                   error={fieldState.error}
                 >
@@ -295,7 +295,7 @@ export function NewInstancePage() {
                 <InstanceFormField
                   id="new-instance-root-path"
                   label="Instance Root Path"
-                  description="This is the root path of the instance. It will be used to store the instance data. This path is derived from your Nerevar data directory and the instance name above."
+                  description="This is the root path of the instance. It will be used to store the instance data. This path is derived from your Lerevar data directory and the instance name above."
                   invalid={fieldState.invalid}
                   error={fieldState.error}
                 >
@@ -483,7 +483,7 @@ export function NewInstancePage() {
                           Browser.
                         </p>
                         <p className="text-sm font-bold text-accent tracking-[0.05em] font-sans text-left leading-tight">
-                          {`NOTE: If a user connects to your server not through Nerevar, you and them both lose the ability to sync data (mods) and use Nerevar's full feature set.`}
+                          {`NOTE: If a user connects to your server not through Lerevar, you and them both lose the ability to sync data (mods) and use Lerevar's full feature set.`}
                         </p>
                       </>
                     }

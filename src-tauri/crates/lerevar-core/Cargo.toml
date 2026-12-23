@@ -1,0 +1,58 @@
+[package]
+name = "lerevar-core"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "lerevar_core"
+
+[features]
+test-util = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ts-rs = "12.0.1"
+log = "0.4"
+reqwest = { version = "0.13.3", features = ["json", "stream"] }
+tokio = { version = "1.52.3", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+# `StreamExt` for the one place core consumes a stream it did not create: the
+# admin upload route reads an axum request body chunk by chunk so a multi-GiB
+# archive never lands in memory. Already in the lock file under axum and
+# reqwest; named here so this crate may use it directly.
+futures-util = "0.3"
+zip = "8.6.0"
+flate2 = "1.1.9"
+tar = "0.4.46"
+crc32fast = "1.4.2"
+encoding_rs = "0.8.35"
+rayon = "1.10"
+dirs = "6"
+axum = "0.8.9"
+netstat2 = "0.11.2"
+sysinfo = "0.37.2"
+sha2 = "0.10.9"
+# OS CSPRNG for co-admin tokens. Already in the lock file as a transitive
+# dependency; named here so `admin::store` may call it directly.
+getrandom = "0.4.2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+urlencoding = "2.1.3"
+csv = "1.3"
+uuid = { version = "1.23.1", features = ["v4"] }
+
+# kill(2) for signalling a child's whole process group. Already in the lock
+# file as a transitive dependency; named here so core can call it directly
+# instead of shelling out to kill(1).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# Self-dev-dep: enables this crate's own `test-util` feature (gates
+# `reporter::CollectingEventSink`) for its `tests/` integration binaries.
+# `cfg(test)` alone only covers unit tests compiled inside the crate;
+# `tests/sync_roundtrip.rs` is a separate crate that links lerevar-core as a
+# normal dependency, so it only sees `CollectingEventSink` if the feature is
+# active on that build. Mirrors the same pattern in ../../Cargo.toml (the
+# app crate depending on core with test-util enabled).
+lerevar-core = { path = ".", features = ["test-util"] }

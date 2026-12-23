@@ -8,7 +8,7 @@ export type InstanceConfig = { id: string, name: string, description: string, pa
  * from, written by builds that predate `runtime`. Still written
  * alongside `runtime` for `githubRelease` sources so a config this
  * build writes stays readable by those builds; `runtime` is what is
- * read. `load_nerevar_config_at` fills `runtime` from this field when
+ * read. `load_lerevar_config_at` fills `runtime` from this field when
  * it is absent.
  */
 releaseId?: string | null, 

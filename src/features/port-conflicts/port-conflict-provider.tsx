@@ -34,8 +34,8 @@ function mergeConflicts(
 }
 
 function roleLabel(conflict: PortConflict) {
-  if (conflict.role === "nerevarSync") {
-    return "Nerevar sync server";
+  if (conflict.role === "lerevarSync") {
+    return "Lerevar sync server";
   }
   if (conflict.instanceName) {
     return `TES3MP server (${conflict.instanceName})`;
@@ -100,8 +100,8 @@ export function PortConflictProvider({
     return (
       <div className="space-y-3 text-left text-sm leading-relaxed text-muted-foreground">
         <p>
-          Nerevar could not use port {activeConflict.port} because another
-          process is already listening on it. This often happens after Nerevar
+          Lerevar could not use port {activeConflict.port} because another
+          process is already listening on it. This often happens after Lerevar
           or TES3MP did not shut down cleanly.
         </p>
         <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 space-y-1">
@@ -126,7 +126,7 @@ export function PortConflictProvider({
           </p>
         ) : null}
         <p>
-          End the blocking process to let Nerevar take over the port. Any
+          End the blocking process to let Lerevar take over the port. Any
           unsaved work in that process will be lost.
         </p>
       </div>
@@ -144,7 +144,7 @@ export function PortConflictProvider({
       await invoke("kill_port_process", { pid: activeConflict.pid });
 
       const hadSyncConflict = conflicts.some(
-        (conflict) => conflict.role === "nerevarSync",
+        (conflict) => conflict.role === "lerevarSync",
       );
 
       const remaining = await invoke<PortConflict[]>("check_port_conflicts");
@@ -155,11 +155,11 @@ export function PortConflictProvider({
         if (hadSyncConflict) {
           await invoke("retry_sync_server");
         }
-        toast.success("Port cleared — Nerevar can bind now");
+        toast.success("Port cleared — Lerevar can bind now");
         return;
       }
 
-      if (hadSyncConflict && !remaining.some((c) => c.role === "nerevarSync")) {
+      if (hadSyncConflict && !remaining.some((c) => c.role === "lerevarSync")) {
         await invoke("retry_sync_server");
       }
 

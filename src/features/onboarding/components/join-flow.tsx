@@ -1,4 +1,4 @@
-import { NerevarHeader } from "@/components/custom/nerevar-header";
+import { LerevarHeader } from "@/components/custom/lerevar-header";
 import { Button } from "@/components/ui/button";
 import {
   CardContent,
@@ -59,7 +59,7 @@ import { navigate } from "wouter/use-browser-location";
  * Onboarding for a player joining someone else's server.
  *
  * Four screens, in the order a player can answer them: where Morrowind is
- * (found for them where possible), where Nerevar may keep its files (a
+ * (found for them where possible), where Lerevar may keep its files (a
  * default, with the picker behind "advanced"), what happens when they play,
  * and the address their friend sent. The last one creates the instance and
  * finishes onboarding, so there is no separate "done" screen — the app lands
@@ -85,7 +85,7 @@ export function JoinFlow({ onFinish }: { onFinish: () => void }) {
 
   return (
     <div className="flex h-full w-full flex-col items-center justify-center px-4 py-10">
-      <NerevarHeader title="NEREVAR" subtitle="Setup" />
+      <LerevarHeader title="LEREVAR" subtitle="Setup" />
 
       <OnboardingProgress steps={JOIN_STAGES} currentIndex={stageIndex} />
 
@@ -145,7 +145,7 @@ const CANDIDATE_SOURCE_LABELS: Record<MorrowindCandidateSource, string> = {
 /**
  * Step 1: the Morrowind installation.
  *
- * Nerevar looks in the usual places first and asks the player to confirm what
+ * Lerevar looks in the usual places first and asks the player to confirm what
  * it found; the file picker — which used to be the only way through this
  * screen — is one button away, and is what a player with no detected install
  * sees straight away.
@@ -211,8 +211,8 @@ function JoinMorrowindStep({ onNext }: { onNext: () => void }) {
           Your Morrowind
         </CardTitle>
         <CardDescription className="font-serif text-base font-light tracking-[0.05em] leading-relaxed text-foreground/75">
-          Nerevar needs the game you already own. Your own OpenMW setup stays
-          untouched — Nerevar keeps its own copy of the configuration and puts
+          Lerevar needs the game you already own. Your own OpenMW setup stays
+          untouched — Lerevar keeps its own copy of the configuration and puts
           yours back after you play.
         </CardDescription>
       </CardHeader>
@@ -250,8 +250,8 @@ function JoinMorrowindStep({ onNext }: { onNext: () => void }) {
           <div className="flex flex-col gap-3">
             <p className="font-serif text-sm text-foreground/75">
               {candidates.length === 0
-                ? "Nerevar could not find Morrowind on its own. Point it at your Morrowind.esm file."
-                : "Point Nerevar at the Morrowind.esm file you want to use."}
+                ? "Lerevar could not find Morrowind on its own. Point it at your Morrowind.esm file."
+                : "Point Lerevar at the Morrowind.esm file you want to use."}
             </p>
             <div className="space-y-2">
               <Label
@@ -296,7 +296,7 @@ function JoinMorrowindStep({ onNext }: { onNext: () => void }) {
 }
 
 /**
- * Step 2: where Nerevar keeps its files.
+ * Step 2: where Lerevar keeps its files.
  *
  * A player has no reason to have an opinion about this, so there is a default
  * and no question. Somebody who does have an opinion — a second drive, say —
@@ -353,7 +353,7 @@ function JoinDataDirStep({ onNext }: { onNext: (dataDir: string) => void }) {
           <FolderOpen className="size-5" />
         </div>
         <CardTitle className="font-display text-base font-bold tracking-[0.2em] text-accent uppercase">
-          Where Nerevar keeps things
+          Where Lerevar keeps things
         </CardTitle>
         <CardDescription className="font-serif text-base font-light tracking-[0.05em] leading-relaxed text-foreground/75">
           The server's mods and its copy of TES3MP are downloaded here. It can
@@ -418,17 +418,17 @@ const JOIN_GUIDE_POINTS = [
   {
     icon: Download,
     title: "The mods arrive on their own",
-    body: "Your friend's server decides the mod list. Nerevar downloads it the first time you connect and pulls only what changed after that.",
+    body: "Your friend's server decides the mod list. Lerevar downloads it the first time you connect and pulls only what changed after that.",
   },
   {
     icon: Play,
     title: "Launch from the server's page",
-    body: "Press Launch client. Nerevar checks for updates, syncs anything new, and starts TES3MP with the right load order.",
+    body: "Press Launch client. Lerevar checks for updates, syncs anything new, and starts TES3MP with the right load order.",
   },
   {
     icon: ShieldCheck,
     title: "Your own game is left alone",
-    body: "Your Morrowind and your OpenMW configuration are never modified — Nerevar puts its own configuration in place while you play and restores yours afterwards.",
+    body: "Your Morrowind and your OpenMW configuration are never modified — Lerevar puts its own configuration in place while you play and restores yours afterwards.",
   },
 ];
 
@@ -540,7 +540,7 @@ function JoinConnectStep({
       runtime: chosenRuntime,
       connectionName,
       connectionDescription: "",
-      // Just the Nerevar data directory: the command derives the instance's
+      // Just the Lerevar data directory: the command derives the instance's
       // own paths from it and the connection name.
       rootPath: dataDir,
       remoteHost: host.trim(),
@@ -577,7 +577,7 @@ function JoinConnectStep({
       // The backend may have reached a bare host only over HTTPS: the field
       // then shows (and the join stores) the address that answered.
       const resolved = await invoke<ResolvedAddress>(
-        "resolve_remote_nerevar_address",
+        "resolve_remote_lerevar_address",
         {
           remoteHost: host.trim(),
           remoteSyncPort: syncPort,
@@ -655,7 +655,7 @@ function JoinConnectStep({
           Join the server
         </CardTitle>
         <CardDescription className="font-serif text-base font-light tracking-[0.05em] leading-relaxed text-foreground/75">
-          Everything else — the server's name, its mods, its game port — Nerevar
+          Everything else — the server's name, its mods, its game port — Lerevar
           reads from the server itself.
         </CardDescription>
       </CardHeader>

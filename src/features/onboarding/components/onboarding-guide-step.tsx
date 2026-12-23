@@ -85,19 +85,19 @@ const SYNC_OVERVIEW = [
     icon: Network,
     title: "Sync server",
     description:
-      "Nerevar runs a local sync server on the port you chose. It shares the manifest and mod files with connected players.",
+      "Lerevar runs a local sync server on the port you chose. It shares the manifest and mod files with connected players.",
   },
   {
     icon: Download,
     title: "Download & validate",
     description:
-      "Clients pull only what changed, then Nerevar verifies checksums and load order before you can launch.",
+      "Clients pull only what changed, then Lerevar verifies checksums and load order before you can launch.",
   },
   {
     icon: ShieldCheck,
     title: "Play together",
     description:
-      "Once synced, everyone launches TES3MP through Nerevar with the same data — no manual mod list wrangling.",
+      "Once synced, everyone launches TES3MP through Lerevar with the same data — no manual mod list wrangling.",
   },
 ] as const;
 
@@ -118,11 +118,11 @@ const HOST_GUIDE: GuideSectionData = {
     },
     {
       title: "Save & host your manifest",
-      body: "When your list is ready, use Save & host manifest in the data manager. This writes the manifest and activates Nerevar sync for that instance.",
+      body: "When your list is ready, use Save & host manifest in the data manager. This writes the manifest and activates Lerevar sync for that instance.",
     },
     {
       title: "Launch and share connection info",
-      body: "Launch the TES3MP server from the instance page. Give players your public IP, Nerevar sync port, and password if you set one. Nerevar handles passing along the port for your TES3MP server to the connecting client. Just make sure port forwarding is setup for both the Nerevar sync port and the TES3MP Server port.",
+      body: "Launch the TES3MP server from the instance page. Give players your public IP, Lerevar sync port, and password if you set one. Lerevar handles passing along the port for your TES3MP server to the connecting client. Just make sure port forwarding is setup for both the Lerevar sync port and the TES3MP Server port.",
     },
     {
       title: "Update anytime",
@@ -136,23 +136,23 @@ const CLIENT_GUIDE: GuideSectionData = {
   label: "Joining",
   icon: Play,
   intro:
-    "Synced instances are saved connections to someone else's host. Nerevar keeps your local copy of their mods up to date.",
+    "Synced instances are saved connections to someone else's host. Lerevar keeps your local copy of their mods up to date.",
   steps: [
     {
       title: "Create a new connection",
-      body: "From the dashboard, open Synced Instances → New Connection. Enter the host's address — a hostname or IP, or a full http(s):// URL if the host sits behind a reverse proxy, in which case the sync port is ignored — plus the Nerevar sync port and the sync password if their server requires one.",
+      body: "From the dashboard, open Synced Instances → New Connection. Enter the host's address — a hostname or IP, or a full http(s):// URL if the host sits behind a reverse proxy, in which case the sync port is ignored — plus the Lerevar sync port and the sync password if their server requires one.",
     },
     {
       title: "Initial sync",
-      body: "Nerevar downloads the host manifest and mod files into a local instance folder. This can take a while on first connect.",
+      body: "Lerevar downloads the host manifest and mod files into a local instance folder. This can take a while on first connect.",
     },
     {
       title: "Launch the client",
-      body: "Use Launch client on the instance page. Nerevar checks for updates, syncs if needed, then starts TES3MP with the correct load order.",
+      body: "Use Launch client on the instance page. Lerevar checks for updates, syncs if needed, then starts TES3MP with the correct load order.",
     },
     {
       title: "Stay up to date",
-      body: "When the host updates mods, use Sync from host on the instance page or just launch — Nerevar pulls changes automatically before you connect.",
+      body: "When the host updates mods, use Sync from host on the instance page or just launch — Lerevar pulls changes automatically before you connect.",
     },
     {
       title: "Edit connection details",
@@ -297,7 +297,7 @@ function QuickReference() {
   const items = [
     {
       icon: Settings2,
-      label: "Nerevar Settings",
+      label: "Lerevar Settings",
       hint: "Change your sync port anytime.",
     },
     {
@@ -394,7 +394,7 @@ export function OnboardingGuideStep({
     <OnboardingStepCard>
       <CardHeader className="border-b border-border/50 px-6 pb-4 pt-6">
         <CardTitle className="font-display text-base font-bold tracking-[0.2em] text-accent uppercase">
-          Your guide to Nerevar
+          Your guide to Lerevar
         </CardTitle>
         <CardDescription className="font-serif text-base font-light tracking-[0.05em] leading-relaxed text-foreground/75">
           Learn how mod sync fits together, then follow the path that matches

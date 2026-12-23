@@ -1,33 +1,33 @@
-# Nerevar
+# Lerevar
 
 **Morrowind multiplayer, without the mod-list headaches.**
 
-Nerevar is a desktop companion for [TES3MP](https://tes3mp.com/) that keeps everyone on the same mods, load order, and game data. Server owners can change a mod list and push updates to their group automatically. Players connect once and stay in sync. Nerevar handles the setup that used to require manual file copying, config editing, and hours of troubleshooting.
+Lerevar is a desktop companion for [TES3MP](https://tes3mp.com/) that keeps everyone on the same mods, load order, and game data. Server owners can change a mod list and push updates to their group automatically. Players connect once and stay in sync. Lerevar handles the setup that used to require manual file copying, config editing, and hours of troubleshooting.
 
 ---
 
 ## Important disclaimer notice — read before hosting or sharing mods
 
-> **Server owners and instance hosts are solely responsible for any mods, assets, or game data distributed through their Nerevar instances.**
+> **Server owners and instance hosts are solely responsible for any mods, assets, or game data distributed through their Lerevar instances.**
 >
-> Nerevar provides tools to share files between a host and connected players. **It does not grant permission to redistribute third-party content.** Many mods are governed by terms on sites such as [Nexus Mods](https://www.nexusmods.com/) and by individual author licenses that restrict or prohibit redistribution, require permission, or impose other conditions.
+> Lerevar provides tools to share files between a host and connected players. **It does not grant permission to redistribute third-party content.** Many mods are governed by terms on sites such as [Nexus Mods](https://www.nexusmods.com/) and by individual author licenses that restrict or prohibit redistribution, require permission, or impose other conditions.
 >
 > **Before you host a server, publish a manifest, or allow players to sync your mod list, you must:**
 >
 > - Confirm that you have the **permissive rights** to share every mod and asset in that list with every person who connects.
 > - Comply with **Nexus Mods terms** if applicable, author permissions, and any other applicable licenses or contracts if applicable.
-> - Understand that **violating those terms is your responsibility**, not Nerevar’s. Nerevar is distributed as-is and is offered without any warranty or support and takes no responsibility for any actions taken by users of the application.
+> - Understand that **violating those terms is your responsibility**, not Lerevar’s. Lerevar is distributed as-is and is offered without any warranty or support and takes no responsibility for any actions taken by users of the application.
 >
-> Nerevar is built to make cooperative play easier. It is **not** a workaround for mod redistribution rules. When in doubt, contact mod authors or use only content you are explicitly allowed to share.
+> Lerevar is built to make cooperative play easier. It is **not** a workaround for mod redistribution rules. When in doubt, contact mod authors or use only content you are explicitly allowed to share.
 
 ---
 
 <p align="center">
-  <img src="src/assets/screenshot-dark-mode.png" alt="Nerevar dashboard in dark mode" width="700" />
+  <img src="src/assets/screenshot-dark-mode.png" alt="Lerevar dashboard in dark mode" width="700" />
 </p>
 
 <p align="center">
-  <img src="src/assets/screenshot-light-mode.png" alt="Nerevar dashboard in light mode" width="700" />
+  <img src="src/assets/screenshot-light-mode.png" alt="Lerevar dashboard in light mode" width="700" />
 </p>
 
 ---
@@ -35,7 +35,7 @@ Nerevar is a desktop companion for [TES3MP](https://tes3mp.com/) that keeps ever
 ## Table of contents
 
 - [Overview](#overview)
-- [Why Nerevar exists](#why-nerevar-exists)
+- [Why Lerevar exists](#why-lerevar-exists)
 - [How it works](#how-it-works)
 - [For server owners](#for-server-owners)
 - [Headless hosting](#headless-hosting)
@@ -56,11 +56,11 @@ Nerevar is a desktop companion for [TES3MP](https://tes3mp.com/) that keeps ever
 
 ## Overview
 
-Nerevar wraps the complexity of TES3MP mod management in a single application. You pick a data folder, point it at your Morrowind installation, and work from a dashboard instead of scattered config files and Discord links.
+Lerevar wraps the complexity of TES3MP mod management in a single application. You pick a data folder, point it at your Morrowind installation, and work from a dashboard instead of scattered config files and Discord links.
 
 There are two roles, and you can do both on the same machine:
 
-| Role             | What you do in Nerevar                                                                                                             |
+| Role             | What you do in Lerevar                                                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | **Server owner** | Create an **owned instance**, build a mod list, host a manifest, run the TES3MP server, and share connection details with friends. |
 | **Player**       | Create a **synced instance** (saved connection), pull the host’s mod list, and launch the client when you want to play.            |
@@ -69,15 +69,15 @@ When the host updates mods, players sync the changes on their next launch or man
 
 ---
 
-## Why Nerevar exists
+## Why Lerevar exists
 
-Playing Morrowind with friends on TES3MP should not require everyone to be a power user. Before Nerevar, keeping a group aligned often meant:
+Playing Morrowind with friends on TES3MP should not require everyone to be a power user. Before Lerevar, keeping a group aligned often meant:
 
 - Sending mod lists and hoping everyone installed the right versions
 - Manually updating every player when the host changed one plugin
 - Debugging mismatched load orders and corrupt installs over voice chat
 
-Nerevar was built so **non-technical players can join and play**, and **server owners can experiment with mod lists in multiplayer** without becoming full-time IT for their friend group. You focus on the game; Nerevar handles instance setup, OpenMW configuration, manifest hosting, file sync, validation, and launching TES3MP from one place.
+Lerevar was built so **non-technical players can join and play**, and **server owners can experiment with mod lists in multiplayer** without becoming full-time IT for their friend group. You focus on the game; Lerevar handles instance setup, OpenMW configuration, manifest hosting, file sync, validation, and launching TES3MP from one place.
 
 ---
 
@@ -86,11 +86,11 @@ Nerevar was built so **non-technical players can join and play**, and **server o
 At a high level, every session follows the same idea:
 
 1. **The host defines the mod list** — folders, plugins, and load order stored as a manifest.
-2. **Nerevar shares that manifest and the files** — over a local sync server using the port you chose during setup.
-3. **Players download only what changed** — Nerevar verifies checksums and load order before launch.
-4. **Everyone launches through Nerevar** — client and server use matching data so TES3MP can connect cleanly.
+2. **Lerevar shares that manifest and the files** — over a local sync server using the port you chose during setup.
+3. **Players download only what changed** — Lerevar verifies checksums and load order before launch.
+4. **Everyone launches through Lerevar** — client and server use matching data so TES3MP can connect cleanly.
 
-You do not need to understand manifests, HTTP, or OpenMW cfg files to use Nerevar day to day. The app walks you through setup and exposes only what you need on the dashboard.
+You do not need to understand manifests, HTTP, or OpenMW cfg files to use Lerevar day to day. The app walks you through setup and exposes only what you need on the dashboard.
 
 ---
 
@@ -100,33 +100,33 @@ You do not need to understand manifests, HTTP, or OpenMW cfg files to use Nereva
 2. **Open the data manager** — scan mod folders, set load order, or import from Mod Organizer 2.
 3. **Save and host your manifest** — this activates sync for that instance and publishes your list to connected players.
 4. **Launch the TES3MP server** from the instance page.
-5. **Share** your public IP, Nerevar sync port, TES3MP game port, and password (if set) with players.
+5. **Share** your public IP, Lerevar sync port, TES3MP game port, and password (if set) with players.
 
-> **Note:** Generating a manifest from the data manager will take a while depending on the size of your mod list, so be patient. Nerevar syncing works through checking the checksum of files so those checksums have to be generated. Nerevar will do this process in parallel and use all available CPU power but it can still take some time.
+> **Note:** Generating a manifest from the data manager will take a while depending on the size of your mod list, so be patient. Lerevar syncing works through checking the checksum of files so those checksums have to be generated. Lerevar will do this process in parallel and use all available CPU power but it can still take some time.
 
 When you change mods, save and host again. Players pick up deltas on their next sync or launch.
 
-You can also **launch the client from the same owned instance** to connect to your own server locally — Nerevar keeps client and server configs aligned.
+You can also **launch the client from the same owned instance** to connect to your own server locally — Lerevar keeps client and server configs aligned.
 
 ---
 
 ## Headless hosting
 
-A dedicated server usually has no desktop. `nerevar-host` is a small daemon that
+A dedicated server usually has no desktop. `lerevar-host` is a small daemon that
 hosts one owned instance without the app: it rebuilds the instance's manifest,
-serves it and the mod files to Nerevar clients, and runs the TES3MP dedicated
-server — the same `nerevar-core` code paths the app uses, the same config file
+serves it and the mod files to Lerevar clients, and runs the TES3MP dedicated
+server — the same `lerevar-core` code paths the app uses, the same config file
 and manifest format.
 
 ```bash
-sudo apt install ./nerevar-host_<version>_amd64.deb       # or build from source
-nerevar-host --config /etc/nerevar/config.json --check   # what would be hosted?
-nerevar-host --config /etc/nerevar/config.json           # host it
+sudo apt install ./lerevar-host_<version>_amd64.deb       # or build from source
+lerevar-host --config /etc/lerevar/config.json --check   # what would be hosted?
+lerevar-host --config /etc/lerevar/config.json           # host it
 ```
 
 It runs in the foreground and logs to stderr, so a service manager owns it; an
 example systemd unit ships in
-[`packaging/systemd/nerevar-host.service`](packaging/systemd/nerevar-host.service).
+[`packaging/systemd/lerevar-host.service`](packaging/systemd/lerevar-host.service).
 Setting up an instance by hand (layout, config file, load order, mod updates,
 ports) is covered in **[docs/headless-hosting.md](docs/headless-hosting.md)**.
 
@@ -134,25 +134,25 @@ ports) is covered in **[docs/headless-hosting.md](docs/headless-hosting.md)**.
 
 ## For players joining a server
 
-1. **Create a new connection** (synced instance) with the host’s address, Nerevar sync port, and sync password if required. A bare hostname is tried on the sync port and then over `https://`; a full `https://` URL from the host skips that guess.
-2. **Have your own Morrowind ready** — a server never sends the game's own files. If your copy lacks one the server needs, such as an expansion, or is an edition it does not accept, Nerevar tells you before it downloads anything. See [What Nerevar does not install](docs/installing.md#what-nerevar-does-not-install).
+1. **Create a new connection** (synced instance) with the host’s address, Lerevar sync port, and sync password if required. A bare hostname is tried on the sync port and then over `https://`; a full `https://` URL from the host skips that guess.
+2. **Have your own Morrowind ready** — a server never sends the game's own files. If your copy lacks one the server needs, such as an expansion, or is an edition it does not accept, Lerevar tells you before it downloads anything. See [What Lerevar does not install](docs/installing.md#what-lerevar-does-not-install).
 3. **Wait for the initial sync** — first connect may take a while depending on mod list size.
-4. **Launch the client** from the instance page — Nerevar checks for updates, syncs if needed, then starts TES3MP.
+4. **Launch the client** from the instance page — Lerevar checks for updates, syncs if needed, then starts TES3MP.
 5. **Stay up to date** — use **Sync from host** or simply launch again after the host updates mods.
 
 Connection details can be edited later from the instance settings page without recreating the connection.
 
 ### Trusted runtime sources
 
-Nerevar downloads and runs a TES3MP build, so **which repository that build comes from is your decision, never the server's**. The app trusts the official `tes3mp/tes3mp` repository and the MundusPatensMP fork (`loragea/MundusPatensMP`) out of the box, and **Settings → Trusted runtime sources** is where you add another — a fork whose releases you want to run — by typing its `owner/name` yourself.
+Lerevar downloads and runs a TES3MP build, so **which repository that build comes from is your decision, never the server's**. The app trusts the official `tes3mp/tes3mp` repository and the MundusPatensMP fork (`loragea/MundusPatensMP`) out of the box, and **Settings → Trusted runtime sources** is where you add another — a fork whose releases you want to run — by typing its `owner/name` yourself.
 
-A server *can* say which TES3MP version it needs, and Nerevar honours that: at every sync it compares the required version with the one installed, offers to install the right one, and holds the launch until you do. If the server also suggests a repository you have not trusted, Nerevar tells you so and downloads nothing from it — it looks for the required version in the repository your instance already uses instead. A server owner running a fork will tell you which repository to add.
+A server *can* say which TES3MP version it needs, and Lerevar honours that: at every sync it compares the required version with the one installed, offers to install the right one, and holds the launch until you do. If the server also suggests a repository you have not trusted, Lerevar tells you so and downloads nothing from it — it looks for the required version in the repository your instance already uses instead. A server owner running a fork will tell you which repository to add.
 
 When a server suggests a build from a repository you already trust, joining asks you to confirm that one build — its version, the repository it comes from and how much there is to download — instead of showing the runtime picker; **Choose a different runtime** opens the picker if you want it.
 
 ### Runtime health check
 
-Every runtime install ends with two checks: that the expected files landed, and — on Linux — that the client actually starts, by running it once with `--version`. A Linux build can have every file in place and still fail to launch because the distribution is missing a shared library it links against, which otherwise shows up much later as a client that exits immediately. When that happens Nerevar names the missing libraries and the package to install for each on Debian/Ubuntu, Fedora and Arch, both after the install and in the launch error itself. A failed check never undoes the install — the files are fine, the machine is missing something. `nerevar-cli runtime-check <install-dir>` runs the same check on its own.
+Every runtime install ends with two checks: that the expected files landed, and — on Linux — that the client actually starts, by running it once with `--version`. A Linux build can have every file in place and still fail to launch because the distribution is missing a shared library it links against, which otherwise shows up much later as a client that exits immediately. When that happens Lerevar names the missing libraries and the package to install for each on Debian/Ubuntu, Fedora and Arch, both after the install and in the launch error itself. A failed check never undoes the install — the files are fine, the machine is missing something. `lerevar-cli runtime-check <install-dir>` runs the same check on its own.
 
 ---
 
@@ -163,11 +163,11 @@ Native packages for every supported platform, on the
 
 | Platform                    | Download                                |
 | --------------------------- | --------------------------------------- |
-| Debian, Ubuntu, Mint        | `Nerevar_<version>_amd64.deb`           |
-| Fedora, RHEL, openSUSE      | `Nerevar-<version>-1.x86_64.rpm`        |
-| Arch                        | `packaging/arch/nerevar/PKGBUILD`       |
-| Any other Linux             | `Nerevar_<version>_amd64.AppImage`      |
-| Windows 10/11               | `Nerevar_<version>_x64-setup.exe`       |
+| Debian, Ubuntu, Mint        | `Lerevar_<version>_amd64.deb`           |
+| Fedora, RHEL, openSUSE      | `Lerevar-<version>-1.x86_64.rpm`        |
+| Arch                        | `packaging/arch/lerevar/PKGBUILD`       |
+| Any other Linux             | `Lerevar_<version>_amd64.AppImage`      |
+| Windows 10/11               | `Lerevar_<version>_x64-setup.exe`       |
 
 Per-platform steps, where your settings and instances live, and how updates
 reach you on each of them: **[docs/installing.md](docs/installing.md)**.
@@ -180,14 +180,14 @@ source instead, see [Building from source](#building-from-source).
 
 ## First-time setup
 
-On first launch, Nerevar guides you through:
+On first launch, Lerevar guides you through:
 
 1. **Data directory** — where instances, TES3MP files, and synced mod data live (separate from the app itself).
 2. **Morrowind installation** — path to your Data Files / `Morrowind.esm` for OpenMW scaffolding.
-3. **Sync port** — default `25567`; used by Nerevar’s local sync server (not the TES3MP game port).
+3. **Sync port** — default `25567`; used by Lerevar’s local sync server (not the TES3MP game port).
 4. **In-app guide** — overview of hosting vs joining; read both paths before finishing setup.
 
-The sync server runs on that port once you have an instance of your own to host. If you only join servers, Nerevar opens no port.
+The sync server runs on that port once you have an instance of your own to host. If you only join servers, Lerevar opens no port.
 
 ---
 
@@ -197,28 +197,28 @@ The dashboard is the home screen after setup:
 
 - **Owned instances** — full control: data manager, manifest hosting, server launch, client launch, connection settings, and delete options.
 - **Synced instances** — saved connections to remote hosts: sync, validate, and launch client.
-- **Settings** — Nerevar-wide options such as sync port.
-- **MO2 plugin** — workflow for exporting a Mod Organizer 2 mod list into Nerevar.
+- **Settings** — Lerevar-wide options such as sync port.
+- **MO2 plugin** — workflow for exporting a Mod Organizer 2 mod list into Lerevar.
 
-Each instance keeps its own TES3MP copy, data directory, and OpenMW launch configuration so different servers never overwrite each other. When you create an instance you choose where that TES3MP build comes from — a GitHub release Nerevar downloads for you (the official TES3MP repository, or a custom one such as a fork that publishes its own builds), a folder you already have unpacked, or a release archive on disk. Nerevar copies or extracts it into the instance either way; nothing is run from the original location.
+Each instance keeps its own TES3MP copy, data directory, and OpenMW launch configuration so different servers never overwrite each other. When you create an instance you choose where that TES3MP build comes from — a GitHub release Lerevar downloads for you (the official TES3MP repository, or a custom one such as a fork that publishes its own builds), a folder you already have unpacked, or a release archive on disk. Lerevar copies or extracts it into the instance either way; nothing is run from the original location.
 
 ---
 
 ## Mod Organizer 2
 
-If you use MO2, Nerevar includes an export plugin workflow (see the **MO2 Plugin** card on the dashboard). Export your mod list with directory paths, import the CSV in the instance data manager, and build your hosted manifest from there instead of hand-picking folders.
+If you use MO2, Lerevar includes an export plugin workflow (see the **MO2 Plugin** card on the dashboard). Export your mod list with directory paths, import the CSV in the instance data manager, and build your hosted manifest from there instead of hand-picking folders.
 
 ---
 
 ## Settings
 
-From **Settings** you can change Nerevar’s sync port and related configuration. If you host, changing the sync port restarts the sync server on the new one. **Trusted runtime sources** lists the GitHub repositories Nerevar may download a TES3MP build from — the built-in ones (official TES3MP and the MundusPatensMP fork), which cannot be removed, plus any you add by typing its `owner/name`.
+From **Settings** you can change Lerevar’s sync port and related configuration. If you host, changing the sync port restarts the sync server on the new one. **Trusted runtime sources** lists the GitHub repositories Lerevar may download a TES3MP build from — the built-in ones (official TES3MP and the MundusPatensMP fork), which cannot be removed, plus any you add by typing its `owner/name`.
 
 ---
 
 ## Technical overview
 
-The sections below are for contributors, server operators who want deeper context, or anyone curious about how Nerevar is built.
+The sections below are for contributors, server operators who want deeper context, or anyone curious about how Lerevar is built.
 
 **Stack**
 
@@ -236,7 +236,7 @@ The sections below are for contributors, server operators who want deeper contex
 
 ## Architecture
 
-Nerevar splits responsibilities between a React frontend and a Rust backend invoked through Tauri commands.
+Lerevar splits responsibilities between a React frontend and a Rust backend invoked through Tauri commands.
 
 **Frontend (`src/`)**
 
@@ -248,7 +248,7 @@ Nerevar splits responsibilities between a React frontend and a Rust backend invo
 
 | Module                | Role                                                                    |
 | --------------------- | ----------------------------------------------------------------------- |
-| `nerevar_server`      | Local HTTP sync server (manifest + file routes)                         |
+| `lerevar_server`      | Local HTTP sync server (manifest + file routes)                         |
 | `sync_host`           | Active hosting instance and manifest publication                        |
 | `sync_client`         | Remote fetch, incremental download, validation, cancel                  |
 | `instance_data`       | Manifest build/load, load order, MO2 CSV import, OpenMW resolution      |
@@ -265,9 +265,9 @@ User data lives under a configurable **root path** (chosen in onboarding). Each 
 ## How sync works under the hood
 
 1. **Manifest** — JSON describing packages (mod folders), file paths, SHA-256 hashes, plugin load order, TES3MP server port, and optional password metadata.
-2. **Hosting** — When the host uses **Save & host manifest**, Nerevar writes the manifest and registers the instance as the active sync host. The local sync server serves manifest and file endpoints to authenticated clients.
-3. **Client sync** — Synced instances call the remote host’s Nerevar sync port (with optional `X-Nerevar-Sync-Password`). The client compares remote manifest hash and `last_synced_at`; if outdated, it downloads only changed or missing files.
-4. **Validation** — Before launch, Nerevar verifies on-disk files against the manifest and resolves OpenMW load order from the synced data.
+2. **Hosting** — When the host uses **Save & host manifest**, Lerevar writes the manifest and registers the instance as the active sync host. The local sync server serves manifest and file endpoints to authenticated clients.
+3. **Client sync** — Synced instances call the remote host’s Lerevar sync port (with optional `X-Lerevar-Sync-Password`). The client compares remote manifest hash and `last_synced_at`; if outdated, it downloads only changed or missing files.
+4. **Validation** — Before launch, Lerevar verifies on-disk files against the manifest and resolves OpenMW load order from the synced data.
 5. **Launch** — OpenMW launch cfg is written to an instance overlay; TES3MP client cfg is updated with host, game port, and password. For owned instances connecting locally, client cfg targets `127.0.0.1` with settings read from the instance server cfg.
 
 Sync is incremental: hosts republish after changes; clients pull deltas rather than full redownloads when possible.
@@ -276,7 +276,7 @@ Sync is incremental: hosts republish after changes; clients pull deltas rather t
 
 | Port                                          | Purpose                              |
 | --------------------------------------------- | ------------------------------------ |
-| Nerevar sync port (default `25567`)           | HTTP sync server on the host machine |
+| Lerevar sync port (default `25567`)           | HTTP sync server on the host machine |
 | TES3MP game port (per instance, e.g. `25565`) | Actual multiplayer game connection   |
 
 These are different ports serving different roles.
@@ -294,12 +294,12 @@ These are different ports serving different roles.
 
 **Synced instance**
 
-- Created by connecting to a remote Nerevar host
+- Created by connecting to a remote Lerevar host
 - Stores remote host, sync port, sync password, and local copy of synced files
 - Sync and launch client; no server hosting from this instance type
 - Stored in config as `syncedInstances`
 
-Both types use isolated directories under the user’s Nerevar data root so configs and mod files never collide.
+Both types use isolated directories under the user’s Lerevar data root so configs and mod files never collide.
 
 ---
 
@@ -343,12 +343,12 @@ Installers and binaries are produced under `src-tauri/target/release/bundle/` (e
 
 ## License
 
-Nerevar was created by [Kyle Austad](https://github.com/kyaustad/nerevar-rs). This is a modified version, developed separately since July 2026 from version 0.1.10 of the original. Its faults are not the original author's to answer for.
+Lerevar is a modified version of [Nerevar](https://github.com/kyaustad/nerevar-rs), which was created by Kyle Austad. It has been developed separately since July 2026, from version 0.1.10 of Nerevar. The two are different programs now: they do not sync with each other, and Lerevar's faults are not Kyle Austad's to answer for.
 
 Both are licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for the full text.
 
-TES3MP, OpenMW, and Morrowind are separate projects with their own licenses and terms. Nerevar integrates with them but is not affiliated with or endorsed by their respective authors or rights holders.
+TES3MP, OpenMW, and Morrowind are separate projects with their own licenses and terms. Lerevar integrates with them but is not affiliated with or endorsed by their respective authors or rights holders.
 
 ---
 
-_Nerevar is named for the figure at the center of Morrowind’s prophecy — the one who unites the Chimer and whose reincarnation brings the Ashlander tribes together against Dagoth Ur. This project tries to do something smaller but in the same spirit: bring a scattered group onto the same path so you can walk it together._
+_Lerevar is named for the figure at the center of Morrowind’s prophecy — the one who unites the Chimer and whose reincarnation brings the Ashlander tribes together against Dagoth Ur. This project tries to do something smaller but in the same spirit: bring a scattered group onto the same path so you can walk it together._
