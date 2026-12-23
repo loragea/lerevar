@@ -1670,8 +1670,9 @@ mod tests {
             let dir = scratch("timeout");
             fake_runtime(dir.path(), "#!/bin/sh\necho starting\nsleep 120\n");
 
-            let mut command = Command::new(dir.path().join("tes3mp"));
-            command.arg("--version").current_dir(dir.path());
+            // Through `sh`, as below: the just-written script cannot hit ETXTBSY.
+            let mut command = Command::new("sh");
+            command.arg("tes3mp").current_dir(dir.path());
             let profile = ProbeProfile::create();
             configure_probe_env(&mut command, &profile);
             let probe = run_captured(command, Duration::from_millis(400)).expect("spawn");
