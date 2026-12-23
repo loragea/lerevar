@@ -122,8 +122,8 @@ hostname = Mundus Patens
 password = choose-something
 
 [MasterServer]
-# false keeps the server off the public browser
-enabled = true
+# true lists the server in TES3MP's public server browser
+enabled = false
 ```
 
 A comment needs a line of its own. TES3MP takes everything after the `=` as the

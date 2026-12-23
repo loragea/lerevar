@@ -51,5 +51,5 @@ export const newInstanceDefaultValues: NewInstanceFormValues = {
   maxPlayers: 64,
   serverPort: 25565,
   password: "",
-  masterServerEnabled: true,
+  masterServerEnabled: false,
 };
