@@ -136,7 +136,14 @@ async fn a_file_two_servers_have_is_downloaded_once() {
 
     let one = trial.join("one").await;
     let two = trial.join("two").await;
+    // A server the player hosts gives nothing: its files may change in place.
+    let hosted: InstanceConfig = serde_json::from_value(json!({
+        "id": "hosted", "name": "Hosted", "description": "",
+        "path": trial.0.join("one"), "dataDir": trial.0.join("one/data"),
+    }))
+    .unwrap();
     let config = LerevarConfig {
+        owned_instances: Some(vec![hosted]),
         synced_instances: Some(vec![one.clone(), two.clone()]),
         ..Default::default()
     };
@@ -217,6 +224,55 @@ async fn a_changed_file_is_not_passed_on() {
     assert_eq!(std::fs::read(&ones).unwrap(), changed, "it is the player's");
     let sea = std::fs::symlink_metadata(trial.players("two", "Sea/sea.dds")).unwrap();
     assert!(sea.is_file(), "a link to somewhere else was passed on");
+}
+
+/// A mod folder of a joined server may be a link to that of a server the
+/// player hosts, whose files may change in place.
+#[cfg(unix)]
+#[tokio::test]
+async fn files_behind_a_linked_folder_are_not_passed_on() {
+    use std::os::unix::fs::MetadataExt;
+    let trial = Trial::new("shared-files-folder");
+    write(&trial.hosts("one", "Sky/sky.dds"), SHARED);
+    write(&trial.hosts("two", "Sky/sky.dds"), SHARED);
+    let one = trial.join("one").await;
+    let two = trial.join("two").await;
+    std::os::unix::fs::symlink(trial.hosts("one", "Sky"), trial.players("one", "Sky")).unwrap();
+    sync(&one, false, &[]).await;
+
+    let all = SHARED.len() as u64;
+    assert_eq!(sync(&two, false, &[trial.players("one", "")]).await, all);
+    let theirs = std::fs::metadata(trial.hosts("one", "Sky/sky.dds")).unwrap();
+    assert_eq!(theirs.nlink(), 1);
+}
+
+/// A sync that was broken off has files on record that it does not look at
+/// again. One of them, missing by now, must not come back unchecked.
+#[tokio::test]
+async fn nothing_is_put_where_a_file_counts_as_checked() {
+    let trial = Trial::new("shared-files-resumed");
+    write(&trial.hosts("one", "Sky/sky.dds"), SHARED);
+    write(&trial.hosts("two", "Sky/sky.dds"), SHARED);
+    write(&trial.hosts("two", "Own/two.dds"), b"only two has it");
+    let one = trial.join("one").await;
+    let two = trial.join("two").await;
+    sync(&one, false, &[]).await;
+    sync(&two, false, &[]).await;
+
+    let changed = vec![b'x'; SHARED.len()];
+    std::fs::write(trial.players("one", "Sky/sky.dds"), &changed).unwrap();
+    let twos = trial.players("two", "Sky/sky.dds");
+    std::fs::remove_file(&twos).unwrap();
+    let state = trial.players("two", ".lerevar/sync-state.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    let files = record["completed"].as_object_mut().unwrap();
+    files.retain(|file, _| file.contains("sky.dds"));
+    assert_eq!(files.len(), 1);
+    std::fs::write(&state, record.to_string()).unwrap();
+
+    sync(&two, false, &[trial.players("one", "")]).await;
+    assert_ne!(std::fs::read(&twos).ok(), Some(changed));
 }
 
 /// Two servers share a file, and one of them moves to a version that a third

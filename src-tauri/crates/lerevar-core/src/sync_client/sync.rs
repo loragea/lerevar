@@ -286,7 +286,7 @@ async fn sync_if_needed_inner(
             take_from_other_servers(&others, &data_dir, &manifest, &cancel)
         })
         .await
-        .map_err(|e| format!("Looking through the other servers failed: {e}"))?;
+        .map_err(|e| format!("Looking through the other servers failed: {e}"))??;
         log::info!("{taken} files are shared with other servers");
     }
 

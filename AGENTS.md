@@ -110,7 +110,8 @@ repo root (see below) — not `src-tauri/bindings/`, which no longer exists.
 - `cargo run -p lerevar-cli -- admin --host <address> --token-file <path>
   status` — the co-admin surface for a headless host: `status`, `upload`,
   `remove`, `load-order get|set`, `enable`, `disable`, `order`, `apply`,
-  `discard`, `restart`. `docs/headless-hosting.md` is the operator guide.
+  `discard`, `restart`, `download-page set|remove`.
+  `docs/headless-hosting.md` is the operator guide.
 - `cargo run -p lerevar-cli -- runtime-check <install-dir>` — runs the Linux
   library check `runtime::acquire` performs after every install
   (`crates/lerevar-core/src/runtime/health.rs`) against a runtime directory on
