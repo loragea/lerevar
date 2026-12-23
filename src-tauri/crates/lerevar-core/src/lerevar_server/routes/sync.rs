@@ -15,7 +15,7 @@ use crate::instance_data::{load_manifest, manifest_path};
 use crate::instance_settings::enforces_data_files;
 use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use crate::lerevar_server::state::ServerContext;
-use crate::runtime::RuntimeHint;
+use crate::runtime::{server_build, BuildHash, RuntimeHint};
 use crate::sync_auth::{sync_password_matches, SYNC_PASSWORD_HEADER};
 use crate::sync_host::get_package_file_path;
 use crate::sync_paths::normalize_manifest_file_path;
@@ -37,14 +37,19 @@ pub(super) struct ManifestSummary {
     /// sends — a client reads both as "no suggestion".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_hint: Option<RuntimeHint>,
+    /// The commit hash of the TES3MP this host runs, omitted when the install
+    /// does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tes3mp_build: Option<BuildHash>,
 }
 
 impl ManifestSummary {
-    /// The summary for `manifest`, given the two facts that live outside it.
+    /// The summary for `manifest`, given the facts that live outside it.
     pub(super) fn of(
         manifest: &crate::instance_data::LerevarManifest,
         password_required: bool,
         runtime_hint: Option<RuntimeHint>,
+        tes3mp_build: Option<BuildHash>,
     ) -> Self {
         let packages: Vec<ManifestPackageSummary> = manifest
             .packages
@@ -67,6 +72,7 @@ impl ManifestSummary {
             password_required,
             packages,
             runtime_hint,
+            tes3mp_build,
         }
     }
 }
@@ -205,6 +211,25 @@ pub(super) fn hosting_runtime_hint(
     Ok(host.hosting_runtime_hint.clone())
 }
 
+/// The build of the hosted instance's TES3MP server. Read for each request, so
+/// that replacing the install needs nothing else.
+pub(super) fn hosting_tes3mp_build(
+    state: &ServerContext,
+) -> Result<Option<BuildHash>, (StatusCode, String)> {
+    let instance_root = state
+        .sync_host
+        .lock()
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Lock poisoned".to_string(),
+            )
+        })?
+        .hosting_instance_root
+        .clone();
+    Ok(instance_root.and_then(|root| server_build(&instance_tes3mp_dir(&root))))
+}
+
 async fn root_manifest_summary(
     State(state): State<Arc<ServerContext>>,
     headers: HeaderMap,
@@ -214,11 +239,13 @@ async fn root_manifest_summary(
     let manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
     let password_required = password_required(&state)?;
     let runtime_hint = hosting_runtime_hint(&state)?;
+    let tes3mp_build = hosting_tes3mp_build(&state)?;
 
     Ok(Json(ManifestSummary::of(
         &manifest,
         password_required,
         runtime_hint,
+        tes3mp_build,
     )))
 }
 

@@ -203,8 +203,8 @@ export function ProcessStatusProvider({
       instanceId: string,
       role: ProcessRole,
       syncedClient = false,
-      // Starts a synced client even though its host requires a TES3MP version
-      // this instance does not have. The backend blocks that launch unless it
+      // Starts a synced client even though its host runs a TES3MP build this
+      // instance does not have. The backend blocks that launch unless it
       // is asked to allow it.
       allowRuntimeMismatch = false,
     ) => {

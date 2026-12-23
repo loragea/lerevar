@@ -18,16 +18,16 @@ use crate::process_manager::{
 };
 use crate::reporter::{emit_event, EventSink, TauriEventSink};
 use crate::sync_client::{
-    check_game_files_for_host, game_host, player_game_folder, refresh_instance_host,
-    resolve_reachable_address, run_instance_sync, sync_if_needed, touch_last_synced,
-    write_synced_client_connection, GameFilesProblem, ResolvedAddress, SyncCoordinator,
-    SyncOutcome,
+    check_game_files_for_host, check_instance_runtime, game_host, player_game_folder,
+    refresh_instance_host, resolve_reachable_address, run_instance_sync, sync_if_needed,
+    touch_last_synced, write_synced_client_connection, GameFilesProblem, ResolvedAddress,
+    SyncCoordinator, SyncOutcome,
 };
 use crate::AppState;
 use lerevar_core::config::lerevar_config::{
     build_synced_instance_config, persist_synced_instance_to_config,
 };
-use lerevar_core::runtime::{self, TargetPlatform, TrustedRuntimeRepos};
+use lerevar_core::runtime::{self, RuntimeMismatch, TargetPlatform, TrustedRuntimeRepos};
 
 /// The first contact the New Connection page and the join flow make: finds
 /// the address the host answers on — retrying a bare host over HTTPS when
@@ -264,6 +264,9 @@ fn resolve_instance_and_trust(
 /// player still trusts it. The old runtime stays in place until the new one has
 /// been inspected, and the instance's client cfg is pointed back at the host
 /// afterwards because a fresh install carries the release's default one.
+///
+/// Answers with what still stands between this instance and the host: the
+/// version the host named may hold another build than the one it runs.
 #[tauri::command]
 pub async fn update_instance_runtime(
     app: AppHandle,
@@ -271,7 +274,7 @@ pub async fn update_instance_runtime(
     instance_id: String,
     required_tag: String,
     operation_id: Option<String>,
-) -> Result<(), String> {
+) -> Result<Option<RuntimeMismatch>, String> {
     let (instance, trusted) = resolve_instance_and_trust(&state, &instance_id)?;
     let source = instance.runtime.clone().ok_or_else(|| {
         format!("Instance {instance_id} records no runtime source, so there is nothing to update")
@@ -292,7 +295,7 @@ pub async fn update_instance_runtime(
     let mut updated = instance.clone();
     updated.release_id = updated_source.legacy_release_id();
     updated.runtime = Some(updated_source);
-    let config = update_synced_instance(state.inner(), updated)?;
+    let config = update_synced_instance(state.inner(), updated.clone())?;
     emit_event(&*sink, "on_config_change", &config);
 
     // The new install's `tes3mp-client-default.cfg` is the release's own, so
@@ -301,7 +304,7 @@ pub async fn update_instance_runtime(
     if let Ok(manifest) = load_manifest(&data_dir) {
         write_synced_client_connection(&instance, &manifest)?;
     }
-    Ok(())
+    Ok(check_instance_runtime(&*sink, &updated, &trusted).await)
 }
 
 #[tauri::command]
@@ -315,9 +318,8 @@ pub fn cancel_instance_sync(
 /// Launches an instance's TES3MP client, syncing a synced instance first.
 ///
 /// `allow_runtime_mismatch` is the advanced escape hatch: a synced instance
-/// whose host requires a TES3MP version other than the installed one does not
-/// launch, because the client would be turned away (or misbehave) against a
-/// server on a different build. A player who knows better can pass it and go
+/// whose host runs another TES3MP than the installed one does not launch,
+/// because the client would be turned away by a server on a different build. A player who knows better can pass it and go
 /// anyway.
 #[tauri::command]
 pub async fn launch_instance_client(

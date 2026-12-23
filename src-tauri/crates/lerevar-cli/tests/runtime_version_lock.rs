@@ -8,7 +8,7 @@
 
 use lerevar_cli::sync::{mismatch_action, MismatchAction};
 use lerevar_core::runtime::{
-    runtime_mismatch, RuntimeMismatch, RuntimeSource, TrustedRuntimeRepos,
+    runtime_mismatch, BuildHash, Builds, RuntimeMismatch, RuntimeSource, TrustedRuntimeRepos,
 };
 
 fn github(tag: &str) -> RuntimeSource {
@@ -28,6 +28,7 @@ fn enforced_mismatch() -> RuntimeMismatch {
         "instance-1",
         Some(&github("tes3mp-0.8.1")),
         Some(&github("tes3mp-0.8.0")),
+        &Builds::default(),
         &TrustedRuntimeRepos::builtin_only(),
     )
     .expect("0.8.0 does not satisfy 0.8.1")
@@ -76,8 +77,8 @@ fn a_sync_that_launches_nothing_only_reports() {
     );
 }
 
-/// A runtime installed from the user's own folder has no version Lerevar can
-/// read, so the requirement is reported and nothing is blocked or replaced —
+/// Nothing is known here about the build of a runtime from the user's own
+/// folder, so the requirement is reported and nothing is blocked or replaced —
 /// even with `--launch`.
 #[test]
 fn an_unenforceable_mismatch_never_blocks_a_launch() {
@@ -87,6 +88,7 @@ fn an_unenforceable_mismatch_never_blocks_a_launch() {
         Some(&RuntimeSource::LocalDirectory {
             path: "/opt/MundusPatensMP".to_string(),
         }),
+        &Builds::default(),
         &TrustedRuntimeRepos::builtin_only(),
     )
     .expect("still worth reporting");
@@ -96,6 +98,35 @@ fn an_unenforceable_mismatch_never_blocks_a_launch() {
         assert_eq!(
             mismatch_action(&mismatch, install_runtime, launch),
             MismatchAction::Report,
+            "install_runtime={install_runtime} launch={launch}"
+        );
+    }
+}
+
+/// Another build with no version to update to: no flag gets a client started
+/// that the server is certain to refuse.
+#[test]
+fn another_build_with_no_update_is_refused_even_with_install_runtime() {
+    let mismatch = runtime_mismatch(
+        "instance-1",
+        None,
+        Some(&github("tes3mp-0.8.1")),
+        &Builds {
+            host: BuildHash::parse("f5d26f9ddc"),
+            installed: BuildHash::parse("68954091c5"),
+        },
+        &TrustedRuntimeRepos::builtin_only(),
+    )
+    .expect("two builds that differ");
+
+    for (install_runtime, launch, expected) in [
+        (true, true, MismatchAction::RefuseLaunch),
+        (false, true, MismatchAction::RefuseLaunch),
+        (true, false, MismatchAction::Report),
+    ] {
+        assert_eq!(
+            mismatch_action(&mismatch, install_runtime, launch),
+            expected,
             "install_runtime={install_runtime} launch={launch}"
         );
     }

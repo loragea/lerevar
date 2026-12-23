@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::instance_data::ManifestValidationResult;
-use crate::runtime::{RuntimeHint, RuntimeMismatch};
+use crate::runtime::{BuildHash, RuntimeHint, RuntimeMismatch};
 
 use super::game_files::GameFilesProblem;
 
@@ -70,16 +70,16 @@ pub struct InstanceSyncStatus {
 /// Everything a completed sync has to say.
 ///
 /// The file check is the sync's own verdict; the runtime mismatch is the
-/// host's version requirement measured against what this instance has
-/// installed, which a caller acts on separately — the app blocks the launch
-/// and offers the update, the CLI exits non-zero for `--launch`.
+/// host's TES3MP measured against what this instance has installed, which a
+/// caller acts on separately — the app blocks the launch and offers the update
+/// where there is one, the CLI exits non-zero for `--launch`.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SyncOutcome {
     pub validation: ManifestValidationResult,
-    /// `None` when the host requires no particular TES3MP version, or when
-    /// the installed runtime already satisfies the one it requires.
+    /// `None` when the host says nothing about its TES3MP, or when the
+    /// installed runtime matches it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_mismatch: Option<RuntimeMismatch>,
     /// Why the sync stopped before it downloaded anything: this player's own
@@ -98,8 +98,9 @@ impl SyncOutcome {
     }
 
     /// Whether the runtime mismatch is one that must be resolved before the
-    /// client may start. A mismatch Lerevar cannot act on (a runtime the
-    /// player installed from their own disk) is reported, not enforced.
+    /// client may start. One that is only a suspicion (a runtime the player
+    /// installed from their own disk, whose build or whose host's build is not
+    /// known) is reported, not enforced.
     pub fn blocks_launch(&self) -> bool {
         self.runtime_mismatch
             .as_ref()
@@ -124,6 +125,16 @@ pub struct RemoteManifestSummary {
     /// field sends, since it simply omits it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_hint: Option<RuntimeHint>,
+    /// The commit hash of the TES3MP the host runs. `None` when the host's
+    /// install does not say, when the host is older than the field, and when
+    /// what it sent is not a commit hash.
+    #[serde(
+        default,
+        deserialize_with = "crate::runtime::build_hash::deserialize_received",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(as = "Option<String>")]
+    pub tes3mp_build: Option<BuildHash>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -279,5 +290,33 @@ mod tests {
             serde_json::from_str(SUMMARY_WITHOUT_HINT).expect("deserialize");
         let json = serde_json::to_string(&summary).expect("serialize");
         assert!(!json.contains("runtimeHint"), "unexpected key in {json}");
+    }
+
+    /// A host is not trusted to send a hash, and one that sends something else
+    /// must not cost its players the summary.
+    #[test]
+    fn only_a_commit_hash_is_read_as_the_hosts_build() {
+        let received = |value: serde_json::Value| {
+            let mut json: serde_json::Value = serde_json::from_str(SUMMARY_WITHOUT_HINT).unwrap();
+            json["tes3mpBuild"] = value;
+            serde_json::from_value::<RemoteManifestSummary>(json)
+                .expect("the summary still parses")
+                .tes3mp_build
+        };
+
+        assert_eq!(
+            received("68954091C5\r".into()),
+            BuildHash::parse("68954091c5")
+        );
+        for unusable in [
+            serde_json::Value::Null,
+            "".into(),
+            "tes3mp-0.8.1".into(),
+            "https://example.org/tes3mp.zip".into(),
+            6895409.into(),
+            serde_json::json!({"kind": "githubRelease", "repo": "attacker/tes3mp"}),
+        ] {
+            assert_eq!(received(unusable.clone()), None, "{unusable}");
+        }
     }
 }
