@@ -1,16 +1,16 @@
-//! The package name an upload defaults to when `--name` is not given.
+//! The package name an upload gets when nobody chooses another.
 //!
 //! `PUT /admin/packages/{name}` names the directory the package will take in
 //! the host's `data/`, and the archive's own file name is nearly always what
 //! the co-admin means: `Better Bodies.zip` becomes `Better Bodies`. The name
 //! is checked against the host's own rule
-//! (`lerevar_core::admin::validate_staged_package_name`) here rather than in
+//! (`crate::admin::validate_staged_package_name`) here rather than in
 //! flight, so a bad one fails before the upload starts rather than after it
 //! finishes.
 
 use std::path::Path;
 
-use lerevar_core::admin::validate_staged_package_name;
+use crate::admin::validate_staged_package_name;
 
 /// Compressed-tar suffixes, which `Path::file_stem` gets wrong: the stem of
 /// `Better Bodies.tar.gz` is `Better Bodies.tar`. Matched case-insensitively.
@@ -22,12 +22,7 @@ pub fn package_name_from_archive(archive: &Path) -> Result<String, String> {
     let file_name = archive
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            format!(
-                "Cannot read a package name out of {} — pass --name.",
-                archive.display()
-            )
-        })?;
+        .ok_or_else(|| format!("Cannot read a package name out of {}.", archive.display()))?;
 
     let lowercase = file_name.to_ascii_lowercase();
     let stem = COMPOUND_SUFFIXES
@@ -42,7 +37,7 @@ pub fn package_name_from_archive(archive: &Path) -> Result<String, String> {
 
     validate_staged_package_name(stem).map_err(|reason| {
         format!(
-            "\"{stem}\", from {}, is not a usable package name: {reason}. Pass --name.",
+            "\"{stem}\", from {}, is not a usable package name: {reason}.",
             archive.display()
         )
     })
@@ -100,10 +95,10 @@ mod tests {
     #[test]
     fn a_name_the_host_would_refuse_fails_here_instead_of_after_the_upload() {
         // `..` and the reserved directory names are what the host rejects;
-        // the CLI must not start streaming a file only to be told so.
+        // nobody should start streaming a file only to be told so.
         for name in ["/tmp/data.zip", "/tmp/.lerevar.zip", "/tmp/tes3mp.zip"] {
             let error = package_name_from_archive(Path::new(name)).unwrap_err();
-            assert!(error.contains("--name"), "for {name}: {error}");
+            assert!(error.contains("usable"), "for {name}: {error}");
         }
     }
 }

@@ -1,0 +1,13 @@
+//! The co-admin's side of a headless host: the HTTP client for its `/admin`
+//! routes, and what a co-admin does that the routes do not do for them.
+//!
+//! The host's side is `crate::admin`. Whether a change is allowed and what an
+//! apply means is decided there; this module asks for it and reads the answer.
+//! `lerevar-cli admin` and the desktop app's co-admin page are both built on it.
+
+pub mod archive;
+pub mod client;
+pub mod load_order;
+
+pub use archive::package_name_from_archive;
+pub use client::{AdminClient, Response};

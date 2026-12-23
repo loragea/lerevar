@@ -2876,7 +2876,6 @@ dependencies = [
  "clap",
  "lerevar-core",
  "log",
- "reqwest",
  "serde",
  "serde_json",
  "tokio",

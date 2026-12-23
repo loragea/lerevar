@@ -1,18 +1,17 @@
-//! The load-order edits `enable`, `disable` and `order` make, as pure
-//! functions over the document.
+//! The edits a co-admin makes to a host's load order, as pure functions over
+//! the document.
 //!
 //! The host has no "enable this one package" route: `POST /admin/load-order`
-//! takes the whole document, the same one the desktop app writes. So each of
-//! these commands is fetch, edit, post — and the edit is the only part worth
-//! reasoning about, which is why it lives here with no HTTP and no
-//! filesystem in sight.
+//! takes the whole document, the same one the desktop app writes. So each edit
+//! is fetch, change, post — and the change is the only part worth reasoning
+//! about, which is why it lives here with no HTTP and no filesystem in sight.
 //!
 //! Effective order is the `priority` field, not the position in `entries`
 //! (`instance_data::manifest` sorts by it), so [`reorder`] rewrites both and
 //! keeps them agreeing.
 
-use lerevar_core::admin::StagedPackage;
-use lerevar_core::instance_data::{LoadOrder, LoadOrderEntry, PluginEntry};
+use crate::admin::StagedPackage;
+use crate::instance_data::{LoadOrder, LoadOrderEntry, PluginEntry};
 
 /// Gap between adjacent priorities after a reorder, matching what a scan
 /// hands out (`merge_scanned_with_data_dir` steps by 10) so a later scan
@@ -164,8 +163,7 @@ pub fn reorder(order: &mut LoadOrder, names: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lerevar_core::admin::StagedPackage;
-    use lerevar_core::instance_data::{PackageKind, LOAD_ORDER_VERSION};
+    use crate::instance_data::{PackageKind, LOAD_ORDER_VERSION};
 
     fn entry(name: &str, priority: u32, enabled: bool) -> LoadOrderEntry {
         LoadOrderEntry {

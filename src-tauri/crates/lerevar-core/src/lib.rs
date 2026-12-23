@@ -16,6 +16,7 @@
 pub const USER_AGENT: &str = concat!("Lerevar-", env!("CARGO_PKG_VERSION"));
 
 pub mod admin;
+pub mod admin_client;
 pub mod app_state;
 pub mod config;
 pub mod connection;

@@ -1,10 +1,9 @@
 //! `lerevar-cli admin` — the co-admin surface for a headless host.
 //!
-//! One HTTP client ([`client`]) against a host's `/admin` routes, plus the two
-//! things a co-admin does that the routes do not do for them: pick a token out
-//! of three possible sources ([`token`]), and edit a load-order document
-//! ([`load_order`]) so that `enable`, `disable` and `order` are single
-//! commands rather than a fetch-edit-post by hand.
+//! The HTTP client and the load-order edits are `lerevar_core::admin_client`,
+//! which the desktop app's co-admin page uses too. What is here is the command
+//! line's own: picking a token out of three possible sources ([`token`]), and
+//! printing ([`render`]).
 //!
 //! Every command takes the same shape: build the request, let the host decide,
 //! print either its raw body (`--json`) or a summary ([`render`]). Business
@@ -12,20 +11,17 @@
 //! never decides what an apply does, and never validates a load order the
 //! host is about to validate itself.
 
-pub mod archive;
-pub mod client;
-pub mod load_order;
 pub mod render;
 pub mod token;
 
 use std::io::Write;
 
 use lerevar_core::admin::{AdminStatus, StagedPackage};
+use lerevar_core::admin_client::{load_order, package_name_from_archive, AdminClient};
 use lerevar_core::instance_data::LoadOrder;
 use lerevar_core::sync_client::resolve_reachable_host;
 
 use crate::cli::{AdminAction, AdminOptions, DownloadPageAction, LoadOrderAction};
-use client::AdminClient;
 
 const STATUS_ROUTE: &str = "/admin/status";
 const LOAD_ORDER_ROUTE: &str = "/admin/load-order";
@@ -83,7 +79,8 @@ pub async fn run(
         AdminAction::Upload { archive, name } => {
             let name = match name {
                 Some(name) => lerevar_core::admin::validate_staged_package_name(name)?,
-                None => archive::package_name_from_archive(archive)?,
+                None => package_name_from_archive(archive)
+                    .map_err(|reason| format!("{reason} Pass --name."))?,
             };
             let response = client
                 .put_file(&format!("/admin/packages/{name}"), archive)

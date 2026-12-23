@@ -1,7 +1,6 @@
-//! The HTTP side of `lerevar-cli admin`: one bearer-authenticated client
-//! against a host's `/admin` routes.
+//! One bearer-authenticated HTTP client against a host's `/admin` routes.
 //!
-//! The address is resolved by `lerevar_core::sync_client::base_url`, the one
+//! The address is resolved by `crate::sync_client::base_url`, the one
 //! rule the desktop app's connection form and the sync client already use, so
 //! a bare `myhost` plus `--port`, `https://mw.example.org` behind a reverse
 //! proxy, and `https://example.org/lerevar` under a path prefix all mean here
@@ -11,14 +10,14 @@
 //! server names the base URL it tried, because a wrong host or port is the
 //! common mistake and the message is the only clue. A request the host
 //! answered with a non-2xx carries the host's own `error` string, because the
-//! host knows why far better than the CLI does.
+//! host knows why far better than its caller does.
 //!
 //! The token goes in a header and nowhere else: not in a URL, not in a log
 //! line, not in an error.
 
 use std::path::Path;
 
-use lerevar_core::sync_client::base_url;
+use crate::sync_client::base_url;
 
 /// A host's `/admin` routes, and the token to reach them with.
 pub struct AdminClient {
@@ -134,7 +133,7 @@ impl AdminClient {
         let encoded: Vec<String> = path
             .trim_start_matches('/')
             .split('/')
-            .map(urlencode)
+            .map(|segment| urlencoding::encode(segment).into_owned())
             .collect();
         format!("{}/{}", self.base, encoded.join("/"))
     }
@@ -156,23 +155,6 @@ impl AdminClient {
         })?;
         Ok(Response { status, body })
     }
-}
-
-/// Percent-encodes one path segment. `urlencoding::encode` escapes a space as
-/// `%20` (not `+`), which is what a path needs; it is already a `lerevar-core`
-/// dependency, but encoding one segment is three lines and not worth another
-/// entry in this crate's manifest.
-fn urlencode(segment: &str) -> String {
-    let mut encoded = String::with_capacity(segment.len());
-    for byte in segment.as_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                encoded.push(*byte as char)
-            }
-            other => encoded.push_str(&format!("%{other:02X}")),
-        }
-    }
-    encoded
 }
 
 #[cfg(test)]
