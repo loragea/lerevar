@@ -4,10 +4,12 @@ mod co_admin_host;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_admin_host::{write, zip, CoAdminHost};
 use lerevar_core::admin::{
-    add_admin, load_pending, revoke_admin, save_admins, AdminStore, ROLE_TEST_STATUS_ONLY,
+    add_admin, load_pending, revoke_admin, save_admins, AdminStore, StagedPackage,
+    ROLE_TEST_STATUS_ONLY,
 };
 use lerevar_core::admin_client::load_order::LoadOrderEdit;
 use lerevar_core::admin_client::server::{
@@ -15,7 +17,7 @@ use lerevar_core::admin_client::server::{
     restart_server, set_download_page, stage_edit, ManagedPackageState, ManagedServer,
 };
 use lerevar_core::admin_client::{
-    AdminClient, AdminProblemKind, AdminUploads, ChosenArchive, ADMIN_UPLOAD_EVENT,
+    AdminClient, AdminProblem, AdminProblemKind, AdminUploads, ADMIN_UPLOAD_EVENT,
 };
 use lerevar_core::instance_data::load_load_order;
 use lerevar_core::reporter::{CollectingEventSink, NullEventSink};
@@ -144,14 +146,11 @@ async fn upload(host: &CoAdminHost, file: &str, archive: &[u8], package: &str) -
     let path = host.root.join(file);
     write(&path, archive);
     let events = Arc::new(CollectingEventSink::default());
-    AdminUploads::default()
-        .upload(
-            &client(&host.address, &host.token),
-            events.clone(),
-            "upload-1",
-            &path,
-            package,
-        )
+    let uploads = AdminUploads::default();
+    let mine = client(&host.address, &host.token);
+    let chosen = uploads.choose(&path).path;
+    uploads
+        .upload(&mine, events.clone(), "upload-1", &chosen, package)
         .await
         .unwrap();
     let events = events.events();
@@ -235,22 +234,32 @@ async fn an_upload_that_is_taken_back_does_not_stand_in_the_way() {
         .unwrap();
 }
 
-#[tokio::test]
-async fn a_cancelled_upload_leaves_nothing_on_the_host() {
-    let host = CoAdminHost::start(&[]).await;
-    // Large enough that it is not through before it is cancelled.
+/// Uploads a new file with these contents, as "Large" and with the id "it".
+fn start_upload(
+    host: &CoAdminHost,
+    contents: &[u8],
+    uploads: &Arc<AdminUploads>,
+    events: &Arc<CollectingEventSink>,
+) -> tokio::task::JoinHandle<Result<StagedPackage, AdminProblem>> {
     let path = host.root.join("Large.zip");
-    write(&path, &vec![7; 200_000_000]);
+    write(&path, contents);
+    let chosen = uploads.choose(&path).path;
+    let (uploads, events) = (uploads.clone(), events.clone());
+    let mine = client(&host.address, &host.token);
+    tokio::spawn(async move { uploads.upload(&mine, events, "it", &chosen, "Large").await })
+}
 
+#[tokio::test]
+async fn an_upload_cancelled_before_its_last_byte_leaves_nothing_on_the_host() {
+    let host = CoAdminHost::start(&[]).await;
     let uploads = Arc::new(AdminUploads::default());
     let events = Arc::new(CollectingEventSink::default());
-    let running = tokio::spawn({
-        let (uploads, events) = (uploads.clone(), events.clone());
-        let mine = client(&host.address, &host.token);
-        async move { uploads.upload(&mine, events, "it", &path, "Large").await }
-    });
+    // Large enough that it is not through before it is cancelled.
+    let mut archive = zip(&["Large/large.esp"]);
+    archive.resize(200_000_000, 7);
+    let running = start_upload(&host, &archive, &uploads, &events);
     while events.events().len() < 2 {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
     uploads.cancel("it");
     let problem = running.await.unwrap().unwrap_err();
@@ -265,27 +274,61 @@ async fn a_cancelled_upload_leaves_nothing_on_the_host() {
         if left() == 0 {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(left(), 0);
     assert!(load_pending(&host.data_dir).unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn an_archive_no_host_takes_is_refused_before_it_is_sent() {
+async fn an_upload_that_is_all_sent_is_not_called_cancelled() {
     let host = CoAdminHost::start(&[]).await;
+    let uploads = Arc::new(AdminUploads::default());
+    let events = Arc::new(CollectingEventSink::default());
+    // The host has all of it, and does not get to unpacking it.
+    let held = host.context.admin_write_lock.lock().await;
+    let archive = zip(&["Large/large.esp"]);
+    let running = start_upload(&host, &archive, &uploads, &events);
+    let all_sent =
+        |(_, progress): &(_, serde_json::Value)| progress["sentBytes"] == progress["totalBytes"];
+    while !events.events().iter().any(all_sent) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    uploads.cancel("it");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(held);
+
+    let staged = running.await.unwrap().expect("the host has staged it");
+    assert_eq!(staged.plugins, ["large.esp"]);
+    assert_eq!(load_pending(&host.data_dir).unwrap().staged.len(), 1);
+}
+
+#[tokio::test]
+async fn only_an_archive_that_was_chosen_and_that_a_host_takes_is_sent() {
+    let host = CoAdminHost::start(&[]).await;
+    let mine = client(&host.address, &host.token);
+    let uploads = AdminUploads::default();
+    let send = async |path: &str| {
+        uploads
+            .upload(&mine, Arc::new(NullEventSink), "it", path, "Bodies")
+            .await
+    };
+
     let path = host.root.join("Better Bodies-3880-2-2.7z");
     write(&path, b"7z\xbc\xaf\x27\x1c");
-    let chosen = ChosenArchive::inspect(&path);
+    let chosen = uploads.choose(&path);
     assert_eq!(chosen.package_name, "Better Bodies-3880-2-2");
     assert!(chosen.problem.unwrap().contains(".zip"));
-
-    let mine = client(&host.address, &host.token);
-    let refused = AdminUploads::default()
-        .upload(&mine, Arc::new(NullEventSink), "it", &path, "Bodies")
-        .await
-        .unwrap_err();
+    let refused = send(&chosen.path).await.unwrap_err();
     assert_eq!(refused.kind, AdminProblemKind::Local);
+
+    let path = host.root.join("Bodies.zip");
+    write(&path, &zip(&["a.esp"]));
+    let refused = send(path.to_str().unwrap()).await.unwrap_err();
+    assert_eq!(refused.kind, AdminProblemKind::Local);
+    assert!(load_pending(&host.data_dir).unwrap().is_empty());
+    let chosen = uploads.choose(&path);
+    send(&chosen.path).await.unwrap();
 }
 
 /// A server that answers everything the same way, and counts who asked.

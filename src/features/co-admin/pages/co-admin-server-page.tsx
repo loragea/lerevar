@@ -14,6 +14,7 @@ import { GameServerSection } from "@/features/co-admin/components/game-server-se
 import { ModsSection } from "@/features/co-admin/components/mods-section";
 import { StagedChangesSection } from "@/features/co-admin/components/staged-changes-section";
 import { UploadSection } from "@/features/co-admin/components/upload-section";
+import { useCoAdminUploads } from "@/features/co-admin/context/upload-context";
 import { useManagedServer } from "@/features/co-admin/hooks/use-managed-server";
 import { useSavedHosts } from "@/features/co-admin/hooks/use-saved-hosts";
 import { coAdminApi, problemOf } from "@/features/co-admin/lib/co-admin-api";
@@ -150,7 +151,7 @@ function ServerPanel({
 
   const changesRef = useRef<HTMLDivElement>(null);
 
-  const onStaged = useCallback(() => void refresh(), [refresh]);
+  const onNews = useCallback(() => void refresh(), [refresh]);
 
   return (
     <>
@@ -187,7 +188,7 @@ function ServerPanel({
         }
       />
       <Separator className="bg-border/60" />
-      <UploadSection hostId={hostId} server={server} onStaged={onStaged} />
+      <UploadSection hostId={hostId} server={server} onNews={onNews} />
       <Separator className="bg-border/60" />
       <ModsSection
         server={server}
@@ -256,9 +257,13 @@ function ServerPanel({
 }
 
 function ThisComputerSection({ host }: { host: SavedHost }) {
+  const { abandon } = useCoAdminUploads(host.id);
+
   const forget = async () => {
     try {
       await coAdminApi.forgetHost(host.id);
+      // No page is left to stop them from.
+      abandon();
       navigate("/co-admin", { replace: true });
     } catch (error) {
       toast.error(problemOf(error).message);
@@ -279,7 +284,7 @@ function ThisComputerSection({ host }: { host: SavedHost }) {
         </Button>
         <ConfirmButton
           title="Forget this server's token?"
-          description="It is deleted from this computer. To come back you need the token again. Nothing changes on the server."
+          description="It is deleted from this computer, and uploads that are not through are stopped. To come back you need the token again. Nothing changes on the server."
           confirm="Forget"
           onConfirm={() => void forget()}
           trigger={

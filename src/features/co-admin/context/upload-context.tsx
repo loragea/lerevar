@@ -24,6 +24,10 @@ export type CoAdminUpload = {
   /** `chosen` is not sent before the co-admin says so. */
   state: "chosen" | "waiting" | "sending" | "done" | "failed" | "cancelled";
   sentBytes: number;
+  /** The host has all of it, so that it can no longer be called off. */
+  allSent?: boolean;
+  /** It failed, and the host may have staged it all the same. */
+  endUnknown?: boolean;
   /** What the host made of it. */
   staged?: StagedPackage;
   problem?: string;
@@ -38,6 +42,15 @@ type UploadContextValue = {
   retry: (id: string) => void;
   cancel: (id: string) => void;
   dismiss: (id: string) => void;
+  /** Stops and forgets every upload to a host. */
+  abandon: (hostId: string) => void;
+};
+
+const NOT_SENT = {
+  sentBytes: 0,
+  allSent: false,
+  endUnknown: false,
+  problem: undefined,
 };
 
 const UploadContext = createContext<UploadContextValue | null>(null);
@@ -62,7 +75,10 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
     const unlisten = listen<AdminUploadProgress>(
       "co-admin-upload",
       ({ payload }) =>
-        update(payload.uploadId, { sentBytes: payload.sentBytes }),
+        update(payload.uploadId, {
+          sentBytes: payload.sentBytes,
+          allSent: payload.sentBytes >= payload.totalBytes,
+        }),
     );
     return () => {
       void unlisten.then((stop) => stop());
@@ -75,7 +91,7 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
     if (!next) return;
 
     sending.current = next.id;
-    update(next.id, { state: "sending", sentBytes: 0 });
+    update(next.id, { state: "sending", ...NOT_SENT });
     coAdminApi
       .upload(next.hostId, next.id, next.archive.path, next.packageName.trim())
       .then((staged) => ({ state: "done" as const, staged }))
@@ -83,7 +99,11 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
         const { kind, message } = problemOf(error);
         return kind === "cancelled"
           ? { state: "cancelled" as const }
-          : { state: "failed" as const, problem: message };
+          : {
+              state: "failed" as const,
+              problem: message,
+              endUnknown: kind === "noAnswer",
+            };
       })
       .then((result) => {
         // Before the update, whose render looks for the next one to send.
@@ -125,8 +145,7 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
       choose,
       rename: (id: string, packageName: string) => update(id, { packageName }),
       start,
-      retry: (id: string) =>
-        update(id, { state: "waiting", sentBytes: 0, problem: undefined }),
+      retry: (id: string) => update(id, { state: "waiting", ...NOT_SENT }),
       cancel: (id: string) => {
         if (sending.current === id) {
           void coAdminApi.cancelUpload(id);
@@ -136,6 +155,13 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
       },
       dismiss: (id: string) =>
         setUploads((current) => current.filter((upload) => upload.id !== id)),
+      abandon: (hostId: string) => {
+        const current = uploads.find(({ id }) => id === sending.current);
+        if (current?.hostId === hostId) {
+          void coAdminApi.cancelUpload(current.id);
+        }
+        setUploads((all) => all.filter((upload) => upload.hostId !== hostId));
+      },
     }),
     [uploads, choose, start, update],
   );
@@ -157,5 +183,5 @@ export function useCoAdminUploads(hostId: string) {
     () => context.uploads.filter((upload) => upload.hostId === hostId),
     [context.uploads, hostId],
   );
-  return { ...context, uploads };
+  return { ...context, uploads, abandon: () => context.abandon(hostId) };
 }

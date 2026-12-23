@@ -2,7 +2,6 @@
 //! here a saved host's id becomes the client that carries its token, and a
 //! refusal gets the words the page shows.
 
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use lerevar_core::admin::StagedPackage;
@@ -123,18 +122,20 @@ pub async fn set_co_admin_download_page(
 
 /// Lets the co-admin choose mod archives. An empty list means they chose none.
 #[tauri::command]
-pub async fn pick_co_admin_archives() -> Vec<ChosenArchive> {
+pub async fn pick_co_admin_archives(
+    uploads: State<'_, AdminUploads>,
+) -> Answer<Vec<ChosenArchive>> {
     let chosen = rfd::AsyncFileDialog::new()
         .set_title("Select mod archives to upload")
         .add_filter("Mod archives", &["zip", "tar.gz", "tgz"])
         .add_filter("All files", &["*"])
         .pick_files()
         .await;
-    chosen
+    Ok(chosen
         .unwrap_or_default()
         .iter()
-        .map(|file| ChosenArchive::inspect(file.path()))
-        .collect()
+        .map(|file| uploads.choose(file.path()))
+        .collect())
 }
 
 #[tauri::command]
@@ -144,15 +145,14 @@ pub async fn upload_co_admin_archive(
     uploads: State<'_, AdminUploads>,
     host_id: String,
     upload_id: String,
-    path: PathBuf,
+    path: String,
     package_name: String,
 ) -> Answer<StagedPackage> {
     let client = hosts.client(&host_id)?;
     let sink = Arc::new(TauriEventSink::new(app));
-    let archive: &Path = &path;
     explained(
         uploads
-            .upload(&client, sink, &upload_id, archive, &package_name)
+            .upload(&client, sink, &upload_id, &path, &package_name)
             .await,
     )
 }

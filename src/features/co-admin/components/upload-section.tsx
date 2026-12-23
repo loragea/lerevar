@@ -20,22 +20,24 @@ const sameName = (a: string, b: string) =>
 export function UploadSection({
   hostId,
   server,
-  onStaged,
+  onNews,
 }: {
   hostId: string;
   server: ManagedServer;
-  /** The host has staged another upload. */
-  onStaged: () => void;
+  /** The host has staged another upload, or may have. */
+  onNews: () => void;
 }) {
   const { uploads, choose, start, rename, retry, cancel, dismiss } =
     useCoAdminUploads(hostId);
 
-  const done = uploads.filter((upload) => upload.state === "done").length;
-  const doneBefore = useRef(done);
+  const arrived = uploads.filter(
+    ({ state, endUnknown }) => state === "done" || endUnknown,
+  ).length;
+  const arrivedBefore = useRef(arrived);
   useEffect(() => {
-    if (done > doneBefore.current) onStaged();
-    doneBefore.current = done;
-  }, [done, onStaged]);
+    if (arrived > arrivedBefore.current) onNews();
+    arrivedBefore.current = arrived;
+  }, [arrived, onNews]);
 
   // What the host said about an upload is true until it is applied, thrown away
   // or replaced, which another co-admin may do.
@@ -161,9 +163,11 @@ function UploadRow({
           </Button>
         ) : null}
         {active ? (
-          <Button size="sm" variant="outline" onClick={onCancel}>
-            Cancel
-          </Button>
+          upload.allSent ? null : (
+            <Button size="sm" variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+          )
         ) : (
           <Button
             size="icon-sm"
@@ -222,7 +226,7 @@ function UploadRow({
 function Sending({ upload }: { upload: CoAdminUpload }) {
   const total = upload.archive.sizeBytes;
   const percent = total > 0 ? (upload.sentBytes / total) * 100 : 0;
-  if (percent >= 100) {
+  if (upload.allSent) {
     return (
       <p className={`${NOTE} flex items-center gap-2 text-foreground/75`}>
         <Loader2 className="size-4 animate-spin" />

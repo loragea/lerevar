@@ -3,8 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -40,7 +39,7 @@ pub struct ChosenArchive {
 }
 
 impl ChosenArchive {
-    pub fn inspect(path: &Path) -> Self {
+    fn inspect(path: &Path) -> Self {
         let size = std::fs::metadata(path).map(|file| file.len());
         Self {
             path: path.to_string_lossy().into_owned(),
@@ -71,7 +70,8 @@ fn archive_problem(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// How far an upload is. Once everything is sent, the host unpacks it.
+/// How far an upload is. Once everything is sent the host unpacks it, and it can
+/// no longer be cancelled.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -81,48 +81,108 @@ pub struct AdminUploadProgress {
     pub total_bytes: u64,
 }
 
-/// The uploads under way, by the id their caller gave them.
+/// The archives somebody chose, and the uploads under way by the id their caller
+/// gave them.
 #[derive(Default)]
 pub struct AdminUploads {
-    under_way: Mutex<HashMap<String, CancellationToken>>,
+    chosen: Mutex<HashMap<String, PathBuf>>,
+    under_way: Mutex<HashMap<String, Arc<Upload>>>,
+}
+
+#[derive(Default)]
+struct Upload {
+    stage: Mutex<Stage>,
+    cancelled: CancellationToken,
+}
+
+/// The host stages an archive that arrives whole, whatever becomes of its
+/// sender. So an upload can be called off for as long as a piece of it is still
+/// here, and not after that.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Stage {
+    #[default]
+    Sending,
+    AllSent,
+    Cancelled,
+}
+
+impl Upload {
+    fn stage(&self) -> Stage {
+        *locked(&self.stage)
+    }
+
+    /// Goes on from [`Stage::Sending`], and says where it is then.
+    fn go_to(&self, next: Stage) -> Stage {
+        let mut stage = locked(&self.stage);
+        if *stage == Stage::Sending {
+            *stage = next;
+        }
+        *stage
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl AdminUploads {
-    fn under_way(&self) -> std::sync::MutexGuard<'_, HashMap<String, CancellationToken>> {
-        self.under_way
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// Notes that somebody chose this file. No other is sent, so that whoever
+    /// can name a path cannot have any file of this computer uploaded.
+    pub fn choose(&self, path: &Path) -> ChosenArchive {
+        let archive = ChosenArchive::inspect(path);
+        locked(&self.chosen).insert(archive.path.clone(), path.to_path_buf());
+        archive
     }
 
-    /// Breaks an upload off. The host keeps nothing of it.
+    /// Breaks an upload off, of which the host then keeps nothing. Once all of
+    /// it is sent this does nothing, and the upload ends as it would have.
     pub fn cancel(&self, upload_id: &str) {
-        if let Some(upload) = self.under_way().get(upload_id) {
-            upload.cancel();
+        let upload = locked(&self.under_way).get(upload_id).cloned();
+        if let Some(upload) = upload {
+            if upload.go_to(Stage::Cancelled) == Stage::Cancelled {
+                upload.cancelled.cancel();
+            }
         }
     }
 
-    /// Sends `archive` to be staged as `package_name`, and returns what the
-    /// host made of it.
+    /// Sends the archive that was chosen as `path` ([`ChosenArchive::path`]) to
+    /// be staged as `package_name`, and returns what the host made of it.
+    ///
+    /// Only [`AdminProblemKind::NoAnswer`] leaves open whether it is staged.
     pub async fn upload(
         &self,
         client: &AdminClient,
         sink: Arc<dyn EventSink>,
         upload_id: &str,
-        archive: &Path,
+        path: &str,
         package_name: &str,
     ) -> Result<StagedPackage, AdminProblem> {
-        let cancelled = CancellationToken::new();
-        self.under_way()
-            .insert(upload_id.to_string(), cancelled.clone());
+        let archive = locked(&self.chosen).get(path).cloned();
+        let archive = archive.ok_or_else(|| {
+            AdminProblem::local("This file was not chosen for an upload. Choose it again.")
+        })?;
+        let upload = Arc::new(Upload::default());
+        locked(&self.under_way).insert(upload_id.to_string(), upload.clone());
         let result = tokio::select! {
-            result = send(client, sink, upload_id, archive, package_name) => result,
-            () = cancelled.cancelled() => Err(AdminProblem::new(
+            result = send(client, sink, upload_id, &upload, &archive, package_name) => result,
+            () = upload.cancelled.cancelled() => Err(AdminProblem::new(
                 AdminProblemKind::Cancelled,
                 "The upload was cancelled.",
             )),
         };
-        self.under_way().remove(upload_id);
-        result
+        locked(&self.under_way).remove(upload_id);
+        result.map_err(|problem| match (upload.stage(), problem.kind) {
+            (Stage::Cancelled, _) => {
+                AdminProblem::new(AdminProblemKind::Cancelled, "The upload was cancelled.")
+            }
+            // The host has not got the whole of it, so it has staged nothing.
+            (Stage::Sending, AdminProblemKind::NoAnswer) => {
+                AdminProblem::new(AdminProblemKind::Unreachable, problem.message)
+            }
+            _ => problem,
+        })
     }
 }
 
@@ -130,30 +190,32 @@ async fn send(
     client: &AdminClient,
     sink: Arc<dyn EventSink>,
     upload_id: &str,
+    upload: &Arc<Upload>,
     archive: &Path,
     package_name: &str,
 ) -> Result<StagedPackage, AdminProblem> {
     let name = validate_staged_package_name(package_name).map_err(AdminProblem::local)?;
-    let archive: PathBuf = archive.to_path_buf();
-    archive_problem(&archive)
+    archive_problem(archive)
         .map_err(|reason| AdminProblem::local(format!("{}: {reason}", archive.display())))?;
-    let total_bytes = std::fs::metadata(&archive).map_or(0, |file| file.len());
 
     // A token that is not accepted is found out before gigabytes are sent.
     let _: AdminStatus = client.get("/admin/status").await?.into_success()?.parse()?;
 
-    let progress = Progress {
+    let mut progress = Progress {
         sink,
         upload_id: upload_id.to_string(),
-        total_bytes,
-        sent_bytes: AtomicU64::new(0),
-        told_at: Mutex::new(None),
+        told_at: None,
     };
-    progress.add(0);
+    let upload = upload.clone();
+    let on_piece = move |sent: u64, total: u64| {
+        if sent >= total && upload.go_to(Stage::AllSent) == Stage::Cancelled {
+            return Err(std::io::Error::other("cancelled"));
+        }
+        progress.tell(sent, total);
+        Ok(())
+    };
     client
-        .put_file(&format!("/admin/packages/{name}"), &archive, move |size| {
-            progress.add(size)
-        })
+        .put_file(&format!("/admin/packages/{name}"), archive, on_piece)
         .await?
         .into_success()?
         .parse()
@@ -162,29 +224,25 @@ async fn send(
 struct Progress {
     sink: Arc<dyn EventSink>,
     upload_id: String,
-    total_bytes: u64,
-    sent_bytes: AtomicU64,
-    told_at: Mutex<Option<Instant>>,
+    told_at: Option<Instant>,
 }
 
 impl Progress {
-    fn add(&self, size: u64) {
-        let sent_bytes = self.sent_bytes.fetch_add(size, Ordering::Relaxed) + size;
-        let Ok(mut told_at) = self.told_at.lock() else {
-            return;
-        };
-        let recently = told_at.is_some_and(|at| at.elapsed() < PROGRESS_INTERVAL);
-        if recently && sent_bytes < self.total_bytes {
+    fn tell(&mut self, sent_bytes: u64, total_bytes: u64) {
+        let recently = self
+            .told_at
+            .is_some_and(|at| at.elapsed() < PROGRESS_INTERVAL);
+        if recently && sent_bytes < total_bytes {
             return;
         }
-        *told_at = Some(Instant::now());
+        self.told_at = Some(Instant::now());
         emit_event(
             &*self.sink,
             ADMIN_UPLOAD_EVENT,
             &AdminUploadProgress {
                 upload_id: self.upload_id.clone(),
                 sent_bytes,
-                total_bytes: self.total_bytes,
+                total_bytes,
             },
         );
     }

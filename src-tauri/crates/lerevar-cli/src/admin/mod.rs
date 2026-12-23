@@ -86,7 +86,7 @@ pub async fn run(
                     .map_err(|reason| format!("{reason} Pass --name."))?,
             };
             let response = client
-                .put_file(&format!("/admin/packages/{name}"), archive, |_| {})
+                .put_file(&format!("/admin/packages/{name}"), archive, |_, _| Ok(()))
                 .await?
                 .into_success()?;
             if options.json {

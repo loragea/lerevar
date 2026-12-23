@@ -22,7 +22,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use futures_util::TryStreamExt as _;
+use futures_util::StreamExt as _;
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 
@@ -209,21 +209,27 @@ impl AdminClient {
     }
 
     /// `PUT` with a file as the body, streamed off disk: a mod archive can be
-    /// gigabytes, and nothing here should hold one in memory. `on_sent` is told
-    /// the size of each piece as it goes out.
+    /// gigabytes, and nothing here should hold one in memory. `on_piece` is told
+    /// how much will be out with the next piece, and how much there is. If it
+    /// fails, that piece is not sent and the request ends there.
     pub async fn put_file(
         &self,
         path: &str,
         file: &Path,
-        on_sent: impl Fn(u64) + Send + Sync + 'static,
+        mut on_piece: impl FnMut(u64, u64) -> std::io::Result<()> + Send + 'static,
     ) -> Result<Response, AdminProblem> {
         let unreadable = |error: std::io::Error| {
             AdminProblem::local(format!("Failed to read {}: {error}", file.display()))
         };
         let handle = tokio::fs::File::open(file).await.map_err(unreadable)?;
         let length = handle.metadata().await.map_err(unreadable)?.len();
-        let pieces = tokio_util::io::ReaderStream::with_capacity(handle, 64 * 1024)
-            .inspect_ok(move |piece| on_sent(piece.len() as u64));
+        let mut sent = 0;
+        let pieces =
+            tokio_util::io::ReaderStream::with_capacity(handle, 64 * 1024).map(move |piece| {
+                let piece = piece?;
+                sent += piece.len() as u64;
+                on_piece(sent, length).map(|()| piece)
+            });
 
         self.send(
             self.http
