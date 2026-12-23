@@ -10,7 +10,6 @@ use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt;
 use tokio::task::JoinSet;
 
-use crate::held_open::held_open_hint;
 use crate::instance_data::{package_abs_path, LerevarManifest, ManifestFileEntry};
 use crate::reporter::EventSink;
 use crate::sync_auth::SYNC_PASSWORD_HEADER;
@@ -324,10 +323,9 @@ async fn download_one_file(
         return Err(err);
     }
 
-    fs::rename(&temp_path, &job.dest).await.map_err(|e| {
-        let hint = held_open_hint(&e);
-        format!("Failed to finalize {}: {e}.{hint}", job.dest.display())
-    })?;
+    fs::rename(&temp_path, &job.dest)
+        .await
+        .map_err(|e| format!("Failed to finalize {}: {e}", job.dest.to_string_lossy()))?;
 
     state.mark_verified(&job.package_id, entry, &entry.checksum)?;
 

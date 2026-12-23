@@ -4,7 +4,6 @@ use std::path::Path;
 use super::paths::package_abs_path;
 use super::scan::should_skip_package_dir;
 use super::types::LerevarManifest;
-use crate::held_open::held_open_hint;
 
 /// Remove package directories and files on disk that are not listed in the manifest.
 pub fn prune_local_against_manifest(
@@ -41,11 +40,7 @@ fn prune_orphan_package_dirs(data_dir: &Path, manifest: &LerevarManifest) -> Res
 
         if !manifest_dirs.contains(name.as_str()) {
             std::fs::remove_dir_all(&path).map_err(|e| {
-                let hint = held_open_hint(&e);
-                format!(
-                    "Failed to remove orphaned package {}: {e}.{hint}",
-                    path.display()
-                )
+                format!("Failed to remove orphaned package {}: {e}", path.display())
             })?;
         }
     }
@@ -102,10 +97,8 @@ fn prune_files_recursive(
         let rel_str = normalize_rel_path(&rel.to_string_lossy());
 
         if !allowed.contains(&rel_str) {
-            std::fs::remove_file(&path).map_err(|e| {
-                let hint = held_open_hint(&e);
-                format!("Failed to remove stale file {}: {e}.{hint}", path.display())
-            })?;
+            std::fs::remove_file(&path)
+                .map_err(|e| format!("Failed to remove stale file {}: {e}", path.display()))?;
         }
     }
 

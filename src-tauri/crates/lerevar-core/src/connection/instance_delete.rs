@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crate::data::{InstanceConfig, LerevarConfig};
-use crate::held_open::held_open_hint;
 use crate::instance_data::{find_instance_by_id, resolve_package_data_dir};
 use crate::process_manager::{ProcessManager, ProcessRole};
 use crate::reporter::{emit_event, EventSink};
@@ -58,9 +57,8 @@ fn delete_instance_files(instance: &InstanceConfig) -> Result<(), String> {
     if root.exists() {
         std::fs::remove_dir_all(root).map_err(|error| {
             format!(
-                "Failed to delete instance folder at {}: {error}.{}",
-                root.display(),
-                held_open_hint(&error)
+                "Failed to delete instance folder at {}: {error}",
+                root.display()
             )
         })?;
         return Ok(());
@@ -70,9 +68,8 @@ fn delete_instance_files(instance: &InstanceConfig) -> Result<(), String> {
     if data_dir.exists() {
         std::fs::remove_dir_all(&data_dir).map_err(|error| {
             format!(
-                "Failed to delete data directory at {}: {error}.{}",
-                data_dir.display(),
-                held_open_hint(&error)
+                "Failed to delete data directory at {}: {error}",
+                data_dir.display()
             )
         })?;
     }

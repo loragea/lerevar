@@ -21,7 +21,6 @@ pub mod config;
 pub mod connection;
 pub mod data;
 pub mod github_getters;
-pub mod held_open;
 pub mod instance_data;
 pub mod instance_settings;
 pub mod instance_setup;
