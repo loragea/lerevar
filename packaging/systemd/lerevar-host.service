@@ -12,7 +12,7 @@
 
 [Unit]
 Description=Lerevar headless TES3MP host
-Documentation=https://github.com/loragea/lerevar/blob/main/docs/headless-hosting.md
+Documentation=https://github.com/loragea/lerevar/blob/dev/docs/headless-hosting.md
 After=network-online.target
 Wants=network-online.target
 
