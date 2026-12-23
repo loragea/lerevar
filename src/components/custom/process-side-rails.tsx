@@ -73,7 +73,7 @@ function ProcessSideRail({ role, side }: ProcessSideRailProps) {
         />
         <span
           className={cn(
-            "font-display text-[0.6rem] leading-none tracking-[0.18em] uppercase [writing-mode:vertical-rl]",
+            "font-display text-[0.6rem] leading-none tracking-[0.18em] uppercase whitespace-nowrap [writing-mode:vertical-rl]",
             active ? "text-foreground/85" : "text-foreground/45",
           )}
         >
