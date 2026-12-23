@@ -9,8 +9,10 @@ import { SyncProgressPanel } from "@/features/instances/components/sync-progress
 import { useInstanceSync } from "@/features/instances/hooks/use-instance-sync";
 import { HOST_ADDRESS_HELP } from "@/features/instances/schemas/host-address-schema";
 import {
+  hostConnectionSchema,
   newConnectionDefaultValues,
   newConnectionSchema,
+  type HostConnectionValues,
   type NewConnectionFormValues,
 } from "@/features/instances/schemas/new-connection-schema";
 import { useConfig } from "@/features/config/context/config-context-provider";
@@ -116,7 +118,7 @@ export function NewConnectionPage() {
    * needs. The backend may have reached a bare host only over HTTPS: the field
    * then shows (and the create stores) the address that answered.
    */
-  const contactHost = async (values: NewConnectionFormValues) => {
+  const contactHost = async (values: HostConnectionValues) => {
     const connection = {
       remoteHost: values.remoteHost,
       remoteSyncPort: values.remoteSyncPort,
@@ -145,10 +147,10 @@ export function NewConnectionPage() {
   };
 
   const testConnection = async () => {
-    const values = form.getValues();
-    const parsed = newConnectionSchema.safeParse(values);
+    // Only the address: the server's answer is what helps to choose a TES3MP.
+    const parsed = hostConnectionSchema.safeParse(form.getValues());
     if (!parsed.success) {
-      form.trigger();
+      void form.trigger(["remoteHost", "remoteSyncPort", "syncPassword"]);
       return;
     }
 
