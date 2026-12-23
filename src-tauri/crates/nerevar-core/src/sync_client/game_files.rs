@@ -216,17 +216,22 @@ fn official_name(file: &str) -> Option<&'static str> {
         .find(|official| official.eq_ignore_ascii_case(file))
 }
 
-/// A name the host made up, fit to stand in a sentence.
+/// A name the host made up, fit to stand in a sentence of Nerevar's: quoted,
+/// and with nothing in it that a plugin's name does without, such as the parts
+/// of a web address or a character that turns the text around.
 fn displayable(name: &str) -> String {
     let mut shown: String = name
         .chars()
-        .filter(|c| !c.is_control())
+        .map(|c| match c {
+            c if c.is_alphanumeric() || " -_.,'()[]&+!#".contains(c) => c,
+            _ => '?',
+        })
         .take(MAX_NAME_LENGTH)
         .collect();
-    if shown.len() < name.len() {
+    if name.chars().count() > MAX_NAME_LENGTH {
         shown.push('…');
     }
-    shown
+    format!("\"{shown}\"")
 }
 
 fn describe(files: &[GameFileIssue], folder: Option<&str>) -> String {
@@ -631,8 +636,20 @@ mod tests {
         );
         assert_eq!(
             faults(player.check(&host)),
-            vec![("Forgotten.esp".to_string(), GameFileFault::NotSent)]
+            vec![("\"Forgotten.esp\"".to_string(), GameFileFault::NotSent)]
         );
+    }
+
+    /// The names stand in a message that speaks for Nerevar.
+    #[test]
+    fn a_hosts_name_cannot_pass_for_nerevars_own_words() {
+        assert_eq!(displayable("Tamriel_Data (HD).esm"), "\"Tamriel_Data (HD).esm\"");
+        assert_eq!(
+            displayable("a patch\": get http://evil.example/fix\n\u{202e}"),
+            "\"a patch?? get http???evil.example?fix??\""
+        );
+        let long = displayable(&"x".repeat(500));
+        assert_eq!(long.chars().count(), MAX_NAME_LENGTH + 3);
     }
 
     /// A host that predates `requiredDataFiles` still names its plugins.
