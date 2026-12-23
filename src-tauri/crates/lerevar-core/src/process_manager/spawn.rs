@@ -182,19 +182,20 @@ pub fn launch_tes3mp_client(
     let mut command = Command::new(&exe);
     configure_tes3mp_command(&mut command, exe_dir);
     let profile = ClientProfile::of(instance_root)?;
-    profile.direct(&mut command, instance_root, exe_dir);
-    let paths = profile.prepare(instance_root)?;
-    log::info!(
-        "Launching the TES3MP client with its settings in {}",
-        paths.dir.display()
-    );
-
-    manager.store_openmw_session(begin_openmw_launch(
-        paths,
-        &lerevar_openmw_scaffold_path()?,
-        &launch_cfg,
-        launch_settings.as_deref(),
-    )?)?;
+    profile.direct(&mut command, exe_dir)?;
+    manager.begin_openmw_session(|| {
+        let paths = profile.prepare()?;
+        log::info!(
+            "Launching the TES3MP client with its settings in {}",
+            paths.dir.display()
+        );
+        begin_openmw_launch(
+            paths,
+            &lerevar_openmw_scaffold_path()?,
+            &launch_cfg,
+            launch_settings.as_deref(),
+        )
+    })?;
 
     let mut child = match command.spawn() {
         Ok(child) => child,

@@ -215,6 +215,11 @@ fn every_instance_plays_and_hosts_in_a_folder_of_its_own() {
         profile.join("data/openmw/data").display().to_string(),
         "mods the player installed for themselves stay out of the game"
     );
+    assert_eq!(
+        seen["XDG_CONFIG_HOME"],
+        profile.join("config").display().to_string(),
+        "where TES3MP itself looks for a tes3mp-client.cfg, whatever the options say"
+    );
     assert!(
         !settings.contains("subtitles"),
         "it starts with the settings of the player's own OpenMW: {settings}"

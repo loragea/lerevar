@@ -35,19 +35,27 @@ impl ProcessManager {
         }
     }
 
-    pub fn store_openmw_session(&self, session: OpenMwLaunchSession) -> Result<(), String> {
+    /// Runs `begin`, which puts the files of a session in place, unless the last session still
+    /// has to put its own back.
+    pub fn begin_openmw_session(
+        &self,
+        begin: impl FnOnce() -> Result<OpenMwLaunchSession, String>,
+    ) -> Result<(), String> {
         let mut guard = self
             .openmw_session
             .lock()
             .map_err(|_| "Process manager lock poisoned".to_string())?;
         if guard.is_some() {
-            return Err("Another TES3MP launch is still under way".to_string());
+            return Err(
+                "The last TES3MP session has not ended yet. Close the game, or try again in a moment."
+                    .to_string(),
+            );
         }
-        *guard = Some(session);
+        *guard = Some(begin()?);
         Ok(())
     }
 
-    /// Puts the client on record with the stored session, for a Lerevar that comes after this
+    /// Puts the client on record with the session, for a Lerevar that comes after this
     /// one while the client still runs.
     pub fn client_started(&self, pid: u32) {
         let Ok(mut guard) = self.openmw_session.lock() else {
@@ -640,7 +648,9 @@ mod tests {
         let (session, dir, players_own) =
             crate::openmw_ini_importer::begun_session("stopped-client");
         let manager = ProcessManager::new();
-        manager.store_openmw_session(session).unwrap();
+        manager.begin_openmw_session(|| Ok(session)).unwrap();
+        let refused = manager.begin_openmw_session(|| panic!("no file is touched"));
+        assert!(refused.is_err());
         let client = Command::new(if cfg!(windows) { "ping" } else { "sleep" })
             .args(if cfg!(windows) {
                 &["-n", "60", "127.0.0.1"][..]

@@ -55,6 +55,11 @@ impl OpenMwPaths {
             dir,
         }
     }
+
+    /// Whether the server's settings are among the player's in `settings_active`.
+    pub(crate) fn has_session_on_record(&self) -> bool {
+        fs::metadata(&self.session).is_ok_and(|file| file.len() > 0)
+    }
 }
 
 pub struct OpenMwLaunchSession {
