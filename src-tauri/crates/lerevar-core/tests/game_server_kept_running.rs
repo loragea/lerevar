@@ -9,6 +9,7 @@
 use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -577,4 +578,48 @@ async fn a_poisoned_lock_does_not_leave_the_server_running() {
     assert_eq!(host.servers_alive(), 1);
     host.stop_for_good().await;
     until("the server is gone", || host.servers_alive() == 0).await;
+}
+
+/// The apply is done with the files while a server is being started, which has
+/// read the old list and a new password.
+#[tokio::test]
+async fn an_apply_waits_for_a_start() {
+    let host = Host::new(
+        "apply",
+        Pauses {
+            port: NEVER,
+            ..pauses()
+        },
+    );
+    host.keep_running();
+    host.until_up(1).await;
+    let token = add_admin(&host.data_dir(), "ada", ROLE_ADMIN)
+        .unwrap()
+        .token;
+    let listener = try_bind(0).await.unwrap();
+    let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let server = tokio::spawn(serve(listener, host.ctx.clone()));
+
+    let port = host.take_the_port();
+    let ctx = host.ctx.clone();
+    let asked = tokio::task::spawn_blocking(move || restart(&ctx));
+    until("the old server is gone", || host.servers_alive() == 0).await;
+    host.set_password("marlin");
+
+    let before = host.manifest().generated_at;
+    let apply = reqwest::Client::new().post(format!("{address}/admin/apply"));
+    let apply = tokio::spawn(apply.bearer_auth(token).send());
+    until("the apply has built its manifest", || {
+        load_manifest(&host.data_dir()).is_ok_and(|manifest| manifest.generated_at != before)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!apply.is_finished());
+
+    drop(port);
+    asked.await.unwrap().unwrap();
+    assert_eq!(apply.await.unwrap().unwrap().status(), 200);
+    assert_eq!(host.sync_password().as_deref(), Some("marlin"));
+    assert!(host.ctx.tes3mp_plugin_list_stale.load(Ordering::Relaxed));
+    server.abort();
 }
