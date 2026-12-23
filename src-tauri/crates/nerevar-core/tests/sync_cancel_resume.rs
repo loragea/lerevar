@@ -442,6 +442,15 @@ async fn cancel_mid_flight_yields_cancelled_outcome() {
                     dest.display()
                 );
             }
+            assert!(
+                !dest.with_file_name(format!(
+                    "{}.nerevar-part",
+                    dest.file_name().unwrap().to_string_lossy()
+                ))
+                .exists(),
+                "a worker had not finished with {} when the cancelled run returned",
+                dest.display()
+            );
             // Whether or not it is in sync-state, anything at a manifest destination must
             // be whole: the engine downloads into `.nerevar-part` and renames only after
             // verifying, so a cancel can never publish a torn file.
@@ -462,6 +471,27 @@ async fn cancel_mid_flight_yields_cancelled_outcome() {
         .expect("server must still be serving after a cancelled download");
     assert_eq!(summary.package_count as usize, PACKAGES);
 
+    harness.teardown();
+}
+
+/// DECIDES: a cancel takes effect while the host has stopped answering.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancel_does_not_wait_for_a_silent_host() {
+    let harness = Harness::start("silent").await;
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = silent.local_addr().unwrap().port();
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_soon = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        cancel_soon.store(true, Ordering::SeqCst);
+    });
+    let sink = Arc::new(CollectingEventSink::default());
+    let outcome = harness.run_engine_on_port(sink, cancel, false, port).await;
+
+    assert!(matches!(outcome, DownloadOutcome::Cancelled { .. }));
+    drop(silent);
     harness.teardown();
 }
 
