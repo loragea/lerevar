@@ -23,7 +23,7 @@ use ts_rs::TS;
 use crate::data::InstanceConfig;
 
 use super::fetch::{fetch_manifest_summary, probe_ping, ProbeError};
-use super::host_address::{base_url, is_url_host};
+use super::host_address::{base_url, is_url_host, sync_port};
 use super::types::RemoteManifestSummary;
 
 /// How long a probe waits for a TCP (and TLS) connection before treating the
@@ -144,8 +144,9 @@ where
         Err(ProbeError::Other(message)) => Err(message),
         Err(ProbeError::Unreachable { cause, .. }) => Err(format!(
             "Failed to reach Nerevar server: could not connect to {first_base} ({first_cause}) or {fallback} ({cause}). \
-             Ensure Nerevar is running and the sync server is listening on port {port}. \
+             Ensure Nerevar is running and the sync server is listening on port {}. \
              If the host sits behind a reverse proxy, enter its full URL instead (https://…, with any port or path it uses).",
+            sync_port(host, port).unwrap_or(port),
         )),
     }
 }
