@@ -367,12 +367,33 @@ pub fn launch_tes3mp_server_requiring(
     Ok(())
 }
 
-/// Locate the TES3MP dedicated server executable under `tes3mp_dir`, using
-/// the same name/preference rules as `launch_tes3mp_server`. Read-only
-/// lookup for callers that need existence without launching (the headless
-/// `lerevar-host` daemon's `--check`).
-pub fn find_tes3mp_server_exe(tes3mp_dir: &Path) -> Option<PathBuf> {
-    find_executable(tes3mp_dir, SERVER_EXE_NAMES, 5)
+/// The program that `launch_tes3mp_server` would run under `tes3mp_dir`, or why
+/// there is none to run, for the headless `lerevar-host`.
+pub fn find_tes3mp_server_exe(tes3mp_dir: &Path) -> Result<PathBuf, String> {
+    let exe = find_executable(tes3mp_dir, SERVER_EXE_NAMES, 5).ok_or_else(|| {
+        format!(
+            "Could not find a TES3MP server program under {}. Put a TES3MP release there.",
+            tes3mp_dir.display()
+        )
+    })?;
+    #[cfg(unix)]
+    if !may_be_run(&exe) {
+        return Err(format!(
+            "{} may not be run by this user; `chmod +x` allows it.",
+            exe.display()
+        ));
+    }
+    Ok(exe)
+}
+
+#[cfg(unix)]
+fn may_be_run(program: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(program.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a NUL-terminated string that outlives the call.
+    unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
 }
 
 pub fn stop_tes3mp_process(

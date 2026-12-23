@@ -435,8 +435,8 @@ it — a fast restart, at the price of possibly serving a stale mod list, which
 the daemon warns about when the load order is newer than the manifest.
 
 Exit codes: `0` asked to stop, `1` startup or config failure. A bad config or
-certificate, a missing load order, a server without a password and a missing
-TES3MP server program all end the daemon at its start. A game server that dies or
+certificate, a missing load order, a server without a password and a TES3MP server
+program that is missing or not executable all end the daemon at its start. A game server that dies or
 does not start does not.
 
 ### When the game server goes down

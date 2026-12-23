@@ -236,3 +236,21 @@ fn a_host_without_a_game_server_program_ends_with_an_error() {
     assert_eq!(daemon.ended(), Some(1));
     until("the reason is logged", || daemon.logged("--sync-only") == 1);
 }
+
+/// It was copied to the host in a way that dropped the permission.
+#[test]
+fn a_game_server_program_that_may_not_be_run_ends_the_daemon_too() {
+    let root = instance("not-executable", free_udp_port(), false);
+    std::fs::write(root.join("instance/tes3mp/tes3mp-server"), STAND_IN).unwrap();
+    let checked = command(&root, free_tcp_port())
+        .arg("--check")
+        .stdout(Stdio::piped())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&checked.stdout).into_owned();
+    assert!(said.contains("chmod +x"), "{said}");
+
+    let mut daemon = Daemon::hosting(root);
+    assert_eq!(daemon.ended(), Some(1));
+    until("the reason is logged", || daemon.logged("chmod +x") == 1);
+}

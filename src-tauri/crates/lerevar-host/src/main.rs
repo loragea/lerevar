@@ -82,15 +82,11 @@ async fn run(cli: Cli) -> Result<i32, String> {
     let sync_password = check::server_password(&resolved, &instance_root)?;
 
     // A game server that does not start is tried again, but a program that is
-    // not there is a mistake in the setup. Trying on would leave the unit
-    // looking healthy with nothing to play on.
-    let tes3mp_dir = instance_tes3mp_dir(&instance_root);
-    if !cli.sync_only && find_tes3mp_server_exe(&tes3mp_dir).is_none() {
-        return Err(format!(
-            "Could not find a TES3MP server program under {}. Put a TES3MP release there, or \
-             host the mods alone with --sync-only.",
-            tes3mp_dir.display()
-        ));
+    // not there or may not be run is a mistake in the setup. Trying on would
+    // leave the unit looking healthy with nothing to play on.
+    if !cli.sync_only {
+        find_tes3mp_server_exe(&instance_tes3mp_dir(&instance_root))
+            .map_err(|error| format!("{error} To host the mods alone, use --sync-only."))?;
     }
 
     // Rebuild the manifest before hosting, exactly like the GUI's

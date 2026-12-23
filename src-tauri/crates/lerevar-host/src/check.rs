@@ -6,6 +6,7 @@ use lerevar_core::instance_data::{
     resolve_package_data_dir,
 };
 use lerevar_core::instance_setup::{instance_tes3mp_dir, password_to_host_with};
+use lerevar_core::process_manager::find_tes3mp_server_exe;
 use lerevar_core::runtime::{
     inspect, load_download_page, normalize_runtime_hint, server_build, RuntimeHint, RuntimeSource,
 };
@@ -56,9 +57,11 @@ pub fn run_check(
                 info.version_display(),
                 tes3mp_dir.display()
             );
-            match &info.server_exe {
-                Some(path) => println!("  tes3mp server:  found ({})", path.display()),
-                None => println!("  tes3mp server:  not found under {}", tes3mp_dir.display()),
+            match find_tes3mp_server_exe(&tes3mp_dir) {
+                Ok(path) => println!("  tes3mp server:  found ({})", path.display()),
+                Err(error) => {
+                    println!("  tes3mp server:  UNUSABLE, only --sync-only would run ({error})")
+                }
             }
             println!("  tes3mp build:   {}", announced_build(&tes3mp_dir));
             let missing = info.missing_required();
