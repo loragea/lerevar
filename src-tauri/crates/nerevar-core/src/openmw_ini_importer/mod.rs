@@ -12,6 +12,8 @@ pub use global_cfg::{
     restore_interrupted_openmw_launch, setup_nerevar_openmw_scaffold, validate_nerevar_openmw_scaffold, GlobalOpenMwLaunchSession,
     OpenMwGlobalPaths, OPENMW_BACKUP_CFG, OPENMW_NEREVAR_CFG,
 };
+#[cfg(test)]
+pub(crate) use global_cfg::tests::begun_session;
 pub use content_files::{
     is_archive_file, is_openmw_content_file, is_package_plugin_path, is_record_plugin,
     RECORD_PLUGIN_EXTENSIONS,

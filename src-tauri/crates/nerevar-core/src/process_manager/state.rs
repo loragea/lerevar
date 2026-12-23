@@ -22,14 +22,16 @@ pub struct ManagedProcess {
 
 pub struct ProcessManager {
     processes: Mutex<HashMap<String, ManagedProcess>>,
-    global_openmw_session: Mutex<Option<GlobalOpenMwLaunchSession>>,
+    global_openmw_session: OpenMwSessionSlot,
 }
+
+type OpenMwSessionSlot = Arc<Mutex<Option<GlobalOpenMwLaunchSession>>>;
 
 impl ProcessManager {
     pub fn new() -> Self {
         Self {
             processes: Mutex::new(HashMap::new()),
-            global_openmw_session: Mutex::new(None),
+            global_openmw_session: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -62,18 +64,11 @@ impl ProcessManager {
     /// Puts the player's own OpenMW files back, unless the client still runs. They then stay
     /// on record for the next start of Nerevar.
     pub fn restore_global_openmw_session_if_any(&self) {
-        restore_openmw_session(self.take_global_openmw_session());
-    }
-
-    fn take_global_openmw_session(&self) -> Option<GlobalOpenMwLaunchSession> {
-        self.global_openmw_session
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take())
+        restore_openmw_session(&self.global_openmw_session);
     }
 
     /// Whether the player's OpenMW files are swapped for an instance's: from just before the
-    /// client starts until it is gone.
+    /// client starts until it is gone and they are back.
     pub fn has_global_openmw_session(&self) -> bool {
         self.global_openmw_session
             .lock()
@@ -184,7 +179,7 @@ impl ProcessManager {
         let instance_id = instance_id.to_string();
         let role_str = role.as_str().to_string();
         let session = match role {
-            ProcessRole::Client => self.take_global_openmw_session(),
+            ProcessRole::Client => Some(self.global_openmw_session.clone()),
             ProcessRole::Server => None,
         };
         stop_child_in_background(
@@ -350,8 +345,12 @@ impl ProcessManager {
     }
 }
 
-fn restore_openmw_session(session: Option<GlobalOpenMwLaunchSession>) {
-    let Some(session) = session else {
+fn restore_openmw_session(slot: &OpenMwSessionSlot) {
+    // Locked until the files are back, so that the app's window is not closed before.
+    let Ok(mut guard) = slot.lock() else {
+        return;
+    };
+    let Some(session) = guard.take() else {
         return;
     };
     if let Err(err) = crate::openmw_ini_importer::restore_global_openmw_launch(session) {
@@ -418,15 +417,17 @@ fn kill_and_reap(child_arc: &Arc<Mutex<Option<Child>>>) -> Option<Option<i32>> {
 /// The player's files go back after it, as the game may write them until it is gone.
 fn stop_child_in_background(
     child_arc: Arc<Mutex<Option<Child>>>,
-    session: Option<GlobalOpenMwLaunchSession>,
+    session: Option<OpenMwSessionSlot>,
     status_emit: Option<(Arc<dyn EventSink>, String, String)>,
 ) {
     thread::spawn(move || {
-        let exit_code = kill_and_reap(&child_arc);
-        restore_openmw_session(session);
-        let Some(exit_code) = exit_code else {
+        // With nothing left to kill, the exit watcher was first and does the rest.
+        let Some(exit_code) = kill_and_reap(&child_arc) else {
             return;
         };
+        if let Some(session) = session {
+            restore_openmw_session(&session);
+        }
 
         if let Some((sink, instance_id, role)) = status_emit {
             emit_event(
@@ -648,6 +649,32 @@ mod tests {
         // pinned here is that the watcher reaches that code at all, which is
         // precisely what the stolen-exit bug prevented.
         assert!(manager.global_openmw_session.lock().unwrap().is_none());
+    }
+
+    /// The app's window may close as soon as the session is over, and must not before.
+    #[test]
+    fn a_stopped_clients_session_is_over_when_the_players_files_are_back() {
+        let (session, dir, players_own) =
+            crate::openmw_ini_importer::begun_session("stopped-client");
+        let manager = ProcessManager::new();
+        manager.store_global_openmw_session(session).unwrap();
+        let client = Command::new(if cfg!(windows) { "ping" } else { "sleep" })
+            .args(if cfg!(windows) { &["-n", "60", "127.0.0.1"][..] } else { &["60"] })
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        manager.client_started(client.id());
+        manager.insert("inst", ProcessRole::Client, client).unwrap();
+
+        assert!(manager.stop(None, "inst", ProcessRole::Client).unwrap());
+        let start = Instant::now();
+        while manager.has_global_openmw_session() {
+            assert!(start.elapsed() < DEADLINE, "the session never ended");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(players_own(&dir));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

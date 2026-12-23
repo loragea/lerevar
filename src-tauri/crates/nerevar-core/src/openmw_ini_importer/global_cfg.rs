@@ -328,14 +328,19 @@ pub fn restore_interrupted_openmw_launch() -> Result<(), String> {
         return Ok(());
     }
     log::info!("TES3MP is still running from an earlier session; waiting for it to end");
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(2));
-        match restore_interrupted_launch_at(&paths) {
-            Ok(false) => continue,
-            Ok(true) => return,
-            Err(err) => {
-                log::error!("Could not put back the OpenMW config of the last session: {err}");
-                return;
+    std::thread::spawn(move || {
+        let mut last_error = String::new();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            match restore_interrupted_launch_at(&paths) {
+                Ok(false) => {}
+                Ok(true) => return,
+                // Something may hold a file for a moment as the game ends.
+                Err(err) if err == last_error => {}
+                Err(err) => {
+                    log::error!("Could not put back the OpenMW config of the last session: {err}");
+                    last_error = err;
+                }
             }
         }
     });
@@ -659,7 +664,7 @@ fn data_paths_equal(left: &str, right: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -730,6 +735,13 @@ mod tests {
         let settings = dir.join("launch.settings.cfg");
         fs::write(&settings, HOSTS_SETTINGS).unwrap();
         (paths, cfg, settings)
+    }
+
+    /// A session that has begun, its folder, and whether the player's own files are back.
+    pub(crate) fn begun_session(name: &str) -> (GlobalOpenMwLaunchSession, PathBuf, fn(&Path) -> bool) {
+        let (paths, cfg, settings) = player_and_instance(name);
+        let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
+        (session, paths.dir, |dir| text(&dir.join(OPENMW_CFG)) == PLAYERS_CFG)
     }
 
     /// Launches and lets the session go without its end, as a Nerevar that dies does: the
