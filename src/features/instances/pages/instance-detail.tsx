@@ -78,11 +78,13 @@ export function InstanceDetailPage() {
     );
   }
 
+  // Keyed, since going from one instance straight to another keeps this page:
+  // what was typed or found out about the first must not carry over.
   if (type === "owned") {
-    return <OwnedInstanceDetail instance={instance} />;
+    return <OwnedInstanceDetail key={instance.id} instance={instance} />;
   }
 
-  return <SyncedInstanceDetail instance={instance} />;
+  return <SyncedInstanceDetail key={instance.id} instance={instance} />;
 }
 
 function InstanceDetailShell({
