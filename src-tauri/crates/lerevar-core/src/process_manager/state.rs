@@ -278,9 +278,16 @@ impl ProcessManager {
         Ok(true)
     }
 
-    pub fn remove(&self, instance_id: &str, role: ProcessRole) {
+    /// Drops the entry of a process that is gone, unless another one was
+    /// launched under the same key since.
+    fn forget(&self, key: &str, gone: &Arc<Mutex<Option<Child>>>) {
         if let Ok(mut guard) = self.processes.lock() {
-            guard.remove(&Self::key(instance_id, role));
+            if guard
+                .get(key)
+                .is_some_and(|managed| Arc::ptr_eq(&managed.child, gone))
+            {
+                guard.remove(key);
+            }
         }
     }
 
@@ -569,7 +576,7 @@ pub fn spawn_exit_watcher(
             }
         };
 
-        manager.remove(&instance_id, role);
+        manager.forget(&ProcessManager::key(&instance_id, role), &child_arc);
         if role == ProcessRole::Client {
             manager.restore_openmw_session_if_any();
         }
@@ -724,6 +731,45 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// The watcher finds the first server gone, and before it has dropped the
+    /// entry the next one is in its place.
+    #[test]
+    fn the_watcher_of_a_dead_server_leaves_the_next_one_in_place() {
+        let sink = Arc::new(CollectingEventSink::default());
+        let manager = Arc::new(ProcessManager::new());
+        let first = manager
+            .insert("inst", ProcessRole::Server, short_lived_child())
+            .unwrap();
+        let mut processes = manager.processes.lock().unwrap();
+        spawn_exit_watcher(
+            sink.clone(),
+            manager.clone(),
+            "inst".to_string(),
+            ProcessRole::Server,
+            first.clone(),
+        );
+        let start = Instant::now();
+        while first.lock().unwrap().is_some() {
+            assert!(start.elapsed() < DEADLINE, "the exit was never seen");
+            thread::sleep(Duration::from_millis(5));
+        }
+        // The watcher now waits for the map.
+        processes.insert(
+            ProcessManager::key("inst", ProcessRole::Server),
+            ManagedProcess {
+                child: Arc::new(Mutex::new(Some(short_lived_child()))),
+                started_at: Utc::now(),
+            },
+        );
+        drop(processes);
+
+        assert_eq!(wait_for_events(&sink).len(), 1);
+        assert!(entry_present(&manager, "inst", ProcessRole::Server));
+        manager
+            .stop_blocking(None, "inst", ProcessRole::Server)
+            .unwrap();
     }
 
     /// The app's window may close as soon as the session is over, and must not before.
