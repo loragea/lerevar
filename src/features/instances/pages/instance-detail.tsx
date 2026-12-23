@@ -514,6 +514,16 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
         />
       ) : null}
 
+      <ClientPlayControls
+        instanceId={instance.id}
+        synced
+        syncBusy={syncBusy}
+        runtimeMismatch={sync.runtimeMismatch}
+        description="Checks the host for mod updates, syncs if needed, then connects to the TES3MP server."
+      />
+
+      <Separator className="bg-border/60" />
+
       <DetailSection
         title="Connection"
         description={
@@ -522,32 +532,22 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
             : "Manage your link to this Nerevar server."
         }
       >
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Button
-            variant="outline"
-            className={cn(
-              "h-10 w-full font-display text-base tracking-[0.15em] uppercase",
-              "border-accent/40 hover:border-accent/60 hover:bg-accent/5",
-            )}
-            disabled={syncBusy || client.running || client.launching}
-            onClick={() => void sync.startSync()}
-          >
-            {syncBusy ? (
-              <RefreshCw className="animate-spin" data-icon="inline-start" />
-            ) : (
-              <Network data-icon="inline-start" />
-            )}
-            {sync.resumeStatus?.canResume ? "Resume sync" : "Sync from host"}
-          </Button>
-          <Button
-            variant="secondary"
-            className="h-10 w-full"
-            disabled={syncBusy || client.running || client.launching}
-            onClick={() => void sync.cancelSync()}
-          >
-            Cancel sync
-          </Button>
-        </div>
+        <Button
+          variant="outline"
+          className={cn(
+            "h-10 w-full font-display text-base tracking-[0.15em] uppercase",
+            "border-accent/40 hover:border-accent/60 hover:bg-accent/5",
+          )}
+          disabled={syncBusy || client.running}
+          onClick={() => void sync.startSync()}
+        >
+          {syncBusy ? (
+            <RefreshCw className="animate-spin" data-icon="inline-start" />
+          ) : (
+            <Network data-icon="inline-start" />
+          )}
+          {sync.resumeStatus?.canResume ? "Resume sync" : "Sync from host"}
+        </Button>
       </DetailSection>
 
       <Separator className="bg-border/60" />
@@ -558,16 +558,6 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
       >
         <InstanceEditSection instanceId={instance.id} isSynced />
       </DetailSection>
-
-      <Separator className="bg-border/60" />
-
-      <ClientPlayControls
-        instanceId={instance.id}
-        synced
-        syncBusy={syncBusy}
-        runtimeMismatch={sync.runtimeMismatch}
-        description="Checks the host for mod updates, syncs if needed, then connects to the TES3MP server."
-      />
 
       <Separator className="bg-border/60" />
 
