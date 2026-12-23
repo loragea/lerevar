@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
 use crate::instance_data::{
@@ -201,6 +202,16 @@ pub fn save_pending(data_dir: &Path, pending: &PendingChanges) -> Result<(), Str
         .map_err(|error| format!("Failed to write {}: {error}", temp.display()))?;
     std::fs::rename(&temp, &path)
         .map_err(|error| format!("Failed to finalize {}: {error}", path.display()))
+}
+
+/// Names the state a co-admin's next change starts from: the load order on disk
+/// and everything staged. It differs as soon as either does, so a caller that
+/// says which one it read can be told that it is no longer there.
+pub fn staging_revision(current: &LoadOrder, pending: &PendingChanges) -> Result<String, String> {
+    let state = serde_json::to_vec(&(current, pending))
+        .map_err(|error| format!("Failed to serialize the pending change set: {error}"))?;
+    let digest = Sha256::digest(state);
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Deletes the whole staging directory: every staged tree, every half-written

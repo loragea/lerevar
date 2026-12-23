@@ -13,8 +13,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::admin::staging::{data_package_names, load_pending, StagedPackage};
-use crate::instance_data::{load_load_order, load_manifest};
+use crate::admin::staging::{data_package_names, load_pending, staging_revision, StagedPackage};
+use crate::instance_data::{load_load_order, load_manifest, LoadOrder};
 use crate::runtime::{advertised_download_page, DownloadPage};
 
 /// Counts from `load-order.json`.
@@ -80,6 +80,67 @@ pub struct AdminStatus {
     )]
     #[ts(as = "Option<String>")]
     pub tes3mp_download_page: Option<DownloadPage>,
+    /// The same as [`AdminLoadOrder::revision`], for a caller that reads both.
+    #[serde(default)]
+    pub revision: Option<String>,
+}
+
+/// What `GET /admin/load-order` serves: the order on disk, and the pending
+/// one if a `POST /admin/load-order` is waiting. The read half of the write
+/// route — an admin with no shell has nowhere else to get the document they
+/// are about to edit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminLoadOrder {
+    pub current: LoadOrder,
+    pub pending: Option<LoadOrder>,
+    /// Names the state this was read from ([`staging_revision`]). A change sent
+    /// with it in [`EXPECTED_REVISION_HEADER`] is refused once that state is
+    /// gone. `None` from a host older than the field.
+    #[serde(default)]
+    pub revision: Option<String>,
+    /// The plugins in the order the served manifest gives players, which the
+    /// host has sorted by what each one depends on. Empty from a host older
+    /// than the field, and before the first manifest.
+    #[serde(default)]
+    pub plugin_order: Vec<String>,
+}
+
+/// The body every staging write answers with: the whole pending set as
+/// `GET /admin/status` would report it, so a caller sees the result of its
+/// change without a second request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminPendingReply {
+    pub pending_changes: Option<AdminPendingChanges>,
+    /// [`AdminLoadOrder::revision`] after the change.
+    #[serde(default)]
+    pub revision: Option<String>,
+}
+
+/// Request header with the revision a change is based on. The host answers
+/// `412` and changes nothing when it holds another one by now. A request
+/// without the header is taken as it comes.
+pub const EXPECTED_REVISION_HEADER: &str = "X-Lerevar-Expected-Revision";
+
+/// The revision `data_dir` is at.
+pub fn current_revision(data_dir: &Path) -> Result<String, String> {
+    staging_revision(&load_load_order(data_dir)?, &load_pending(data_dir)?)
+}
+
+/// Reads what `GET /admin/load-order` serves.
+pub fn read_load_order(data_dir: &Path) -> Result<AdminLoadOrder, String> {
+    let current = load_load_order(data_dir)?;
+    let pending = load_pending(data_dir)?;
+    let revision = staging_revision(&current, &pending)?;
+    Ok(AdminLoadOrder {
+        current,
+        pending: pending.load_order,
+        revision: Some(revision),
+        plugin_order: load_manifest(data_dir)
+            .map(|manifest| manifest.resolved.content)
+            .unwrap_or_default(),
+    })
 }
 
 /// The staging area as `GET /admin/status` reports it.
@@ -143,6 +204,7 @@ pub fn build_admin_status(
         pending_changes: data_dir.and_then(pending_changes_for),
         tes3mp_plugin_list_stale,
         tes3mp_download_page: data_dir.and_then(advertised_download_page),
+        revision: data_dir.and_then(|dir| current_revision(dir).ok()),
     }
 }
 

@@ -533,6 +533,14 @@ curl -X POST -H "$A" -H 'Content-Type: application/json' \
      --data @proposed.json "$H/admin/load-order"
 ```
 
+**Two co-admins at once.** The order is posted whole, so a second one would
+undo the first. `GET /admin/load-order` therefore also answers with a
+`revision`, which names the order on disk and everything staged as they were
+then. Send it back in an `X-Lerevar-Expected-Revision` header with
+`POST /admin/load-order`, `/admin/discard` or `/admin/apply`, and the host
+answers `412` and changes nothing if somebody has changed them since. The app
+does this; without the header a request is taken as it comes.
+
 **Remove a package.** A staged upload is dropped outright; a package in `data/`
 is *marked*, and apply is what deletes it. `404` if it is neither.
 

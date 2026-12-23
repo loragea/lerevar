@@ -30,6 +30,10 @@
 //! every write route serializes on [`ServerContext::admin_write_lock`], which
 //! those two take without waiting so a second concurrent one is a `409` rather
 //! than a queue.
+//!
+//! **Two co-admins at once.** The load order is posted whole, and an apply or a
+//! discard takes whatever is staged. A caller that says which state it read
+//! ([`EXPECTED_REVISION_HEADER`]) gets a `412` when that state is gone.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -52,10 +56,10 @@ use crate::admin::staging::{
     validate_staged_package_name,
 };
 use crate::admin::{
-    build_admin_status, execute_apply, instance_name_for_rebuild, load_admins, pending_changes_for,
-    restart_tes3mp_server, role_grants, stage_uploaded_archive, AdminPendingChanges, ApplyPlan,
-    Capability, ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT,
-    ADMIN_RESTART_EVENT,
+    build_admin_status, current_revision, execute_apply, instance_name_for_rebuild, load_admins,
+    pending_changes_for, read_load_order, restart_tes3mp_server, role_grants,
+    stage_uploaded_archive, AdminPendingReply, ApplyPlan, Capability, ADMIN_APPLY_EVENT,
+    ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
 };
 use crate::instance_data::LoadOrder;
 use crate::instance_setup::password_to_host_with;
@@ -294,20 +298,32 @@ where
     }
 }
 
-/// The body every staging write answers with: the whole pending set as
-/// `GET /admin/status` would report it, so a caller sees the result of its
-/// change without a second request.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PendingChangesResponse {
-    pending_changes: Option<AdminPendingChanges>,
-}
-
 fn pending_response(data_dir: &Path) -> Response {
-    Json(PendingChangesResponse {
+    Json(AdminPendingReply {
         pending_changes: pending_changes_for(data_dir),
+        revision: current_revision(data_dir).ok(),
     })
     .into_response()
+}
+
+/// Refuses a change that its caller based on a state which is gone, so that
+/// two co-admins do not undo each other's work unseen. Call it with the write
+/// lock held. A caller that names no state is taken as it comes.
+fn refuse_outdated(headers: &HeaderMap, data_dir: &Path) -> Result<(), (StatusCode, String)> {
+    let Some(expected) = headers.get(EXPECTED_REVISION_HEADER) else {
+        return Ok(());
+    };
+    let revision =
+        current_revision(data_dir).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    if expected.as_bytes() == revision.as_bytes() {
+        return Ok(());
+    }
+    Err((
+        StatusCode::PRECONDITION_FAILED,
+        "The staged changes or the load order are not the ones you last read; somebody has \
+         changed them since. Nothing was done. Read them again first"
+            .to_string(),
+    ))
 }
 
 async fn authenticate(
@@ -598,17 +614,6 @@ async fn delete_package(
     }
 }
 
-/// What `GET /admin/load-order` serves: the order on disk, and the pending
-/// one if a `POST /admin/load-order` is waiting. The read half of the write
-/// route — an admin with no shell has nowhere else to get the document they
-/// are about to edit.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LoadOrderView {
-    current: LoadOrder,
-    pending: Option<LoadOrder>,
-}
-
 async fn get_load_order(State(ctx): State<Arc<ServerContext>>) -> Response {
     let hosted = match hosted_instance(&ctx) {
         Ok(hosted) => hosted,
@@ -616,12 +621,7 @@ async fn get_load_order(State(ctx): State<Arc<ServerContext>>) -> Response {
     };
 
     let data_dir = hosted.data_dir.clone();
-    match blocking(move || -> Result<LoadOrderView, AdminError> {
-        let (current, pending) = crate::admin::current_and_pending_load_order(&data_dir)?;
-        Ok(LoadOrderView { current, pending })
-    })
-    .await
-    {
+    match blocking(move || Ok(read_load_order(&data_dir)?)).await {
         Ok(view) => Json(view).into_response(),
         Err(error) => error.into_response(),
     }
@@ -635,6 +635,7 @@ async fn get_load_order(State(ctx): State<Arc<ServerContext>>) -> Response {
 /// apply. Nothing is written to `load-order.json` until apply.
 async fn set_load_order(
     State(ctx): State<Arc<ServerContext>>,
+    headers: HeaderMap,
     Json(load_order): Json<LoadOrder>,
 ) -> Response {
     let hosted = match hosted_instance(&ctx) {
@@ -643,6 +644,9 @@ async fn set_load_order(
     };
 
     let _guard = ctx.admin_write_lock.lock().await;
+    if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
+        return error_response(status, message);
+    }
 
     let data_dir = hosted.data_dir.clone();
     let stored = blocking(move || -> Result<(), AdminError> {
@@ -662,13 +666,16 @@ async fn set_load_order(
 }
 
 /// `POST /admin/discard` — throw the whole pending set away.
-async fn discard_pending(State(ctx): State<Arc<ServerContext>>) -> Response {
+async fn discard_pending(State(ctx): State<Arc<ServerContext>>, headers: HeaderMap) -> Response {
     let hosted = match hosted_instance(&ctx) {
         Ok(hosted) => hosted,
         Err((status, message)) => return error_response(status, message),
     };
 
     let _guard = ctx.admin_write_lock.lock().await;
+    if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
+        return error_response(status, message);
+    }
 
     let data_dir = hosted.data_dir.clone();
     match blocking(move || Ok(clear_staging(&data_dir)?)).await {
@@ -777,6 +784,7 @@ struct AdminApplyEvent {
 async fn apply(
     State(ctx): State<Arc<ServerContext>>,
     Extension(identity): Extension<AdminIdentity>,
+    headers: HeaderMap,
 ) -> Response {
     let Ok(_guard) = ctx.admin_write_lock.try_lock() else {
         return error_response(
@@ -789,6 +797,9 @@ async fn apply(
         Ok(hosted) => hosted,
         Err((status, message)) => return error_response(status, message),
     };
+    if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
+        return error_response(status, message);
+    }
     let runtime_hint = match hosting_runtime_hint(&ctx) {
         Ok(hint) => hint,
         Err((status, message)) => return error_response(status, message),
