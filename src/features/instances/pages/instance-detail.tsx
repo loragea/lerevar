@@ -516,20 +516,6 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
       <Separator className="bg-border/60" />
 
       <DetailSection
-        title="TES3MP"
-        description="The copy of TES3MP you play on this server with. Choosing another keeps the server's mods and your settings."
-      >
-        <ChooseRuntimeSection
-          instance={instance}
-          mismatch={sync.runtimeMismatch}
-          disabled={syncBusy || client.running}
-          onChosen={sync.setRuntimeMismatch}
-        />
-      </DetailSection>
-
-      <Separator className="bg-border/60" />
-
-      <DetailSection
         title="Connection"
         description={
           instance.remoteHost
@@ -553,6 +539,20 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
           )}
           {sync.resumeStatus?.canResume ? "Resume sync" : "Sync from host"}
         </Button>
+      </DetailSection>
+
+      <Separator className="bg-border/60" />
+
+      <DetailSection
+        title="TES3MP"
+        description="The copy of TES3MP you play on this server with. Choosing another keeps the server's mods and your settings."
+      >
+        <ChooseRuntimeSection
+          instance={instance}
+          mismatch={sync.runtimeMismatch}
+          disabled={syncBusy || client.running}
+          onChosen={sync.setRuntimeMismatch}
+        />
       </DetailSection>
 
       <Separator className="bg-border/60" />
