@@ -1,5 +1,7 @@
 import { Button } from "@/components/ui/button";
+import { useProcessStatus } from "@/features/instances/context/process-status-context";
 import { useSyncHostStatus } from "@/features/instances/hooks/use-sync-host-status";
+import { SYNC_PHASE_LABELS } from "@/lib/sync-progress";
 import { cn } from "@/lib/utils";
 import { Link } from "wouter";
 import { Loader2, Radio, Server, Square } from "lucide-react";
@@ -7,6 +9,7 @@ import { toast } from "sonner";
 
 export function SyncHostStatusBar() {
   const { status, loading, activeSync, stopHosting } = useSyncHostStatus();
+  const { resolveInstanceName } = useProcessStatus();
 
   if (loading && !status) {
     return (
@@ -68,8 +71,10 @@ export function SyncHostStatusBar() {
           <span className="flex min-w-0 items-center gap-1.5 text-accent">
             <Loader2 className="size-3 shrink-0 animate-spin" />
             <span className="truncate">
-              Syncing {activeSync.instanceId}
-              {activeSync.phase ? ` · ${activeSync.phase}` : ""}
+              Syncing{" "}
+              {resolveInstanceName(activeSync.instanceId) ??
+                activeSync.instanceId}{" "}
+              · {SYNC_PHASE_LABELS[activeSync.phase]}
             </span>
           </span>
         </>

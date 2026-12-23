@@ -1,5 +1,18 @@
 import type { SyncProgressEvent } from "@/types";
 
+export const SYNC_PHASE_LABELS: Record<SyncProgressEvent["phase"], string> = {
+  checkingUpdates: "Checking for updates",
+  verifyingExisting: "Verifying downloaded files",
+  fetchingManifest: "Fetching manifest",
+  downloading: "Downloading",
+  applyingLoadOrder: "Applying load order",
+  validating: "Verifying files",
+  writingLaunchCfg: "Writing launch config",
+  complete: "Complete",
+  cancelled: "Paused",
+  failed: "Failed",
+};
+
 export function syncOverallPercent(progress: SyncProgressEvent): number {
   if (progress.overallPercent > 0 || progress.phase === "complete") {
     return progress.phase === "complete"
