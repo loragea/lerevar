@@ -722,7 +722,8 @@ function JoinConnectStep({
             {confirming && screen.kind === "confirm" ? (
               <>
                 <p className="font-serif text-sm text-foreground/80">
-                  This server uses TES3MP {screen.tag}. Download it from{" "}
+                  This server uses TES3MP{" "}
+                  {screen.tag.replace(/^tes3mp-/, "")}. Download it from{" "}
                   {screen.repo} now ({formatByteSize(screen.sizeBytes)})?
                 </p>
                 <p className="font-mono text-xs break-all text-foreground/55">
