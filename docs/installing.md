@@ -108,6 +108,11 @@ is missing).
 Run `Nerevar_<version>_x64-setup.exe`. It installs for the current user, so it
 needs no administrator rights.
 
+The installer is not signed, so Windows stops it the first time with "Windows
+protected your PC". Check that you downloaded it from the
+[releases page](https://github.com/loragea/nerevar-rs/releases), then choose
+**More info** and **Run anyway**.
+
 `Nerevar_<version>_x64_en-US.msi` is the same application as an MSI, for
 deployment by policy. Do not use it for a normal install — the in-app updater
 only knows how to run the `-setup.exe`.
