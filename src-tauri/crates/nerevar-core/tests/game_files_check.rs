@@ -213,6 +213,30 @@ async fn a_player_without_an_expansion_is_told_before_anything_is_downloaded() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owner_who_switches_the_comparison_off_needs_no_new_manifest() {
+    let fixture = Fixture::start("not-compared").await;
+    let config_lua = fixture.root.join("host/tes3mp/server/scripts/config.lua");
+    let tribunal = fixture.game_folder().join("Tribunal.esm");
+    write_game(&fixture.game_folder());
+    write(&tribunal, "another edition");
+    let wrong = vec![("Tribunal.esm", GameFileFault::WrongEdition)];
+
+    let problem = fixture.check_before_joining().await.expect("compared");
+    assert_eq!(faults(&problem), wrong);
+
+    write(&config_lua, "config = {}\nconfig.enforceDataFiles = false\n");
+    assert_eq!(fixture.check_before_joining().await, None);
+    std::fs::remove_file(&tribunal).unwrap();
+    let problem = fixture.check_before_joining().await.expect("still needed");
+    assert_eq!(faults(&problem), vec![("Tribunal.esm", GameFileFault::Missing)]);
+
+    write(&tribunal, "another edition");
+    write(&config_lua, "config = {}\n");
+    let problem = fixture.check_before_joining().await.expect("compared again");
+    assert_eq!(faults(&problem), wrong);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_player_whose_files_change_later_is_told_at_the_next_sync() {
     let fixture = Fixture::start("later").await;
     write_game(&fixture.game_folder());

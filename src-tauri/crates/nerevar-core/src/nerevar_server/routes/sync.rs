@@ -13,6 +13,7 @@ use tokio_util::io::ReaderStream;
 
 use crate::instance_data::{load_manifest, manifest_path};
 use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
+use crate::instance_settings::enforces_data_files;
 use crate::nerevar_server::state::ServerContext;
 use crate::runtime::RuntimeHint;
 use crate::sync_auth::{sync_password_matches, SYNC_PASSWORD_HEADER};
@@ -224,7 +225,23 @@ async fn get_full_manifest(
 ) -> Result<Json<crate::instance_data::NerevarManifest>, (StatusCode, String)> {
     verify_sync_password(&state, &headers)?;
     let data_dir = hosting_data_dir(&state).await?;
-    let manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    let mut manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
+
+    // Clients stop a player whose files the server would refuse. A server that
+    // compares nothing refuses no edition, and an empty checksum list is how
+    // TES3MP says that any will do. Looked up for each player, so that the
+    // owner's change needs no new manifest.
+    let instance_root = state
+        .sync_host
+        .lock()
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Lock poisoned".to_string()))?
+        .hosting_instance_root
+        .clone();
+    if instance_root.is_some_and(|root| !enforces_data_files(&instance_tes3mp_dir(&root))) {
+        for entry in &mut manifest.required_data_files {
+            entry.checksums.clear();
+        }
+    }
     Ok(Json(manifest))
 }
 

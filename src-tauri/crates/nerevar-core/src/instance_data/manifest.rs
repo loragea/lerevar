@@ -19,7 +19,7 @@ use crate::instance_setup::{
     write_required_data_files,
 };
 use crate::instance_settings::{
-    apply_instance_settings_to_disk, enforces_data_files, load_instance_settings,
+    apply_instance_settings_to_disk, load_instance_settings,
 };
 
 struct PackageWorkItem {
@@ -68,19 +68,11 @@ pub fn build_manifest(
     let server_settings = read_tes3mp_server_settings(&instance_tes3mp_dir(instance_root))?;
     let instance_settings = load_instance_settings(data_dir)?;
     apply_instance_settings_to_disk(instance_root, data_dir, &instance_settings)?;
-    let mut required_data_files = build_required_data_files(&resolved, &instance_tes3mp_dir(instance_root))?;
+    let required_data_files = build_required_data_files(&resolved, &instance_tes3mp_dir(instance_root))?;
     write_required_data_files(
         &instance_tes3mp_dir(instance_root),
         &required_data_files,
     )?;
-    // Clients stop a player whose files the server would refuse. A server that
-    // compares nothing refuses no edition, and an empty checksum list is how
-    // TES3MP says that any will do.
-    if !enforces_data_files(&instance_tes3mp_dir(instance_root)) {
-        for entry in &mut required_data_files {
-            entry.checksums.clear();
-        }
-    }
 
     let mut enabled_entries: Vec<_> = load_order.entries.iter().filter(|e| e.enabled).collect();
     enabled_entries.sort_by_key(|e| e.priority);
@@ -374,49 +366,6 @@ mod tests {
             .content
             .iter()
             .any(|name| name.eq_ignore_ascii_case("bloodmoon.esm")));
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// Clients refuse to join with an edition the manifest does not accept, so
-    /// it may only name editions that the server itself insists on.
-    #[test]
-    fn checksums_are_only_sent_when_the_server_compares_them() {
-        let root = std::env::temp_dir().join(format!(
-            "nerevar-manifest-enforce-{}-{}",
-            std::process::id(),
-            uuid::Uuid::new_v4()
-        ));
-        let data_dir = root.join("data");
-        let tes3mp = root.join("tes3mp");
-        write(
-            &tes3mp.join("tes3mp-server-default.cfg"),
-            b"[General]\nport = 25565\npassword = \n",
-        );
-        std::fs::create_dir_all(tes3mp.join("server/data")).unwrap();
-        write(&root.join("game/Morrowind.esm"), b"made-up bytes");
-        let load_order = LoadOrder {
-            version: LOAD_ORDER_VERSION,
-            base_game_data: Some(root.join("game").display().to_string()),
-            content_order: None,
-            entries: Vec::new(),
-        };
-
-        for (config_lua, enforced) in [
-            ("config.enforceDataFiles = true\n", true),
-            ("config.enforceDataFiles = false\n", false),
-        ] {
-            write(
-                &tes3mp.join("server/scripts/config.lua"),
-                config_lua.as_bytes(),
-            );
-            let manifest =
-                build_manifest("id", "name", &root, &data_dir, &load_order, &mut None).unwrap();
-            let required = &manifest.required_data_files;
-            assert_eq!(required.len(), 1, "the file itself is needed either way");
-            assert_eq!(required[0].file, "Morrowind.esm");
-            assert_eq!(!required[0].checksums.is_empty(), enforced, "{config_lua}");
-        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

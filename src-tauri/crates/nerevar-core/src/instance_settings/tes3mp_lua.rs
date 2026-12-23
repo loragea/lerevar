@@ -71,7 +71,7 @@ fn data_files_enforced_in(config_lua: &str) -> bool {
         .filter_map(|line| {
             let code = line.split("--").next().unwrap_or_default();
             let (name, value) = code.split_once('=')?;
-            (name.trim() == "config.enforceDataFiles").then(|| value.trim() != "false")
+            (name.trim() == "config.enforceDataFiles").then(|| value.trim_matches(|c: char| c.is_whitespace() || c == ';') != "false")
         })
         .last()
         .unwrap_or(true)
@@ -155,6 +155,7 @@ mod tests {
         assert!(!data_files_enforced_in(
             "config.enforceDataFiles = false -- friends only\n"
         ));
+        assert!(!data_files_enforced_in("config.enforceDataFiles = false;\n"));
         assert!(
             data_files_enforced_in("-- config.enforceDataFiles = false\n"),
             "a commented-out line changes nothing"
