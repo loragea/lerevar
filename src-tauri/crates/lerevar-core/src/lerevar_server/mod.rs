@@ -101,7 +101,16 @@ mod tests {
         let mut child = child.stdout(Stdio::null()).spawn().unwrap();
 
         drop(listener);
-        let again = try_bind(port).await;
+        // Any program that another test starts holds the port too, for the
+        // moment before it is running. This child stays for a minute.
+        let mut again = try_bind(port).await;
+        for _ in 0..50 {
+            if again.is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            again = try_bind(port).await;
+        }
         let _ = child.kill();
         let _ = child.wait();
         again.unwrap();

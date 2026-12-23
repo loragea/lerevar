@@ -394,10 +394,13 @@ mod tests {
         port
     }
 
-    /// A loopback port nothing listens on.
-    async fn closed_port() -> u16 {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        listener.local_addr().unwrap().port()
+    /// A loopback port nothing listens on. The socket keeps it from being given
+    /// to another test, so hold on to it.
+    fn closed_port() -> (tokio::net::TcpSocket, u16) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        (socket, port)
     }
 
     /// The real ping, recording what was asked for. The HTTPS candidate is
@@ -420,8 +423,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_connection_falls_back_and_both_failing_names_both() {
-        let port = closed_port().await;
-        let stand_in = format!("http://127.0.0.1:{}", closed_port().await);
+        let (_held, port) = closed_port();
+        let (_also_held, stand_in_port) = closed_port();
+        let stand_in = format!("http://127.0.0.1:{stand_in_port}");
         let (calls, probe) = real_probe(port, stand_in);
         let err = resolve_host_with("127.0.0.1", port, probe)
             .await
@@ -439,7 +443,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_connection_falls_back_to_an_answering_https_address() {
-        let port = closed_port().await;
+        let (_held, port) = closed_port();
         let answering =
             serve(axum::Router::new().route("/ping", axum::routing::get(|| async { "pong" })))
                 .await;
