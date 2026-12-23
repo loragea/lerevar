@@ -20,3 +20,20 @@ export async function pickMorrowindDataFiles(): Promise<
   }
   return { folder: path.replace(MORROWIND_ESM_SUFFIX, "") };
 }
+
+/**
+ * Has the player choose another copy of the game and puts it in place.
+ * Answers with what to tell them when that did not work.
+ */
+export async function chooseMorrowindCopy(): Promise<string | null> {
+  const picked = await pickMorrowindDataFiles();
+  if ("error" in picked) return picked.error;
+  try {
+    await invoke<void>("set_morrowind_data_files", {
+      morrowindDataFiles: picked.folder,
+    });
+    return null;
+  } catch (err) {
+    return String(err);
+  }
+}

@@ -157,10 +157,10 @@ player whose files will not do downloads nothing and is told which file it is
 and what to do about it.
 
 `config.enforceDataFiles = false` in the server's `server/scripts/config.lua`
-switches TES3MP's comparison off. Nerevar then lets in any edition too, but
-still asks for the files themselves, because the game does not start without
-them. Restart the daemon after changing it, so that both the server and the
-manifest follow.
+switches TES3MP's comparison off. Nerevar then lets in any edition too, from the
+next player on, but still asks for the files themselves: a player without an
+expansion would be in another world than the rest. The TES3MP server reads the
+setting when it starts, so restart it after a change.
 
 ### 4. The Nerevar config file
 

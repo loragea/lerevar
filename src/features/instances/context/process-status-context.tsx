@@ -1,4 +1,8 @@
+import { anotherCopyMayHelp } from "@/features/instances/components/game-files-notice";
+import { chooseMorrowindCopy } from "@/features/instances/lib/morrowind-picker";
 import type {
+  GameFilesProblem,
+  GameFilesProblemEvent,
   GlobalProcessStatus,
   ProcessOutputEvent,
   ProcessStatusEvent,
@@ -11,6 +15,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -87,6 +92,8 @@ export function ProcessStatusProvider({
 }) {
   const [client, setClient] = useState<RoleState>(emptyRoleState);
   const [server, setServer] = useState<RoleState>(emptyRoleState);
+  // What stopped the last launch, when that was the player's game files.
+  const gameFilesProblem = useRef<GameFilesProblem | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -164,8 +171,16 @@ export function ProcessStatusProvider({
       );
     });
 
+    const unlistenGameFiles = listen<GameFilesProblemEvent>(
+      "game-files-problem",
+      (event) => {
+        gameFilesProblem.current = event.payload.problem;
+      },
+    );
+
     return () => {
       window.clearInterval(interval);
+      void unlistenGameFiles.then((fn) => fn());
       void unlistenCloseHeld.then((fn) => fn());
       void unlistenOutput.then((fn) => fn());
       void unlistenStatus.then((fn) => fn());
@@ -203,6 +218,7 @@ export function ProcessStatusProvider({
         lines: [],
       }));
 
+      gameFilesProblem.current = null;
       try {
         await invoke(
           command,
@@ -231,9 +247,24 @@ export function ProcessStatusProvider({
         // Some refusals tell the player what to do, in a paragraph or two, and
         // the dashboard shows them nowhere else.
         const message = `Launch failed: ${error}`;
+        const problem = gameFilesProblem.current as GameFilesProblem | null;
         toast.error(message, {
           className: "whitespace-pre-line",
           duration: message.length > 150 ? 30_000 : undefined,
+          action:
+            problem && anotherCopyMayHelp(problem)
+              ? {
+                  label: "Choose your copy",
+                  onClick: () =>
+                    void chooseMorrowindCopy().then((failure) =>
+                      failure === null
+                        ? toast.success(
+                            "Nerevar uses that copy of Morrowind now. Launch again.",
+                          )
+                        : toast.error(failure),
+                    ),
+                }
+              : undefined,
         });
         throw error;
       } finally {
