@@ -1837,22 +1837,15 @@ mod tests {
         /// on disk and runs the actual game binary.
         ///
         /// Run with:
-        /// `cargo test --workspace -p lerevar-core -- --ignored --nocapture
-        /// real_tes3mp_fixture_is_healthy`
-        ///
-        /// `LEREVAR_TES3MP_FIXTURE` overrides the tree; the default is the
-        /// workspace's official 0.8.1 fixture.
+        /// `LEREVAR_TES3MP_FIXTURE=/path/to/TES3MP cargo test -p lerevar-core --
+        /// --ignored --nocapture real_tes3mp_fixture_is_healthy`
         #[test]
         #[ignore = "needs a real TES3MP install on disk"]
         fn real_tes3mp_fixture_is_healthy() {
-            let fixture = std::env::var("LEREVAR_TES3MP_FIXTURE").unwrap_or_else(|_| {
-                "/home/agent003/Lerevar-PM/artifacts/tes3mp-fixture/TES3MP".to_string()
-            });
+            let fixture = std::env::var("LEREVAR_TES3MP_FIXTURE")
+                .expect("set LEREVAR_TES3MP_FIXTURE to a TES3MP folder");
             let path = PathBuf::from(&fixture);
-            if !path.is_dir() {
-                eprintln!("no TES3MP tree at {fixture} — nothing to check");
-                return;
-            }
+            assert!(path.is_dir(), "no TES3MP folder at {fixture}");
 
             let health = check_runtime_health(&path, TargetPlatform::Linux);
             eprintln!("status:  {:?}", health.status);

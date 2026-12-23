@@ -132,6 +132,11 @@ async fn a_co_admin_stages_a_package_and_applies_it() {
     let admin = add_admin(&data_dir, "ada", ROLE_ADMIN).expect("add admin");
     let token = admin.token.clone();
 
+    // ---- AN UPLOAD THAT IS TOO LARGE --------------------------------------------
+    let refused = announce_upload(port, &token, 4 * 1024 * 1024 * 1024 + 1).await;
+    assert!(refused.starts_with("HTTP/1.1 413"), "{refused}");
+    assert!(!staging_dir(&data_dir).exists());
+
     // ---- UPLOAD -----------------------------------------------------------------
     let archive = wrapped_zip();
     let archive_len = archive.len() as u64;
@@ -503,6 +508,29 @@ async fn a_co_admin_stages_a_package_and_applies_it() {
 
     server.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Announces an upload of `length` bytes, sends none of them, and returns what
+/// the host answers.
+async fn announce_upload(port: u16, token: &str, length: u64) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let request = format!(
+        "PUT /admin/packages/Large HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+         Authorization: Bearer {token}\r\nContent-Length: {length}\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+
+    let mut answer = String::new();
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        stream.read_to_string(&mut answer),
+    )
+    .await;
+    answer
 }
 
 async fn get_status(client: &reqwest::Client, base: &str, token: &str) -> serde_json::Value {
