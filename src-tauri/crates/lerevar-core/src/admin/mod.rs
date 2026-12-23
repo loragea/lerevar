@@ -59,7 +59,7 @@ pub use staging::{
     MAX_PACKAGE_NAME_LEN, PENDING_FILE, PENDING_SET_VERSION, STAGING_DIR,
 };
 pub use status::{
-    build_admin_status, current_revision, pending_changes_for, read_load_order, AdminLoadOrder,
+    build_admin_status, current_revision, read_load_order, read_pending, AdminLoadOrder,
     AdminLoadOrderSummary, AdminManifestSummary, AdminPendingChanges, AdminPendingReply,
     AdminStatus, EXPECTED_REVISION_HEADER,
 };

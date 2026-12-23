@@ -67,9 +67,9 @@ use crate::admin::staging::{
 };
 use crate::admin::{
     build_admin_status, current_revision, execute_apply, instance_name_for_rebuild, load_admins,
-    pending_changes_for, read_load_order, restart_tes3mp_server, role_grants,
-    stage_uploaded_archive, AdminPendingReply, ApplyPlan, Capability, ADMIN_APPLY_EVENT,
-    ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
+    read_load_order, read_pending, restart_tes3mp_server, role_grants, stage_uploaded_archive,
+    ApplyPlan, Capability, ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT,
+    ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
 };
 use crate::instance_data::{lerevar_dir, LoadOrder};
 use crate::instance_setup::password_to_host_with;
@@ -317,11 +317,7 @@ async fn to_the_end(work: impl Future<Output = Response> + Send + 'static) -> Re
 }
 
 fn pending_response(data_dir: &Path) -> Response {
-    Json(AdminPendingReply {
-        pending_changes: pending_changes_for(data_dir),
-        revision: current_revision(data_dir).ok(),
-    })
-    .into_response()
+    Json(read_pending(data_dir)).into_response()
 }
 
 /// Refuses a change that its caller based on a state which is gone, so that

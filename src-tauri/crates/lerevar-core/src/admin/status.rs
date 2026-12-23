@@ -13,7 +13,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::admin::staging::{data_package_names, load_pending, staging_revision, StagedPackage};
+use crate::admin::staging::{
+    data_package_names, load_pending, staging_revision, PendingChanges, StagedPackage,
+};
 use crate::instance_data::{load_load_order, load_manifest, LoadOrder};
 use crate::runtime::{advertised_download_page, DownloadPage};
 
@@ -109,7 +111,7 @@ pub struct AdminLoadOrder {
 /// The body every staging write answers with: the whole pending set as
 /// `GET /admin/status` would report it, so a caller sees the result of its
 /// change without a second request.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminPendingReply {
     pub pending_changes: Option<AdminPendingChanges>,
@@ -173,6 +175,10 @@ pub fn build_admin_status(
 ) -> AdminStatus {
     let hosting = instance_id.is_some() && data_dir.is_some();
 
+    let AdminPendingReply {
+        pending_changes,
+        revision,
+    } = data_dir.map(read_pending).unwrap_or_default();
     let load_order = data_dir
         .and_then(|dir| load_load_order(dir).ok())
         .map(|order| AdminLoadOrderSummary {
@@ -201,22 +207,38 @@ pub fn build_admin_status(
         manifest,
         tes3mp_server_running,
         tes3mp_server_started_at,
-        pending_changes: data_dir.and_then(pending_changes_for),
+        pending_changes,
         tes3mp_plugin_list_stale,
         tes3mp_download_page: data_dir.and_then(advertised_download_page),
-        revision: data_dir.and_then(|dir| current_revision(dir).ok()),
+        revision,
     }
 }
 
-/// The pending set for `data_dir`, or `None` when nothing is staged.
+/// The pending set for `data_dir`, and the revision it belongs to. Both come from
+/// one read of the set: with one for each, a change between the two would be in
+/// the revision and not in what the caller sees.
+///
+/// An unreadable staging area reports as nothing pending — status is a
+/// read-only view and must not fail the whole response over it.
+pub fn read_pending(data_dir: &Path) -> AdminPendingReply {
+    let Ok(pending) = load_pending(data_dir) else {
+        return AdminPendingReply::default();
+    };
+    AdminPendingReply {
+        revision: load_load_order(data_dir)
+            .and_then(|current| staging_revision(&current, &pending))
+            .ok(),
+        pending_changes: pending_changes(data_dir, pending),
+    }
+}
+
+/// `pending` as the routes report it, or `None` when nothing is staged.
 ///
 /// `replacesExisting` is recomputed against `data/` rather than read from the
 /// record: a package can appear or vanish between the upload and the status
 /// call, and an admin deciding whether to apply needs the answer as it stands
-/// now. An unreadable staging area reports as nothing pending — status is a
-/// read-only view and must not fail the whole response over it.
-pub fn pending_changes_for(data_dir: &Path) -> Option<AdminPendingChanges> {
-    let pending = load_pending(data_dir).ok()?;
+/// now.
+fn pending_changes(data_dir: &Path, pending: PendingChanges) -> Option<AdminPendingChanges> {
     if pending.is_empty() {
         return None;
     }
