@@ -114,14 +114,20 @@ the source of truth for the game port, the server password, and the player cap:
 
 ```ini
 [General]
-port = 25565                  # UDP game port clients connect to
+# UDP game port clients connect to
+port = 25565
 maximumPlayers = 8
 hostname = Mundus Patens
-password = choose-something    # doubles as the sync password (see below)
+# doubles as the sync password (see below)
+password = choose-something
 
 [MasterServer]
-enabled = true                 # false keeps the server off the public browser
+# false keeps the server off the public browser
+enabled = true
 ```
+
+A comment needs a line of its own. TES3MP takes everything after the `=` as the
+value, so one behind the password becomes part of it.
 
 The `[General] password` value is what Lerevar clients must send to sync
 (`X-Lerevar-Sync-Password`), and it is what the game client asks for on connect.

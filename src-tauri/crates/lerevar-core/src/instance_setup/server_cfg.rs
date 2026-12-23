@@ -120,6 +120,18 @@ fn setting_key(line: &str) -> Option<&str> {
     }
 }
 
+/// What TES3MP takes as the value: all of the line after the `=`. To its
+/// settings parser a `#` starts a comment only at the start of a line, so one in
+/// a password is part of the password.
+fn setting_value(line: &str) -> &str {
+    line.split_once('=').map_or("", |(_, value)| value.trim())
+}
+
+/// A number followed by a comment still reads as the number, in TES3MP too.
+fn without_comment(value: &str) -> &str {
+    value.split('#').next().unwrap_or("").trim()
+}
+
 fn patch_server_defaults_cfg(contents: &str, settings: &NewInstanceConfig) -> String {
     let mut section = CfgSection::None;
     let mut lines: Vec<String> = Vec::new();
@@ -200,18 +212,13 @@ fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings,
         if section != CfgSection::General {
             continue;
         }
-        let value = line
-            .split('#')
-            .next()
-            .and_then(|l| l.split_once('='))
-            .map(|(_, v)| v.trim())
-            .unwrap_or("");
+        let value = setting_value(line);
 
         match key {
             "hostname" => hostname = value.to_string(),
             "port" => {
                 port = Some(
-                    value
+                    without_comment(value)
                         .parse()
                         .map_err(|_| format!("Invalid TES3MP server port: {value}"))?,
                 );
@@ -254,18 +261,13 @@ fn parse_client_general_settings(contents: &str) -> Result<Tes3mpClientSettings,
         if section != CfgSection::General {
             continue;
         }
-        let value = line
-            .split('#')
-            .next()
-            .and_then(|l| l.split_once('='))
-            .map(|(_, v)| v.trim())
-            .unwrap_or("");
+        let value = setting_value(line);
 
         match key {
             "destinationAddress" => destination_address = value.to_string(),
             "port" => {
                 port = Some(
-                    value
+                    without_comment(value)
                         .parse()
                         .map_err(|_| format!("Invalid TES3MP client port: {value}"))?,
                 );
@@ -415,6 +417,20 @@ pub fn write_owned_client_connection(tes3mp_dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TES3MP compares what a player sends with the whole value. Cut short here,
+    /// the sync port would want another password than the game, or none at all.
+    #[test]
+    fn a_hash_belongs_to_the_password_and_not_to_a_comment() {
+        for password in ["#abc", "abc#1", "abc # 1"] {
+            let cfg =
+                format!("[General]\n# password = old\nport = 25565 # UDP\npassword = {password}\n");
+            let server = parse_server_general_settings(&cfg).unwrap();
+            assert_eq!((server.password.as_str(), server.port), (password, 25565));
+            let client = parse_client_general_settings(&cfg).unwrap();
+            assert_eq!((client.password.as_str(), client.port), (password, 25565));
+        }
+    }
 
     #[test]
     fn patch_general_and_master_server_sections() {
