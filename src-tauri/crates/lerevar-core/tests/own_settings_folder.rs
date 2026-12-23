@@ -53,7 +53,8 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-/// Notes down what it was started with and runs until there is a file `quit` beside it.
+/// Notes down what it was started with and runs until there is a file `quit` beside it, or for a
+/// minute, so that a failed test leaves nothing running.
 const PROGRAM: &str = r#"#!/bin/sh
 {
   echo "HOME=$HOME"
@@ -62,7 +63,8 @@ const PROGRAM: &str = r#"#!/bin/sh
   for option in "$@"; do echo "$option"; done
 } > seen.part
 mv seen.part seen
-while [ ! -e quit ]; do sleep 0.05; done
+left=1200
+while [ ! -e quit ] && [ $left -gt 0 ]; do sleep 0.05; left=$((left - 1)); done
 "#;
 
 struct Instance {
@@ -251,6 +253,12 @@ fn every_instance_plays_and_hosts_in_a_folder_of_its_own() {
         "where the start script of official TES3MP looks for a server config to edit"
     );
     hosted.quit();
+    wait_for("the server is gone", || {
+        manager
+            .pid("hosted", ProcessRole::Server)
+            .unwrap()
+            .is_none()
+    });
     assert_eq!(files(&players_own), before, "after hosting");
 
     let _ = std::fs::remove_dir_all(&dir);
