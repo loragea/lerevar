@@ -17,14 +17,15 @@
 //!
 //! Tokens are never logged, in any branch.
 //!
-//! **Stage, then apply.** Every write route except `POST /admin/apply` and
-//! `POST /admin/restart` edits the staging area under
+//! **Stage, then apply.** Every write route except `POST /admin/apply`,
+//! `POST /admin/restart` and `/admin/download-page` edits the staging area under
 //! `<data dir>/.lerevar/staging/` and nothing else (`crate::admin::staging`);
 //! apply is the one call that rewrites `data/`, `load-order.json` and
 //! `manifest.json`, and it re-activates hosting so the served manifest and the
 //! file cache are the new ones. Restart touches no files at all: it replaces
 //! the TES3MP process so the applied plugin list finally takes effect
-//! (`crate::admin::restart`). Both run on a blocking thread — apply hashes the
+//! (`crate::admin::restart`). The download page is told to players at once: it
+//! changes no file of theirs, so there is nothing to stage. Apply and restart run on a blocking thread — apply hashes the
 //! whole data directory, restart waits for the game port to be released — and
 //! every write route serializes on [`ServerContext::admin_write_lock`], which
 //! those two take without waiting so a second concurrent one is a `409` rather
@@ -42,7 +43,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
 use crate::admin::staging::{
@@ -53,18 +54,18 @@ use crate::admin::staging::{
 use crate::admin::{
     build_admin_status, execute_apply, instance_name_for_rebuild, load_admins, pending_changes_for,
     restart_tes3mp_server, role_grants, stage_uploaded_archive, AdminPendingChanges, ApplyPlan,
-    Capability, ADMIN_APPLY_EVENT, ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT,
+    Capability, ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT,
+    ADMIN_RESTART_EVENT,
 };
 use crate::instance_data::LoadOrder;
 use crate::instance_setup::password_to_host_with;
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::ProcessRole;
 use crate::reporter::emit_event;
+use crate::runtime::{advertised_download_page, save_download_page, DownloadPage};
 use crate::sync_host::{activate_hosting, set_hosting_sync_password};
 
-use super::sync::{
-    hosting_runtime_advice, hosting_tes3mp_build, password_required, ManifestSummary,
-};
+use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required, ManifestSummary};
 
 /// Body limit for `PUT /admin/packages/{name}`, and only that route: axum's
 /// 2 MiB default is right for the JSON bodies everywhere else, and wrong by
@@ -157,6 +158,15 @@ pub fn router(ctx: Arc<ServerContext>) -> Router {
                 Capability::Restart,
                 require_capability,
             )),
+        )
+        .route(
+            "/admin/download-page",
+            post(set_download_page)
+                .delete(remove_download_page)
+                .route_layer(middleware::from_fn_with_state(
+                    Capability::Settings,
+                    require_capability,
+                )),
         )
         // Its own sub-router so the raised body limit covers this path and no
         // other: `DefaultBodyLimit` is a layer, and a layer on the group would
@@ -667,6 +677,79 @@ async fn discard_pending(State(ctx): State<Arc<ServerContext>>) -> Response {
     }
 }
 
+/// The address goes in the journal, since the audit line of the request says
+/// only that a co-admin changed it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminDownloadPageEvent {
+    admin: String,
+    download_page: Option<DownloadPage>,
+}
+
+#[derive(Deserialize)]
+struct DownloadPageRequest {
+    address: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadPageResponse {
+    tes3mp_download_page: Option<DownloadPage>,
+}
+
+/// `POST /admin/download-page` — point players to the page this server's
+/// TES3MP can be downloaded from.
+async fn set_download_page(
+    State(ctx): State<Arc<ServerContext>>,
+    Extension(identity): Extension<AdminIdentity>,
+    Json(request): Json<DownloadPageRequest>,
+) -> Response {
+    match DownloadPage::parse(&request.address) {
+        Ok(page) => change_download_page(&ctx, identity, Some(page)).await,
+        Err(reason) => error_response(StatusCode::BAD_REQUEST, reason),
+    }
+}
+
+/// `DELETE /admin/download-page` — point players nowhere.
+async fn remove_download_page(
+    State(ctx): State<Arc<ServerContext>>,
+    Extension(identity): Extension<AdminIdentity>,
+) -> Response {
+    change_download_page(&ctx, identity, None).await
+}
+
+async fn change_download_page(
+    ctx: &ServerContext,
+    identity: AdminIdentity,
+    page: Option<DownloadPage>,
+) -> Response {
+    let hosted = match hosted_instance(ctx) {
+        Ok(hosted) => hosted,
+        Err((status, message)) => return error_response(status, message),
+    };
+
+    let _guard = ctx.admin_write_lock.lock().await;
+
+    let stored = page.clone();
+    if let Err(error) =
+        blocking(move || Ok(save_download_page(&hosted.data_dir, stored.as_ref())?)).await
+    {
+        return error.into_response();
+    }
+    emit_event(
+        &*ctx.sink,
+        ADMIN_DOWNLOAD_PAGE_EVENT,
+        &AdminDownloadPageEvent {
+            admin: identity.name,
+            download_page: page.clone(),
+        },
+    );
+    Json(DownloadPageResponse {
+        tes3mp_download_page: page,
+    })
+    .into_response()
+}
+
 /// Payload of the one event an apply emits, so the daemon's journal records
 /// what changed and — the part an operator has to act on — that the running
 /// TES3MP server is now behind the manifest.
@@ -706,8 +789,8 @@ async fn apply(
         Ok(hosted) => hosted,
         Err((status, message)) => return error_response(status, message),
     };
-    let runtime_advice = match hosting_runtime_advice(&ctx) {
-        Ok(advice) => advice,
+    let runtime_hint = match hosting_runtime_hint(&ctx) {
+        Ok(hint) => hint,
         Err((status, message)) => return error_response(status, message),
     };
 
@@ -739,7 +822,7 @@ async fn apply(
         hosted.data_dir.clone(),
         hosted.instance_root.clone(),
         hosted.sync_password.clone(),
-        runtime_advice.clone(),
+        runtime_hint.clone(),
         ctx.sink.clone(),
     ) {
         return error_response(
@@ -793,8 +876,9 @@ async fn apply(
     Json(ManifestSummary::of(
         &outcome.manifest,
         password_required,
-        runtime_advice,
+        runtime_hint,
         tes3mp_build,
+        advertised_download_page(&hosted.data_dir),
     ))
     .into_response()
 }

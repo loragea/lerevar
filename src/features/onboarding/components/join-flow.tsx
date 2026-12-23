@@ -721,9 +721,9 @@ function JoinConnectStep({
             {confirming && screen.kind === "confirm" ? (
               <>
                 <p className="font-serif text-sm text-foreground/80">
-                  This server uses TES3MP{" "}
-                  {screen.tag.replace(/^tes3mp-/, "")}. Download it from{" "}
-                  {screen.repo} now ({formatByteSize(screen.sizeBytes)})?
+                  This server uses TES3MP {screen.tag.replace(/^tes3mp-/, "")}.
+                  Download it from {screen.repo} now (
+                  {formatByteSize(screen.sizeBytes)})?
                 </p>
                 <p className="font-mono text-xs break-all text-foreground/55">
                   {screen.assetName}
@@ -750,7 +750,7 @@ function JoinConnectStep({
                   {suggestion
                     ? suggestion.notice
                     : summary?.tes3mpDownloadPage
-                      ? "This server suggests no release of TES3MP. Its owner links to a page instead."
+                      ? "This server suggests no release of TES3MP. It links to a page instead."
                       : "This server suggests no release of TES3MP. Pick the one to install."}
                 </p>
                 {summary?.tes3mpDownloadPage ? (

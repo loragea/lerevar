@@ -22,6 +22,9 @@ pub enum Capability {
     Apply,
     /// Restart the TES3MP dedicated server.
     Restart,
+    /// Change what the server tells its players, which takes effect at once:
+    /// the page its TES3MP is downloaded from.
+    Settings,
     /// Create and revoke other admins.
     ManageAdmins,
 }
@@ -34,6 +37,7 @@ impl Capability {
             Capability::Stage => "stage",
             Capability::Apply => "apply",
             Capability::Restart => "restart",
+            Capability::Settings => "settings",
             Capability::ManageAdmins => "manage-admins",
         }
     }
@@ -57,6 +61,7 @@ const ROLE_TABLE: &[(&str, &[Capability])] = &[(
         Capability::Stage,
         Capability::Apply,
         Capability::Restart,
+        Capability::Settings,
         Capability::ManageAdmins,
     ],
 )];
@@ -127,6 +132,7 @@ mod tests {
             Capability::Stage,
             Capability::Apply,
             Capability::Restart,
+            Capability::Settings,
             Capability::ManageAdmins,
         ] {
             assert!(
@@ -145,6 +151,7 @@ mod tests {
             Capability::Stage,
             Capability::Apply,
             Capability::Restart,
+            Capability::Settings,
             Capability::ManageAdmins,
         ] {
             assert!(
@@ -186,6 +193,7 @@ mod tests {
             Capability::Stage,
             Capability::Apply,
             Capability::Restart,
+            Capability::Settings,
             Capability::ManageAdmins,
         ]
         .iter()

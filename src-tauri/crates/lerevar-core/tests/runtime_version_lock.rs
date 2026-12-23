@@ -83,13 +83,12 @@ async fn an_untrusted_hint_pins_the_version_but_never_the_repository() {
         host.hosting_instance_id = Some("version-lock-host".to_string());
         host.hosting_data_dir = Some(host_data.clone());
         host.hosting_instance_root = Some(host_root.clone());
-        host.hosting_runtime_advice.hint =
-            Some(RuntimeHint::from_source(RuntimeSource::GithubRelease {
-                repo: UNTRUSTED_REPO.to_string(),
-                release_id: "999".to_string(),
-                tag: REQUIRED_TAG.to_string(),
-                asset_name: String::new(),
-            }));
+        host.hosting_runtime_hint = Some(RuntimeHint::from_source(RuntimeSource::GithubRelease {
+            repo: UNTRUSTED_REPO.to_string(),
+            release_id: "999".to_string(),
+            tag: REQUIRED_TAG.to_string(),
+            asset_name: String::new(),
+        }));
     }
     let ctx = ServerContext::new(sync_host, new_shared_hosting_manifest_cache());
     let listener = try_bind(0).await.expect("bind ephemeral port");
@@ -122,7 +121,6 @@ async fn an_untrusted_hint_pins_the_version_but_never_the_repository() {
             asset_name: String::new(),
         }),
         runtime_hint: None,
-        tes3mp_download_page: None,
         remote_host: Some("127.0.0.1".to_string()),
         remote_sync_port: Some(port),
         last_synced_at: None,

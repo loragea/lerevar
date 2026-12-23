@@ -478,6 +478,7 @@ pub fn run() {
             connection::instance_edit::get_instance_connection_settings,
             connection::instance_edit::update_instance,
             connection::instance_edit::set_instance_runtime_hint,
+            connection::instance_edit::get_instance_download_page,
             connection::instance_edit::set_instance_download_page,
             connection::commands::update_instance_runtime,
             connection::instance_delete::delete_instance,

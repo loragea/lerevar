@@ -10,7 +10,7 @@ use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merg
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
-use lerevar_core::runtime::{DownloadPage, RuntimeSource, TrustedRuntimeRepos};
+use lerevar_core::runtime::{save_download_page, DownloadPage, RuntimeSource, TrustedRuntimeRepos};
 use lerevar_core::sync_client::{sync_if_needed, SyncCoordinator, SyncOutcome};
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 
@@ -57,13 +57,13 @@ async fn start_host(instance_root: &Path) -> u16 {
     )
     .unwrap();
 
+    save_download_page(&data_dir, DownloadPage::parse(PAGE).ok().as_ref()).unwrap();
     let sync_host = new_shared_sync_host();
     {
         let mut host = sync_host.lock().unwrap();
         host.hosting_instance_id = Some("host".to_string());
         host.hosting_data_dir = Some(data_dir);
         host.hosting_instance_root = Some(instance_root.to_path_buf());
-        host.hosting_runtime_advice.download_page = DownloadPage::parse(PAGE).ok();
     }
     let ctx = ServerContext::new(sync_host, new_shared_hosting_manifest_cache());
     let listener = try_bind(0).await.unwrap();
@@ -117,7 +117,6 @@ async fn a_client_learns_of_another_build_at_every_sync() {
             path: "/opt/tes3mp".to_string(),
         }),
         runtime_hint: None,
-        tes3mp_download_page: None,
         remote_host: Some("127.0.0.1".to_string()),
         remote_sync_port: Some(port),
         last_synced_at: None,

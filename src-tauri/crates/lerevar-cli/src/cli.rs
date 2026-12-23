@@ -172,6 +172,13 @@ pub enum AdminAction {
     /// Throw the staged changes away.
     Discard,
 
+    /// Link to the web page where players can download this server's TES3MP.
+    /// `status` shows the link that is set.
+    DownloadPage {
+        #[command(subcommand)]
+        action: DownloadPageAction,
+    },
+
     /// Restart the host's TES3MP dedicated server so an applied plugin list
     /// takes effect. Kicks everyone connected.
     Restart {
@@ -179,6 +186,18 @@ pub enum AdminAction {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DownloadPageAction {
+    /// Set the link. Players see it from their next sync on, without an apply.
+    Set {
+        /// The page's address, which starts with `https://`.
+        address: String,
+    },
+
+    /// Remove the link.
+    Remove,
 }
 
 #[derive(Subcommand, Debug)]

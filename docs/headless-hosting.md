@@ -216,7 +216,8 @@ it came from a release, a folder or an archive. The same hash is the same build,
 whatever the release tags say. A different one holds the launch, since TES3MP
 would turn the player away. The player is offered an update when your
 `runtimeHint` below names a tag they do not have, and is otherwise told to ask
-you which build you run. So set the hint, or link to the page where they can
+you which build you run. So set the hint, or
+[link to the page](#linking-to-where-your-tes3mp-can-be-downloaded) where they can
 download it.
 
 `--check` prints the hash that players will be told:
@@ -301,28 +302,6 @@ so when a hint is unusable and will be ignored:
   runtime hint:   suggests owner/name 0.8.1 to players
   runtime asset:  windows players download mymp.Win64.release.0.8.1.zip
   runtime asset:  linux players download mymp-GNU+Linux-x86_64-release-0.8.1.tar.gz
-```
-
-#### Linking to where your TES3MP can be downloaded (optional)
-
-If your server runs a build that Lerevar cannot fetch for your players, give
-them the web page it can be downloaded from. Add it to the instance:
-
-```json
-"tes3mpDownloadPage": "https://github.com/owner/name/releases"
-```
-
-A player sees it where they choose a TES3MP for your server, and when theirs
-turns out to be another build. They are shown the whole address, are told that
-Lerevar has not checked it, and open it in their browser themselves. Lerevar
-downloads nothing from it. Players see no link when you set none.
-
-The address has to start with `https://`, may hold no user name or password,
-and can be at most 300 characters long. The daemon reads it when it starts, so
-restart it after a change. `--check` prints it, or says why it is ignored:
-
-```
-  download page:  points players to https://github.com/owner/name/releases
 ```
 
 ### 5. A load order
@@ -503,7 +482,8 @@ curl -H "Authorization: Bearer $(cat ada.token)" http://myhost:25567/admin/statu
 counts, when the manifest was generated and how old it is, the pending change
 set (`pendingChanges`: staged packages, packages marked for removal, whether a
 load order is waiting — `null` when nothing is staged), whether a running
-TES3MP server is behind the served manifest (`tes3mpPluginListStale`), and —
+TES3MP server is behind the served manifest (`tes3mpPluginListStale`), the page
+players are pointed to for TES3MP (`tes3mpDownloadPage`), and —
 when the daemon supervises the game server — whether TES3MP is running
 (`tes3mpServerRunning`) and when it was launched (`tes3mpServerStartedAt`,
 RFC 3339, `null` when it is not running). A missing or
@@ -599,6 +579,34 @@ manifest rebuild takes. A restart is serialized with apply: a `409` means one
 of the two is already running. It is also a `409` on a `--sync-only` daemon,
 which has no game server to restart.
 
+### Linking to where your TES3MP can be downloaded
+
+If the server runs a build that Lerevar cannot fetch for its players, give them
+the web page it can be downloaded from. A co-admin sets it:
+
+```
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data '{"address": "https://github.com/owner/name/releases"}' "$H/admin/download-page"
+curl -X DELETE -H "$A" "$H/admin/download-page"      # removes it
+```
+
+A player sees it where they choose a TES3MP for the server, and when theirs turns
+out to be another build. They are shown the whole address, are told that Lerevar
+has not checked it, and open it in their browser themselves. Lerevar downloads
+nothing from it. Players see no link when none is set.
+
+The address has to start with `https://`, may hold no user name or password, and
+can be at most 300 characters long. Players are told of a change from their next
+sync on: there is nothing to apply or restart. The daemon's log says which co-admin
+set which address.
+
+It is kept in `<data dir>/.lerevar/tes3mp-download-page.json`, which the desktop app
+of an owner writes too. `--check` prints the link, or says why it is ignored:
+
+```
+  download page:  points players to https://github.com/owner/name/releases
+```
+
 ### The lerevar-cli command
 
 `lerevar-cli admin` is the same routes with the `curl` removed. It ships from
@@ -629,6 +637,7 @@ lerevar-cli admin --host $H upload "Better Bodies.zip"
 lerevar-cli admin --host $H enable "Better Bodies"
 lerevar-cli admin --host $H apply
 lerevar-cli admin --host $H restart
+lerevar-cli admin --host $H download-page set https://github.com/owner/name/releases
 ```
 
 `upload` streams the archive off disk, so a multi-gigabyte package never lands
@@ -654,7 +663,7 @@ tried.
 ### Roles
 
 Each admin record carries a **role**, and a role is a named set of
-capabilities (`status`, `stage`, `apply`, `restart`, `manage-admins`) declared
+capabilities (`status`, `stage`, `apply`, `restart`, `settings`, `manage-admins`) declared
 in one table in the code. Only `admin` exists today and it grants all of them,
 which is why `--role` can be left off. Routes ask for a capability, never for
 "is this an admin", so narrower roles are a table entry rather than a rewrite.

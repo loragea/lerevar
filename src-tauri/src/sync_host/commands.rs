@@ -13,7 +13,7 @@ use crate::sync_client::ping_lerevar_server;
 use crate::sync_host::SharedHostingManifestCache;
 use crate::AppState;
 
-use super::{activate_hosting, deactivate_hosting, RuntimeAdvice, SharedSyncHost, SyncHostStatus};
+use super::{activate_hosting, deactivate_hosting, SharedSyncHost, SyncHostStatus};
 
 fn instance_name(config: &LerevarConfig, instance_id: &str) -> Option<String> {
     find_instance_by_id(config, instance_id).map(|instance| instance.name.clone())
@@ -123,7 +123,7 @@ pub fn activate_hosting_instance(
         data_dir,
         instance_root,
         sync_password,
-        RuntimeAdvice::of(&instance),
+        instance.runtime_hint.clone(),
         sink,
     )?;
     Ok(manifest)

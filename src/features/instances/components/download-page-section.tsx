@@ -1,31 +1,39 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { InstanceConfig } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
 import { Loader2, Save, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 /**
- * The owner's link to where players can download this server's TES3MP. Core
- * checks the address and says what is wrong with it.
+ * The link to where players can download this server's TES3MP. It is kept with
+ * the instance, where a co-admin may have set it. Core checks the address and
+ * says what is wrong with it.
  */
-export function DownloadPageSection({
-  instance,
-}: {
-  instance: InstanceConfig;
-}) {
-  const stored = instance.tes3mpDownloadPage ?? "";
-  const [draft, setDraft] = useState(stored);
-  const [saving, setSaving] = useState(false);
+export function DownloadPageSection({ instanceId }: { instanceId: string }) {
+  const [stored, setStored] = useState("");
+  const [draft, setDraft] = useState("");
+  // Until the link is read, so that it does not replace what is being typed.
+  const [saving, setSaving] = useState(true);
 
-  const write = async (page: string | null, message: string) => {
+  useEffect(() => {
+    invoke<string | null>("get_instance_download_page", { instanceId })
+      .then((page) => {
+        setStored(page ?? "");
+        setDraft(page ?? "");
+      })
+      .catch((error) => toast.error(String(error)))
+      .finally(() => setSaving(false));
+  }, [instanceId]);
+
+  const write = async (page: string, message: string) => {
     setSaving(true);
     try {
       const saved = await invoke<string | null>("set_instance_download_page", {
-        instanceId: instance.id,
+        instanceId,
         page,
       });
+      setStored(saved ?? "");
       setDraft(saved ?? "");
       toast.success(message);
     } catch (error) {
@@ -69,7 +77,7 @@ export function DownloadPageSection({
           variant="secondary"
           className="h-10 font-display tracking-[0.15em] uppercase"
           disabled={saving || stored.length === 0}
-          onClick={() => void write(null, "Download page removed")}
+          onClick={() => void write("", "Download page removed")}
         >
           <X data-icon="inline-start" />
           Remove

@@ -1,12 +1,16 @@
-//! The web page where a host's owner says their TES3MP can be downloaded.
+//! The web page where a host says its TES3MP can be downloaded.
 //!
 //! It is for the player to read and open, and for nothing else: Lerevar does
 //! not fetch it, does not install from it and never opens it on its own. The
 //! host may be hijacked, so the address is checked again by the client that
 //! receives it, and is shown in full before anyone follows it.
 
+use std::path::{Path, PathBuf};
+
 use reqwest::Url;
 use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::instance_data::lerevar_dir;
 
 /// Long enough for any page a person would link to, and short enough that the
 /// whole address can be shown.
@@ -64,6 +68,68 @@ impl std::fmt::Display for DownloadPage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// Beside the instance's other files and not in `config.json`, because the
+/// headless host cannot write that one, and a co-admin sets the page too.
+const PAGE_FILE: &str = "tes3mp-download-page.json";
+
+#[derive(Serialize, Deserialize)]
+struct StoredPage {
+    address: DownloadPage,
+}
+
+fn page_path(data_dir: &Path) -> PathBuf {
+    lerevar_dir(data_dir).join(PAGE_FILE)
+}
+
+/// The page the instance's players are pointed to, if one is set.
+pub fn load_download_page(data_dir: &Path) -> Result<Option<DownloadPage>, String> {
+    let path = page_path(data_dir);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Failed to read {}: {error}", path.display())),
+    };
+    serde_json::from_str::<StoredPage>(&raw)
+        .map(|stored| Some(stored.address))
+        .map_err(|error| format!("Invalid {}: {error}", path.display()))
+}
+
+/// The page to tell players. One that cannot be read costs them the link,
+/// which is no reason to refuse them anything else.
+pub fn advertised_download_page(data_dir: &Path) -> Option<DownloadPage> {
+    load_download_page(data_dir).unwrap_or_else(|error| {
+        log::warn!("Players are told of no download page: {error}");
+        None
+    })
+}
+
+/// Sets the page, or removes it. It is read anew for every player, so they are
+/// told from the next request on.
+pub fn save_download_page(data_dir: &Path, page: Option<&DownloadPage>) -> Result<(), String> {
+    let path = page_path(data_dir);
+    let Some(page) = page else {
+        return match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("Failed to remove {}: {error}", path.display()))
+            }
+            _ => Ok(()),
+        };
+    };
+
+    let dir = lerevar_dir(data_dir);
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("Failed to create {}: {error}", dir.display()))?;
+    let stored = StoredPage {
+        address: page.clone(),
+    };
+    let json = serde_json::to_string_pretty(&stored).map_err(|error| error.to_string())?;
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, json)
+        .map_err(|error| format!("Failed to write {}: {error}", temp.display()))?;
+    std::fs::rename(&temp, &path)
+        .map_err(|error| format!("Failed to finalize {}: {error}", path.display()))
 }
 
 /// Reads the page a host sent. Whatever is not one counts as absent, whatever

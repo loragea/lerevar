@@ -1,18 +1,20 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::config::lerevar_config::{update_owned_instance, update_synced_instance};
-use crate::data::{InstanceConfig, InstanceConnectionSettings, InstanceEditPayload};
-use crate::instance_data::find_instance_by_id;
+use crate::data::{InstanceConnectionSettings, InstanceEditPayload};
+use crate::instance_data::{find_instance_by_id, resolve_package_data_dir};
 use crate::instance_setup::{
     instance_tes3mp_dir, read_tes3mp_client_settings, read_tes3mp_server_settings,
     require_server_password, update_server_connection_settings, write_owned_client_connection,
     write_tes3mp_client_connection,
 };
 use crate::reporter::{emit_event, EventSink};
-use crate::runtime::{normalize_runtime_hint, DownloadPage, RuntimeHint};
+use crate::runtime::{
+    load_download_page, normalize_runtime_hint, save_download_page, DownloadPage, RuntimeHint,
+};
 use crate::sync_client::game_host;
-use crate::sync_host::{set_hosting_runtime_advice, RuntimeAdvice, SharedSyncHost};
+use crate::sync_host::{set_hosting_runtime_hint, SharedSyncHost};
 use crate::AppState;
 
 /// Moved here by the Tauri/core split (see AGENTS.md, "Architecture"):
@@ -156,45 +158,12 @@ pub fn set_instance_runtime_hint(
     hint: Option<RuntimeHint>,
 ) -> Result<Option<RuntimeHint>, String> {
     let hint = hint.map(normalize_runtime_hint).transpose()?;
-    change_runtime_advice(state, sync_host, sink, &instance_id, |instance| {
-        instance.runtime_hint = hint.clone();
-    })?;
-    Ok(hint)
-}
 
-/// Sets (or clears) the page where an owned instance's players can download
-/// its TES3MP. A blank one clears it. Returns the address as it is stored.
-pub fn set_instance_download_page(
-    state: &Mutex<AppState>,
-    sync_host: &SharedSyncHost,
-    sink: Arc<dyn EventSink>,
-    instance_id: String,
-    page: Option<String>,
-) -> Result<Option<String>, String> {
-    let page = page
-        .filter(|text| !text.trim().is_empty())
-        .map(|text| DownloadPage::parse(&text).map(String::from))
-        .transpose()?;
-    change_runtime_advice(state, sync_host, sink, &instance_id, |instance| {
-        instance.tes3mp_download_page = page.clone();
-    })?;
-    Ok(page)
-}
-
-/// Stores a change to what an owned instance tells its players about getting
-/// its TES3MP. An instance that is hosting tells it from the next request on.
-fn change_runtime_advice(
-    state: &Mutex<AppState>,
-    sync_host: &SharedSyncHost,
-    sink: Arc<dyn EventSink>,
-    instance_id: &str,
-    change: impl FnOnce(&mut InstanceConfig),
-) -> Result<(), String> {
     let mut instance = {
         let guard = state
             .lock()
             .map_err(|_| "App state lock poisoned".to_string())?;
-        find_instance_by_id(&guard.lerevar_config, instance_id)
+        find_instance_by_id(&guard.lerevar_config, &instance_id)
             .ok_or_else(|| format!("Instance not found: {instance_id}"))?
             .clone()
     };
@@ -206,10 +175,47 @@ fn change_runtime_advice(
         );
     }
 
-    change(&mut instance);
-    let advice = RuntimeAdvice::of(&instance);
+    instance.runtime_hint = hint.clone();
     let config = update_owned_instance(state, instance)?;
-    set_hosting_runtime_advice(sync_host, instance_id, advice)?;
+    set_hosting_runtime_hint(sync_host, &instance_id, hint.clone())?;
     emit_event(&*sink, "on_config_change", &config);
-    Ok(())
+
+    Ok(hint)
+}
+
+/// The page where an owned instance's players are told its TES3MP can be
+/// downloaded, if one is set.
+pub fn get_instance_download_page(
+    state: &Mutex<AppState>,
+    instance_id: &str,
+) -> Result<Option<DownloadPage>, String> {
+    load_download_page(&hosted_data_dir(state, instance_id)?)
+}
+
+/// Sets that page. A blank one removes it. Returns the address as it is
+/// stored.
+pub fn set_instance_download_page(
+    state: &Mutex<AppState>,
+    instance_id: &str,
+    page: &str,
+) -> Result<Option<DownloadPage>, String> {
+    let data_dir = hosted_data_dir(state, instance_id)?;
+    let page = match page.trim() {
+        "" => None,
+        address => Some(DownloadPage::parse(address)?),
+    };
+    save_download_page(&data_dir, page.as_ref())?;
+    Ok(page)
+}
+
+fn hosted_data_dir(state: &Mutex<AppState>, instance_id: &str) -> Result<PathBuf, String> {
+    let guard = state
+        .lock()
+        .map_err(|_| "App state lock poisoned".to_string())?;
+    let instance = find_instance_by_id(&guard.lerevar_config, instance_id)
+        .ok_or_else(|| format!("Instance not found: {instance_id}"))?;
+    if instance.remote_host.is_some() {
+        return Err("Only the server you host can link to its TES3MP.".to_string());
+    }
+    Ok(resolve_package_data_dir(instance))
 }

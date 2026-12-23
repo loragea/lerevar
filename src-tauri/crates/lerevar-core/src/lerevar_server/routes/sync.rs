@@ -15,9 +15,11 @@ use crate::instance_data::{load_manifest, manifest_path};
 use crate::instance_settings::enforces_data_files;
 use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use crate::lerevar_server::state::ServerContext;
-use crate::runtime::{server_build, BuildHash, DownloadPage, RuntimeHint};
+use crate::runtime::{
+    advertised_download_page, server_build, BuildHash, DownloadPage, RuntimeHint,
+};
 use crate::sync_auth::{sync_password_matches, SYNC_PASSWORD_HEADER};
-use crate::sync_host::{get_package_file_path, RuntimeAdvice};
+use crate::sync_host::get_package_file_path;
 use crate::sync_paths::normalize_manifest_file_path;
 
 /// What `GET /` serves, and what `POST /admin/apply` answers with so an admin
@@ -41,8 +43,8 @@ pub(super) struct ManifestSummary {
     /// does not say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tes3mp_build: Option<BuildHash>,
-    /// The page the operator points players to for that TES3MP, omitted when
-    /// they named none.
+    /// The page players are pointed to for that TES3MP, omitted when none is
+    /// set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tes3mp_download_page: Option<DownloadPage>,
 }
@@ -52,8 +54,9 @@ impl ManifestSummary {
     pub(super) fn of(
         manifest: &crate::instance_data::LerevarManifest,
         password_required: bool,
-        runtime_advice: RuntimeAdvice,
+        runtime_hint: Option<RuntimeHint>,
         tes3mp_build: Option<BuildHash>,
+        tes3mp_download_page: Option<DownloadPage>,
     ) -> Self {
         let packages: Vec<ManifestPackageSummary> = manifest
             .packages
@@ -75,9 +78,9 @@ impl ManifestSummary {
             tes3mp_server_port: manifest.tes3mp_server_port,
             password_required,
             packages,
-            runtime_hint: runtime_advice.hint,
+            runtime_hint,
             tes3mp_build,
-            tes3mp_download_page: runtime_advice.download_page,
+            tes3mp_download_page,
         }
     }
 }
@@ -202,19 +205,19 @@ pub(super) fn password_required(state: &ServerContext) -> Result<bool, (StatusCo
     Ok(crate::sync_auth::sync_password_required(&expected))
 }
 
-/// What the hosted instance tells players about getting its TES3MP,
-/// snapshotted into the hosting state when hosting started (the request path
-/// has no config to read).
-pub(super) fn hosting_runtime_advice(
+/// The runtime hint the hosted instance advertises, snapshotted into the
+/// hosting state when hosting started (the request path has no config to
+/// read).
+pub(super) fn hosting_runtime_hint(
     state: &ServerContext,
-) -> Result<RuntimeAdvice, (StatusCode, String)> {
+) -> Result<Option<RuntimeHint>, (StatusCode, String)> {
     let host = state.sync_host.lock().map_err(|_| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Lock poisoned".to_string(),
         )
     })?;
-    Ok(host.hosting_runtime_advice.clone())
+    Ok(host.hosting_runtime_hint.clone())
 }
 
 /// The build of the hosted instance's TES3MP server. Read for each request, so
@@ -244,14 +247,15 @@ async fn root_manifest_summary(
     let data_dir = hosting_data_dir(&state).await?;
     let manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
     let password_required = password_required(&state)?;
-    let runtime_advice = hosting_runtime_advice(&state)?;
+    let runtime_hint = hosting_runtime_hint(&state)?;
     let tes3mp_build = hosting_tes3mp_build(&state)?;
 
     Ok(Json(ManifestSummary::of(
         &manifest,
         password_required,
-        runtime_advice,
+        runtime_hint,
         tes3mp_build,
+        advertised_download_page(&data_dir),
     )))
 }
 

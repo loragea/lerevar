@@ -8,9 +8,9 @@ use lerevar_core::reporter::EventSink;
 /// else (progress spam — sync/scan progress events not relevant headless)
 /// is downgraded to `debug`.
 ///
-/// `admin-request` and `admin-apply` are in the `info` set on purpose: they
-/// are the co-admin audit trail (who did what, what they got back, and what
-/// an apply changed), and they are only useful if they reach journald by
+/// `admin-request`, `admin-apply` and `admin-download-page` are in the `info`
+/// set on purpose: they are the co-admin audit trail (who did what, what they
+/// got back, what an apply changed and where players are pointed), and they are only useful if they reach journald by
 /// default.
 pub struct LogEventSink;
 
@@ -25,7 +25,8 @@ impl EventSink for LogEventSink {
             | "hosting-changed"
             | "port-conflicts-detected"
             | lerevar_core::admin::ADMIN_REQUEST_EVENT
-            | lerevar_core::admin::ADMIN_APPLY_EVENT => {
+            | lerevar_core::admin::ADMIN_APPLY_EVENT
+            | lerevar_core::admin::ADMIN_DOWNLOAD_PAGE_EVENT => {
                 log::info!(target: "event", "{event} {payload}");
             }
             _ => {

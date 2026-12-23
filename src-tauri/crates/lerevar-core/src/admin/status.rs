@@ -15,6 +15,7 @@ use ts_rs::TS;
 
 use crate::admin::staging::{data_package_names, load_pending, StagedPackage};
 use crate::instance_data::{load_load_order, load_manifest};
+use crate::runtime::{advertised_download_page, DownloadPage};
 
 /// Counts from `load-order.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -71,6 +72,14 @@ pub struct AdminStatus {
     /// by a restart. `false` on a host that has not applied anything this
     /// run, which is also what a host with no game server reports.
     pub tes3mp_plugin_list_stale: bool,
+    /// The page players are pointed to for this server's TES3MP, or `null`
+    /// when none is set.
+    #[serde(
+        default,
+        deserialize_with = "crate::runtime::download_page::deserialize_received"
+    )]
+    #[ts(as = "Option<String>")]
+    pub tes3mp_download_page: Option<DownloadPage>,
 }
 
 /// The staging area as `GET /admin/status` reports it.
@@ -133,6 +142,7 @@ pub fn build_admin_status(
         tes3mp_server_started_at,
         pending_changes: data_dir.and_then(pending_changes_for),
         tes3mp_plugin_list_stale,
+        tes3mp_download_page: data_dir.and_then(advertised_download_page),
     }
 }
 
@@ -192,6 +202,7 @@ mod tests {
         assert!(status.tes3mp_server_started_at.is_none());
         assert!(status.pending_changes.is_none());
         assert!(!status.tes3mp_plugin_list_stale);
+        assert!(status.tes3mp_download_page.is_none());
     }
 
     #[test]

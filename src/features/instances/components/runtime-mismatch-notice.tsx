@@ -16,7 +16,7 @@ import { toast } from "sonner";
  * repository the player has not trusted. Where core has no update to offer (the
  * runtime came from the player's own folder or archive, or the host's build
  * differs under the same version) there is no button, and the message says what
- * to do instead. It also names the page the host's owner linked to, if any, and
+ * to do instead. It also names the page the host links to, if any, and
  * the last button opens that.
  */
 export function RuntimeMismatchNotice({
