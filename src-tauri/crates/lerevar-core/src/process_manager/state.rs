@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::process::Child;
+use std::process::{Child, ExitStatus};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -23,6 +23,11 @@ pub struct ManagedProcess {
 pub struct ProcessManager {
     processes: Mutex<HashMap<String, ManagedProcess>>,
     openmw_session: OpenMwSessionSlot,
+    /// How each process ended that did so on its own, until the next one of
+    /// its role is launched.
+    exits: Mutex<HashMap<String, ExitStatus>>,
+    /// See [`ProcessManager::ending_whole_groups`].
+    ends_whole_groups: bool,
 }
 
 type OpenMwSessionSlot = Arc<Mutex<Option<OpenMwLaunchSession>>>;
@@ -32,6 +37,32 @@ impl ProcessManager {
         Self {
             processes: Mutex::new(HashMap::new()),
             openmw_session: Arc::new(Mutex::new(None)),
+            exits: Mutex::new(HashMap::new()),
+            ends_whole_groups: false,
+        }
+    }
+
+    /// A manager for `lerevar-host`, which starts a dead server again: when a
+    /// process exits, what is left of its process group is killed. The TES3MP
+    /// server is the child of a wrapper script (see `configure_tes3mp_command`
+    /// in spawn.rs), and one that outlived it would keep the game port.
+    pub fn ending_whole_groups() -> Self {
+        Self {
+            ends_whole_groups: true,
+            ..Self::new()
+        }
+    }
+
+    /// How the last process for `role` ended, if it did so on its own and no
+    /// other was launched since.
+    pub fn last_exit(&self, instance_id: &str, role: ProcessRole) -> Option<ExitStatus> {
+        let exits = self.exits.lock().ok()?;
+        exits.get(&Self::key(instance_id, role)).copied()
+    }
+
+    fn note_exit(&self, key: &str, status: ExitStatus) {
+        if let Ok(mut exits) = self.exits.lock() {
+            exits.insert(key.to_string(), status);
         }
     }
 
@@ -147,6 +178,9 @@ impl ProcessManager {
         if let Some(existing) = guard.remove(&key) {
             stop_child_in_background(existing.child, None, None);
         }
+        if let Ok(mut exits) = self.exits.lock() {
+            exits.remove(&key);
+        }
 
         guard.insert(
             key,
@@ -220,7 +254,7 @@ impl ProcessManager {
             return Ok(false);
         };
 
-        let exit_code = kill_and_reap(&child_arc);
+        let exit_code = kill_and_reap(&child_arc, self.ends_whole_groups);
         if role == ProcessRole::Client {
             self.restore_openmw_session_if_any();
         }
@@ -337,10 +371,13 @@ impl ProcessManager {
             return Ok(false);
         };
 
-        match child.try_wait() {
+        match exit_of(child, self.ends_whole_groups) {
             // Exited — but leave the child in the slot and the entry in the
             // map for the exit watcher to reap; see the doc comment above.
-            Ok(Some(_)) => Ok(false),
+            Ok(Some(status)) => {
+                self.note_exit(&key, status);
+                Ok(false)
+            }
             Ok(None) => Ok(true),
             Err(_) => Ok(false),
         }
@@ -390,13 +427,57 @@ fn kill_process_group(pid: u32) {
     }
 }
 
+/// Whether `child` has exited, and how. With `end_group`, what is left of the
+/// process group it led is killed first.
+///
+/// That has to happen before the child is reaped. Until then its pid, which is
+/// also the group's id, cannot belong to anybody else; afterwards the signal
+/// could hit a stranger. So the child is looked at without reaping it, and
+/// reaped only once the group is gone.
+fn exit_of(child: &mut Child, end_group: bool) -> std::io::Result<Option<ExitStatus>> {
+    #[cfg(unix)]
+    if end_group {
+        match exited_but_not_reaped(child.id()) {
+            Some(true) => kill_process_group(child.id()),
+            Some(false) => return Ok(None),
+            // Reaped already, and `try_wait` knows how it ended.
+            None => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = end_group;
+    child.try_wait()
+}
+
+/// `None` when `pid` is no child of ours that could still be reaped.
+#[cfg(unix)]
+fn exited_but_not_reaped(pid: u32) -> Option<bool> {
+    // SAFETY: `siginfo_t` is plain data for which all zeroes is a valid value.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: waitid(2) writes to `info`, which outlives the call, and
+    // `WNOWAIT` leaves the child as it is.
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if result != 0 {
+        return None;
+    }
+    // SAFETY: waitid(2) succeeded, so `si_pid` is set: to 0 while the child runs.
+    Some(unsafe { info.si_pid() } != 0)
+}
+
 /// Kill and reap the child held in `child_arc`, if any. `None` means the
 /// slot was already empty (a race with natural exit — the exit watcher
 /// already emitted its own status); `Some(code)` means this call did the
 /// killing, with `code` its exit code if captured. Shared by the
 /// non-blocking (`stop_child_in_background`) and blocking (`stop_blocking`)
 /// shutdown paths so both kill the same way.
-fn kill_and_reap(child_arc: &Arc<Mutex<Option<Child>>>) -> Option<Option<i32>> {
+fn kill_and_reap(child_arc: &Arc<Mutex<Option<Child>>>, end_group: bool) -> Option<Option<i32>> {
     let mut slot = child_arc.lock().ok()?;
     let mut child = slot.take()?;
     // A slot can hold an already-exited, already-reaped child: `is_running`
@@ -406,7 +487,7 @@ fn kill_and_reap(child_arc: &Arc<Mutex<Option<Child>>>) -> Option<Option<i32>> {
     // unrelated process. `Child::kill` guards itself against that; the
     // group kill cannot, so skip both when the child is known
     // gone. `wait()` below then just returns the cached status.
-    if !matches!(child.try_wait(), Ok(Some(_))) {
+    if !matches!(exit_of(&mut child, end_group), Ok(Some(_))) {
         #[cfg(unix)]
         kill_process_group(child.id());
         let _ = child.kill();
@@ -424,7 +505,7 @@ fn stop_child_in_background(
 ) {
     thread::spawn(move || {
         // With nothing left to kill, the exit watcher was first and does the rest.
-        let Some(exit_code) = kill_and_reap(&child_arc) else {
+        let Some(exit_code) = kill_and_reap(&child_arc, false) else {
             return;
         };
         if let Some(session) = session {
@@ -467,8 +548,11 @@ pub fn spawn_exit_watcher(
                     // Stopped via stop(); that path emits process-status.
                     return;
                 };
-                match child.try_wait() {
+                match exit_of(child, manager.ends_whole_groups) {
                     Ok(Some(status)) => {
+                        // While the slot is locked, so that whoever finds it
+                        // empty also finds how the process ended.
+                        manager.note_exit(&ProcessManager::key(&instance_id, role), status);
                         *slot = None;
                         Some(status.code())
                     }
@@ -820,6 +904,46 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The wrapper script dies and the server it started lives on, which would
+    /// keep the game port from the next one.
+    #[cfg(unix)]
+    #[test]
+    fn the_rest_of_the_group_goes_with_a_child_that_exits() {
+        use std::os::unix::process::CommandExt;
+
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 300 & echo $!; exit 3"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0);
+        let mut child = command.spawn().expect("spawn wrapper");
+        let mut line = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(child.stdout.take().unwrap()),
+            &mut line,
+        )
+        .unwrap();
+        let sleeper: libc::pid_t = line.trim().parse().unwrap();
+        let _sleeper_guard = KillOnDrop(Some(sleeper));
+
+        let manager = ProcessManager::ending_whole_groups();
+        manager.insert("inst", ProcessRole::Server, child).unwrap();
+        poll_until_not_running(&manager, "inst", ProcessRole::Server);
+
+        let start = Instant::now();
+        while !process_gone(sleeper) {
+            assert!(
+                start.elapsed() < Duration::from_secs(2),
+                "{sleeper} outlived the wrapper that started it"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        let exit = manager.last_exit("inst", ProcessRole::Server).unwrap();
+        assert_eq!(exit.code(), Some(3));
     }
 
     /// pid 0 must not reach kill(2): `kill(0, SIGKILL)` would take down this
