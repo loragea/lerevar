@@ -4,7 +4,7 @@ use crate::instance_data::{strip_official_game_files, NerevarManifest};
 use crate::sync_auth::SYNC_PASSWORD_HEADER;
 use crate::sync_paths::refuse_escaping_paths;
 
-use super::host_address::{base_url, is_url_host};
+use super::host_address::{base_url, sync_port};
 use super::types::RemoteManifestSummary;
 
 /// Formats a transport failure against the base URL the request actually used —
@@ -33,11 +33,6 @@ fn connection_error(
     } else {
         format!("{context} at {base}: {err}")
     }
-}
-
-/// The sync port to name in a connection error, or `None` when `host` is a URL.
-fn port_hint(host: &str, port: u16) -> Option<u16> {
-    (!is_url_host(host)).then_some(port)
 }
 
 fn apply_sync_password(
@@ -109,7 +104,7 @@ pub(crate) async fn probe_ping(client: &Client, host: &str, port: u16) -> Result
             let message = connection_error(
                 "Failed to reach Nerevar server",
                 &base,
-                port_hint(host, port),
+                sync_port(host, port),
                 e,
             );
             if unreachable {
@@ -146,7 +141,7 @@ pub async fn fetch_manifest_summary(
         connection_error(
             "Failed to fetch manifest summary",
             &base,
-            port_hint(host, port),
+            sync_port(host, port),
             e,
         )
     })?;
@@ -188,7 +183,7 @@ pub async fn fetch_full_manifest(
         sync_password,
     );
     let response = request.send().await.map_err(|e| {
-        connection_error("Failed to fetch manifest", &base, port_hint(host, port), e)
+        connection_error("Failed to fetch manifest", &base, sync_port(host, port), e)
     })?;
 
     if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {

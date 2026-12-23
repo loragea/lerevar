@@ -1,7 +1,7 @@
 //! App-side config residue after the Tauri/core split (see AGENTS.md,
 //! "Architecture"): the plain config logic (load/persist,
 //! add/update instance, `build_instance_config`/`build_synced_instance_config`,
-//! `start_sync_server_supervisor`, ...) moved into
+//! ...) moved into
 //! `nerevar_core::config::nerevar_config`, re-exported below so every
 //! existing `crate::config::x` path in untouched files keeps resolving.
 //!

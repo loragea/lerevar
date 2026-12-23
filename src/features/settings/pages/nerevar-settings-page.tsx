@@ -54,7 +54,7 @@ export function NerevarSettingsPage() {
     try {
       await invoke("set_sync_port", { port: syncPort });
       await refreshSyncStatus();
-      toast.success("Settings saved — sync server restarted on the new port");
+      toast.success("Settings saved");
     } catch (error) {
       toast.error(String(error));
     } finally {
@@ -98,7 +98,7 @@ export function NerevarSettingsPage() {
               <h2 className="font-display text-lg tracking-[0.15em] text-accent uppercase">
                 Sync server
               </h2>
-              {status ? (
+              {status && config?.ownedInstances?.length ? (
                 <Badge
                   variant={status.serverOnline ? "default" : "secondary"}
                   className="font-mono text-[0.65rem]"
@@ -108,9 +108,8 @@ export function NerevarSettingsPage() {
               ) : null}
             </div>
             <p className="font-serif text-sm leading-relaxed text-foreground/70">
-              The local HTTP port Nerevar listens on for manifest sync, remote
-              connections, and instance hosting. Changing it saves to your config
-              and restarts the embedded sync server automatically.
+              The port Nerevar serves mods and settings on when you host an
+              instance of your own. Without one, Nerevar opens no port.
             </p>
 
             <div className="space-y-2">
@@ -171,7 +170,7 @@ export function NerevarSettingsPage() {
             ) : (
               <Save data-icon="inline-start" />
             )}
-            Save and restart sync server
+            Save settings
           </Button>
         </CardContent>
       </Card>

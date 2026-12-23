@@ -187,7 +187,7 @@ On first launch, Nerevar guides you through:
 3. **Sync port** — default `25567`; used by Nerevar’s local sync server (not the TES3MP game port).
 4. **In-app guide** — overview of hosting vs joining; read both paths before finishing setup.
 
-The sync server starts **after** onboarding completes, on the port you selected.
+The sync server runs on that port once you have an instance of your own to host. If you only join servers, Nerevar opens no port.
 
 ---
 
@@ -212,7 +212,7 @@ If you use MO2, Nerevar includes an export plugin workflow (see the **MO2 Plugin
 
 ## Settings
 
-From **Settings** you can change Nerevar’s sync port and related configuration. Changing the sync port restarts the local sync server so connected workflows use the new value. **Trusted runtime sources** lists the GitHub repositories Nerevar may download a TES3MP build from — the built-in ones (official TES3MP and the MundusPatensMP fork), which cannot be removed, plus any you add by typing its `owner/name`.
+From **Settings** you can change Nerevar’s sync port and related configuration. If you host, changing the sync port restarts the sync server on the new one. **Trusted runtime sources** lists the GitHub repositories Nerevar may download a TES3MP build from — the built-in ones (official TES3MP and the MundusPatensMP fork), which cannot be removed, plus any you add by typing its `owner/name`.
 
 ---
 

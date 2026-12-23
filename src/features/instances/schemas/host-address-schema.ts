@@ -5,7 +5,7 @@ import { z } from "zod";
  *
  * Mirrors `nerevar-core`'s `sync_client::host_address::base_url`, which is the
  * authority: a bare hostname, IP, or bracketed IPv6 literal is combined with the
- * configured sync port as `http://{host}:{port}`, while a full `http://` or
+ * configured sync port as `http://{host}:{port}` unless it names a port of its own, while a full `http://` or
  * `https://` URL — the form a host behind a reverse proxy takes — is used as the
  * base as given, with its own port and any path prefix, and the sync port is
  * ignored. Anything else is rejected here so the user hears about it before a
@@ -13,11 +13,18 @@ import { z } from "zod";
  */
 
 export const HOST_ADDRESS_HELP =
-  "Hostname or IP, or a full http(s):// URL when the host is behind a reverse proxy (then the sync port is ignored).";
+  "Hostname or IP, or a full http(s):// URL when the host is behind a reverse proxy. A port in the address replaces the sync port.";
 
-/** True when the address is a full URL, so the configured sync port is unused. */
-export function isUrlHostAddress(host: string): boolean {
-  return stripTrailingSlashes(host.trim()).includes("://");
+/** A bare host, and the port typed with it if there is one. */
+const BARE_HOST = /^(\[[^\]]+\]|[^:[\]]+)(?::(\d{1,5}))?$/;
+
+/** The address with the port that is used, for showing it to the player. */
+export function formatSyncAddress(host: string, syncPort?: number | null) {
+  const address = stripTrailingSlashes(host.trim());
+  const ownPort = BARE_HOST.exec(address)?.[2];
+  return address.includes("://") || ownPort
+    ? address
+    : `${address}:${syncPort ?? "?"}`;
 }
 
 /** The validation message for `value`, or `null` when it is a usable address. */
@@ -49,6 +56,11 @@ export function hostAddressError(value: string): string | null {
 
   if (trimmed.includes("/")) {
     return "Enter just the hostname or IP, or a full http(s):// URL";
+  }
+  const bare = BARE_HOST.exec(trimmed);
+  const port = Number(bare?.[2] ?? 1);
+  if (!bare || port < 1 || port > 65535) {
+    return "Enter a port number after the colon, e.g. mw.example.org:25567";
   }
   return null;
 }

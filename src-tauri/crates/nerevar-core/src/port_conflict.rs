@@ -117,7 +117,7 @@ pub fn conflict_for_port(
 pub fn check_startup_conflicts(config: &NerevarConfig) -> Result<Vec<PortConflict>, String> {
     let mut conflicts = Vec::new();
 
-    if config.onboarding_complete {
+    if config.needs_sync_server() {
         if let Some(conflict) =
             conflict_for_port(config.sync_port as u16, PortRole::NerevarSync, None, None)?
         {

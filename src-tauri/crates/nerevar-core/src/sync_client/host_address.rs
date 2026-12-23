@@ -5,7 +5,8 @@
 //! as `http://{host}:{port}`. A host behind an HTTPS reverse proxy cannot be
 //! expressed that way, so the field now also accepts a full `http://` or
 //! `https://` URL — optionally with an explicit port and a path prefix, for a
-//! proxy that mounts the host under a subpath.
+//! proxy that mounts the host under a subpath. A bare host may name its port too,
+//! `mw.example.org:25571`, since that is how people pass an address on.
 //!
 //! [`base_url`] is the single place those rules live: every sync request in
 //! `fetch.rs` and `download.rs` is built on what it returns, and the frontend's
@@ -13,8 +14,7 @@
 //! proxy or a `nerevar-host` serving TLS natively (`--tls-cert`/`--tls-key`);
 //! the client cannot tell the two apart and does not need to.
 
-/// True when `host` is a full URL rather than a bare hostname or IP — i.e. when
-/// the configured sync port plays no part in the address.
+/// True when `host` is a full URL rather than a bare hostname or IP.
 pub fn is_url_host(host: &str) -> bool {
     host.trim().contains("://")
 }
@@ -23,7 +23,7 @@ pub fn is_url_host(host: &str) -> bool {
 /// appended to. The returned base never ends in `/`.
 ///
 /// - A bare hostname, IP, or bracketed IPv6 literal becomes
-///   `http://{host}:{port}` — the original behaviour.
+///   `http://{host}:{port}`, or keeps the port it was typed with.
 /// - An `http://` or `https://` URL is used as given (trailing slashes trimmed)
 ///   and `port` is ignored: the URL's own port, explicit or implied by the
 ///   scheme, is the one that counts. A path prefix is preserved so routes append
@@ -71,7 +71,36 @@ pub fn base_url(host: &str, port: u16) -> Result<String, String> {
             "Host address \"{host}\" contains a path. Enter just the hostname or IP, or a full http(s):// URL."
         ));
     }
-    Ok(format!("http://{trimmed}:{port}"))
+    let (name, own_port) = split_port(trimmed)?;
+    Ok(format!("http://{name}:{}", own_port.unwrap_or(port)))
+}
+
+/// A bare host without the port it was typed with, and that port.
+fn split_port(bare: &str) -> Result<(&str, Option<u16>), String> {
+    let name_end = match bare.rfind(']') {
+        Some(bracket) => bracket + 1,
+        None => bare.find(':').unwrap_or(bare.len()),
+    };
+    let (name, rest) = bare.split_at(name_end);
+    if rest.is_empty() {
+        return Ok((name, None));
+    }
+    match rest.strip_prefix(':').map(str::parse) {
+        Some(Ok(port)) if port != 0 && !name.is_empty() => Ok((name, Some(port))),
+        _ => Err(format!(
+            "Host address \"{bare}\" should end in a port number after the colon, as in mw.example.org:25567. An IPv6 address goes in square brackets."
+        )),
+    }
+}
+
+/// The port a sync request to `host` goes to when the configured one is `port`, or `None`
+/// for a URL, whose port the reader finds in the address itself.
+pub(super) fn sync_port(host: &str, port: u16) -> Option<u16> {
+    if is_url_host(host) {
+        return None;
+    }
+    let bare = host.trim().trim_end_matches('/');
+    Some(split_port(bare).ok()?.1.unwrap_or(port))
 }
 
 /// The address to hand to the TES3MP client for the *game* connection.
@@ -79,12 +108,12 @@ pub fn base_url(host: &str, port: u16) -> Result<String, String> {
 /// TES3MP talks UDP to the game port and cannot go through an HTTPS proxy, so a
 /// URL host contributes only its hostname here — the proxy's name, which is the
 /// best available guess at where the game server listens. A bare host is passed
-/// through unchanged. Errors for exactly the inputs [`base_url`] rejects.
+/// through without its port, which is the sync server's. Errors for exactly the inputs [`base_url`] rejects.
 pub fn game_host(host: &str) -> Result<String, String> {
     let base = base_url(host, 0)?;
-    let trimmed = host.trim().trim_end_matches('/');
     if !is_url_host(host) {
-        return Ok(trimmed.to_string());
+        let (name, _) = split_port(host.trim().trim_end_matches('/'))?;
+        return Ok(name.to_string());
     }
 
     let (_, rest) = base
@@ -272,6 +301,31 @@ mod tests {
     fn a_bare_host_with_a_path_is_rejected() {
         let err = base_url("myhost/nerevar", 25567).unwrap_err();
         assert!(err.contains("path"), "unexpected message: {err}");
+    }
+
+    // ---- a port typed with a bare host ---------------------------------------------
+
+    #[test]
+    fn a_port_typed_with_a_bare_host_is_the_one_used() {
+        for (host, base, game) in [
+            ("10.0.0.5:25571", "http://10.0.0.5:25571", "10.0.0.5"),
+            (" mw.example.org:80/ ", "http://mw.example.org:80", "mw.example.org"),
+            ("[::1]:25571", "http://[::1]:25571", "[::1]"),
+        ] {
+            assert_eq!(base_url(host, 25567).unwrap(), base);
+            assert_eq!(game_host(host).unwrap(), game);
+            assert_eq!(sync_port(host, 25567), base.rsplit(':').next().unwrap().parse().ok());
+        }
+        assert_eq!(sync_port("mw.example.org", 25567), Some(25567));
+        assert_eq!(sync_port("http://mw.example.org:80", 25567), None);
+    }
+
+    #[test]
+    fn something_other_than_a_port_after_the_colon_is_rejected() {
+        for host in ["myhost:", "myhost:0", "myhost:70000", "myhost:port", ":25567", "::1", "[::1]x"] {
+            let err = base_url(host, 25567).unwrap_err();
+            assert!(err.contains("port number"), "unexpected message for {host}: {err}");
+        }
     }
 
     // ---- is_url_host ---------------------------------------------------------------

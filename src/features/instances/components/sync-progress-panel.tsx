@@ -1,23 +1,14 @@
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { formatByteSize } from "@/lib/format";
-import { syncDownloadPercent, syncOverallPercent } from "@/lib/sync-progress";
+import {
+  SYNC_PHASE_LABELS,
+  syncDownloadPercent,
+  syncOverallPercent,
+} from "@/lib/sync-progress";
 import { cn } from "@/lib/utils";
 import type { InstanceSyncStatus, SyncProgressEvent } from "@/types";
 import { Loader2, PauseCircle, X } from "lucide-react";
-
-const PHASE_LABELS: Record<SyncProgressEvent["phase"], string> = {
-  checkingUpdates: "Checking for updates",
-  verifyingExisting: "Verifying downloaded files",
-  fetchingManifest: "Fetching manifest",
-  downloading: "Downloading",
-  applyingLoadOrder: "Applying load order",
-  validating: "Verifying files",
-  writingLaunchCfg: "Writing launch config",
-  complete: "Complete",
-  cancelled: "Paused",
-  failed: "Failed",
-};
 
 type SyncProgressPanelProps = {
   progress: SyncProgressEvent | null;
@@ -51,7 +42,7 @@ export function SyncProgressPanel({
   const downloadPercent = progress ? syncDownloadPercent(progress) : 0;
 
   const phaseLabel = progress
-    ? PHASE_LABELS[progress.phase]
+    ? SYNC_PHASE_LABELS[progress.phase]
     : showResumeBanner
       ? "Resume available"
       : "Sync";

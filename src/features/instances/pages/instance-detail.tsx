@@ -16,9 +16,8 @@ import { RuntimeMismatchNotice } from "@/features/instances/components/runtime-m
 import { DeleteInstanceSection } from "@/features/instances/components/delete-instance-section";
 import { useConfig } from "@/features/config/context/config-context-provider";
 import { useInstanceProcess } from "@/features/instances/hooks/use-instance-process";
-import { useProcessStatus } from "@/features/instances/context/process-status-context";
 import { useInstanceSync } from "@/features/instances/hooks/use-instance-sync";
-import { isUrlHostAddress } from "@/features/instances/schemas/host-address-schema";
+import { formatSyncAddress } from "@/features/instances/schemas/host-address-schema";
 import { cn } from "@/lib/utils";
 import type { RuntimeMismatch } from "@/types";
 import { InstanceConfig } from "@/types";
@@ -40,15 +39,6 @@ import { Link, useParams } from "wouter";
 
 const detailCardClass =
   "gap-0 border-border/80 bg-card/70 py-0 shadow-[0_0_15px_hsl(var(--accent)/0.08)] ring-1 ring-accent/20";
-
-/**
- * How a synced instance's configured address reads in the connection summary.
- * A URL host carries its own port, so appending the (ignored) sync port to it
- * would print an address that means nothing.
- */
-function formatSyncAddress(host: string, syncPort?: number | null) {
-  return isUrlHostAddress(host) ? host : `${host}:${syncPort ?? "?"}`;
-}
 
 async function activateNerevarSync(instanceId: string) {
   try {
@@ -218,12 +208,6 @@ function ClientPlayControls({
   runtimeMismatch?: RuntimeMismatch | null;
 }) {
   const client = useInstanceProcess(instanceId, "client", synced);
-  const { client: globalClient } = useProcessStatus();
-  const launchBlocked =
-    !client.canLaunch ||
-    (globalClient.instanceId !== null &&
-      globalClient.instanceId !== instanceId &&
-      (globalClient.running || globalClient.launching));
   // A client on a different TES3MP build from the server it is joining does
   // not work, so the launch waits for the update. The backend refuses it too;
   // this only saves the round trip and explains why.
@@ -234,13 +218,7 @@ function ClientPlayControls({
       <Button
         variant="launch"
         className="h-10 w-full text-base"
-        disabled={
-          client.running ||
-          client.launching ||
-          launchBlocked ||
-          syncBusy ||
-          versionBlocked
-        }
+        disabled={!client.canLaunch || syncBusy || versionBlocked}
         onClick={() => void client.launch()}
       >
         <Play data-icon="inline-start" />
@@ -255,7 +233,7 @@ function ClientPlayControls({
             variant="outline"
             size="sm"
             className="h-10 w-full text-base"
-            disabled={client.running || client.launching || launchBlocked}
+            disabled={!client.canLaunch}
             onClick={() => void client.launch(true)}
           >
             <Play data-icon="inline-start" />
@@ -273,7 +251,7 @@ function ClientPlayControls({
         <Square data-icon="inline-start" />
         Stop client
       </Button>
-      {launchBlocked && !client.running ? (
+      {client.busyElsewhere ? (
         <p className="font-serif text-sm text-foreground/60">
           Another client is already running. Stop it from the right side panel
           first.
@@ -286,18 +264,6 @@ function ClientPlayControls({
 function OwnedPlaySection({ instance }: { instance: InstanceConfig }) {
   const client = useInstanceProcess(instance.id, "client");
   const server = useInstanceProcess(instance.id, "server");
-  const { client: globalClient, server: globalServer } = useProcessStatus();
-
-  const clientBlocked =
-    !client.canLaunch ||
-    (globalClient.instanceId !== null &&
-      globalClient.instanceId !== instance.id &&
-      (globalClient.running || globalClient.launching));
-  const serverBlocked =
-    !server.canLaunch ||
-    (globalServer.instanceId !== null &&
-      globalServer.instanceId !== instance.id &&
-      (globalServer.running || globalServer.launching));
 
   return (
     <>
@@ -309,7 +275,7 @@ function OwnedPlaySection({ instance }: { instance: InstanceConfig }) {
           <Button
             variant="launch"
             className="h-10 w-full text-base"
-            disabled={client.running || client.launching || clientBlocked}
+            disabled={!client.canLaunch}
             onClick={() => void client.launch()}
           >
             <Play data-icon="inline-start" />
@@ -318,7 +284,7 @@ function OwnedPlaySection({ instance }: { instance: InstanceConfig }) {
           <Button
             variant="server"
             className="h-10 w-full text-base"
-            disabled={server.running || server.launching || serverBlocked}
+            disabled={!server.canLaunch}
             onClick={() => void server.launch()}
           >
             <Server data-icon="inline-start" />
@@ -345,13 +311,13 @@ function OwnedPlaySection({ instance }: { instance: InstanceConfig }) {
             Stop server
           </Button>
         </div>
-        {clientBlocked && !client.running ? (
+        {client.busyElsewhere ? (
           <p className="font-serif text-sm text-foreground/60">
             Another client is already running. Stop it from the right side panel
             first.
           </p>
         ) : null}
-        {serverBlocked && !server.running ? (
+        {server.busyElsewhere ? (
           <p className="font-serif text-sm text-foreground/60">
             Another server is already running. Stop it from the left side panel
             first.
@@ -523,6 +489,16 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
         />
       ) : null}
 
+      <ClientPlayControls
+        instanceId={instance.id}
+        synced
+        syncBusy={syncBusy}
+        runtimeMismatch={sync.runtimeMismatch}
+        description="Checks the host for mod updates, syncs if needed, then connects to the TES3MP server."
+      />
+
+      <Separator className="bg-border/60" />
+
       <DetailSection
         title="Connection"
         description={
@@ -531,32 +507,22 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
             : "Manage your link to this Nerevar server."
         }
       >
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Button
-            variant="outline"
-            className={cn(
-              "h-10 w-full font-display text-base tracking-[0.15em] uppercase",
-              "border-accent/40 hover:border-accent/60 hover:bg-accent/5",
-            )}
-            disabled={syncBusy || client.running || client.launching}
-            onClick={() => void sync.startSync()}
-          >
-            {syncBusy ? (
-              <RefreshCw className="animate-spin" data-icon="inline-start" />
-            ) : (
-              <Network data-icon="inline-start" />
-            )}
-            {sync.resumeStatus?.canResume ? "Resume sync" : "Sync from host"}
-          </Button>
-          <Button
-            variant="secondary"
-            className="h-10 w-full"
-            disabled={syncBusy || client.running || client.launching}
-            onClick={() => void sync.cancelSync()}
-          >
-            Cancel sync
-          </Button>
-        </div>
+        <Button
+          variant="outline"
+          className={cn(
+            "h-10 w-full font-display text-base tracking-[0.15em] uppercase",
+            "border-accent/40 hover:border-accent/60 hover:bg-accent/5",
+          )}
+          disabled={syncBusy || client.running}
+          onClick={() => void sync.startSync()}
+        >
+          {syncBusy ? (
+            <RefreshCw className="animate-spin" data-icon="inline-start" />
+          ) : (
+            <Network data-icon="inline-start" />
+          )}
+          {sync.resumeStatus?.canResume ? "Resume sync" : "Sync from host"}
+        </Button>
       </DetailSection>
 
       <Separator className="bg-border/60" />
@@ -567,16 +533,6 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
       >
         <InstanceEditSection instanceId={instance.id} isSynced />
       </DetailSection>
-
-      <Separator className="bg-border/60" />
-
-      <ClientPlayControls
-        instanceId={instance.id}
-        synced
-        syncBusy={syncBusy}
-        runtimeMismatch={sync.runtimeMismatch}
-        description="Checks the host for mod updates, syncs if needed, then connects to the TES3MP server."
-      />
 
       <Separator className="bg-border/60" />
 

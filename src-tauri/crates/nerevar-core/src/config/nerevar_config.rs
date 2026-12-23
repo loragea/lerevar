@@ -160,7 +160,7 @@ pub fn load_or_create_nerevar_config(state: &Mutex<AppState>) -> Result<NerevarC
 }
 
 pub async fn complete_onboarding(state: &Mutex<AppState>) -> Result<(), String> {
-    let (sink, config, start_sync_server) = {
+    let (sink, config, newly_complete) = {
         let mut state = state.lock().unwrap();
         let was_complete = state.nerevar_config.onboarding_complete;
         state.nerevar_config.onboarding_complete = true;
@@ -171,9 +171,7 @@ pub async fn complete_onboarding(state: &Mutex<AppState>) -> Result<(), String> 
         .map_err(|e| e.to_string())?;
         log::info!("Onboarding marked as complete in config and app state");
 
-        if !was_complete {
-            start_sync_server_supervisor(&mut state);
-        }
+        state.update_sync_server();
 
         (
             state
@@ -187,7 +185,7 @@ pub async fn complete_onboarding(state: &Mutex<AppState>) -> Result<(), String> 
 
     emit_event(&*sink, "on_config_change", &config);
 
-    if start_sync_server {
+    if newly_complete {
         let sink = sink.clone();
         // `tokio::spawn`, not `tauri::async_runtime::spawn` (the Tauri/core
         // split; see AGENTS.md, "Architecture"): this fn now lives in core,
@@ -203,23 +201,6 @@ pub async fn complete_onboarding(state: &Mutex<AppState>) -> Result<(), String> 
     }
 
     Ok(())
-}
-
-fn start_sync_server_supervisor(state: &mut AppState) {
-    if let Some(tx) = state.server_enabled_tx.clone() {
-        let _ = tx.send(true);
-    }
-
-    let port = state.nerevar_config.sync_port;
-    if let Some(tx) = state.server_port_tx.clone() {
-        let _ = tx.send(port);
-    }
-
-    let next_retry = state.server_retry_generation.wrapping_add(1);
-    state.server_retry_generation = next_retry;
-    if let Some(tx) = state.server_retry_tx.clone() {
-        let _ = tx.send(next_retry);
-    }
 }
 
 pub async fn set_root_path(state: &Mutex<AppState>, path: String) -> Result<(), String> {
@@ -263,7 +244,7 @@ pub async fn set_sync_port(state: &Mutex<AppState>, port: i32) -> Result<(), Str
         return Err(format!("Sync port must be between 1 and 65535, got {port}"));
     }
 
-    let (config_path, config_snapshot, tx, sink, restart_server) = {
+    let (config_path, config_snapshot, tx, sink) = {
         let mut guard = state
             .lock()
             .map_err(|_| "App state lock poisoned".to_string())?;
@@ -273,7 +254,6 @@ pub async fn set_sync_port(state: &Mutex<AppState>, port: i32) -> Result<(), Str
             guard.nerevar_config.clone(),
             guard.server_port_tx.clone(),
             guard.event_sink.clone(),
-            guard.nerevar_config.onboarding_complete,
         )
     };
 
@@ -283,10 +263,9 @@ pub async fn set_sync_port(state: &Mutex<AppState>, port: i32) -> Result<(), Str
     )
     .map_err(|e| e.to_string())?;
 
-    if restart_server {
-        if let Some(tx) = tx {
-            let _ = tx.send(port);
-        }
+    // The supervisor takes note of the port even while it runs no server.
+    if let Some(tx) = tx {
+        let _ = tx.send(port);
     }
 
     if let Some(sink) = sink {
@@ -419,7 +398,7 @@ pub fn unique_synced_instance_name(config: &NerevarConfig, desired: &str) -> Str
     unique_instance_name(desired, &taken)
 }
 
-fn persist_owned_instance_to_config(
+pub(crate) fn persist_owned_instance_to_config(
     state: &Mutex<AppState>,
     instance: InstanceConfig,
 ) -> Result<(NerevarConfig, Arc<dyn EventSink>), String> {
@@ -437,6 +416,7 @@ fn persist_owned_instance_to_config(
         serde_json::to_string_pretty(&guard.nerevar_config).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    guard.update_sync_server();
 
     let config = guard.nerevar_config.clone();
     let sink = guard

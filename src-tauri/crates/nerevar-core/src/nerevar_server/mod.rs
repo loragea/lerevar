@@ -9,11 +9,17 @@ use log::info;
 
 pub use routes::router;
 
+/// Binds through `std`, whose sockets child processes do not inherit. On
+/// Windows Tokio's own are inherited: a game started by Nerevar then kept the
+/// port open after Nerevar had gone, and the next Nerevar could not have it.
 pub async fn try_bind(port: i32) -> Result<tokio::net::TcpListener, String> {
     let addr = format!("0.0.0.0:{port}");
-    tokio::net::TcpListener::bind(&addr)
-        .await
-        .map_err(|error| format!("Failed to bind to {addr}: {error}"))
+    let bind = || {
+        let listener = std::net::TcpListener::bind(&addr)?;
+        listener.set_nonblocking(true)?;
+        tokio::net::TcpListener::from_std(listener)
+    };
+    bind().map_err(|error: std::io::Error| format!("Failed to bind to {addr}: {error}"))
 }
 
 pub async fn serve(
@@ -69,5 +75,35 @@ impl Transport for PlainHttp {
         ctx: Arc<state::ServerContext>,
     ) -> ServeFuture {
         Box::pin(serve(listener, ctx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    #[tokio::test]
+    async fn a_running_child_does_not_keep_the_port_taken() {
+        let listener = try_bind(0).await.unwrap();
+        let port = i32::from(listener.local_addr().unwrap().port());
+
+        let mut child = if cfg!(windows) {
+            Command::new("ping")
+        } else {
+            Command::new("sleep")
+        };
+        if cfg!(windows) {
+            child.args(["-n", "60", "127.0.0.1"]);
+        } else {
+            child.arg("60");
+        }
+        let mut child = child.stdout(Stdio::null()).spawn().unwrap();
+
+        drop(listener);
+        let again = try_bind(port).await;
+        let _ = child.kill();
+        let _ = child.wait();
+        again.unwrap();
     }
 }
