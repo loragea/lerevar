@@ -144,7 +144,7 @@ pub struct RuntimeMismatch {
     pub installed_tag: String,
     /// The repository an update would be fetched from: the instance's own,
     /// which the player chose. Never the hinted one on the strength of the
-    /// hint alone.
+    /// hint alone. Empty when the instance's runtime came from no repository.
     pub repo: String,
     /// Whether this blocks launching. False when there is nothing to compare —
     /// one side's build hash is unknown, and the runtime came from a folder or
@@ -318,7 +318,7 @@ fn tag_mismatch(
             )
         }
         Some(RuntimeSource::LocalDirectory { .. }) => (
-            hint_repo.clone(),
+            String::new(),
             String::new(),
             false,
             format!(
@@ -327,7 +327,7 @@ fn tag_mismatch(
             ),
         ),
         Some(RuntimeSource::Archive { .. }) => (
-            hint_repo.clone(),
+            String::new(),
             String::new(),
             false,
             format!(
@@ -336,7 +336,7 @@ fn tag_mismatch(
             ),
         ),
         None => (
-            hint_repo.clone(),
+            String::new(),
             String::new(),
             false,
             format!(
@@ -350,9 +350,13 @@ fn tag_mismatch(
     if !hint_repo_trusted {
         message.push(' ');
         message.push_str(&format!(
-            "The server suggests {hint_repo}, which is not one of your trusted sources; \
-             Lerevar looks for {required_tag} in {repo} instead."
+            "The server suggests {hint_repo}, which is not one of your trusted sources"
         ));
+        message.push_str(&if enforced {
+            format!("; Lerevar looks for {required_tag} in {repo} instead.")
+        } else {
+            ".".to_string()
+        });
     }
 
     Some(RuntimeMismatch {
@@ -667,6 +671,30 @@ mod tests {
                 mismatch.message
             );
         }
+    }
+
+    /// Nothing is fetched for such a runtime, so the player is not told that
+    /// something will be, least of all from the repository just called untrusted.
+    #[test]
+    fn a_local_runtime_is_not_said_to_update_from_an_untrusted_repository() {
+        let mismatch = runtime_mismatch(
+            "i1",
+            Some(&github("attacker/tes3mp", "0.9.9")),
+            Some(&RuntimeSource::LocalDirectory {
+                path: "/opt/tes3mp".to_string(),
+            }),
+            &Builds::default(),
+            &TrustedRuntimeRepos::builtin_only(),
+        )
+        .expect("the requirement is still worth reporting");
+        assert_eq!(mismatch.repo, "");
+        assert!(
+            mismatch.message.ends_with(
+                "The server suggests attacker/tes3mp, which is not one of your trusted sources."
+            ),
+            "{}",
+            mismatch.message
+        );
     }
 
     #[test]

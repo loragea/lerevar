@@ -18,7 +18,7 @@ installedTag: string,
 /**
  * The repository an update would be fetched from: the instance's own,
  * which the player chose. Never the hinted one on the strength of the
- * hint alone.
+ * hint alone. Empty when the instance's runtime came from no repository.
  */
 repo: string, 
 /**
