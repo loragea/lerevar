@@ -481,8 +481,10 @@ async fn admin_status(State(ctx): State<Arc<ServerContext>>) -> Response {
 /// already exists in `data/` is a replace-at-apply, which the pending set
 /// records and `GET /admin/status` reports.
 ///
-/// A failed upload leaves nothing behind — no `.part`, no half-extracted
-/// tree, no record.
+/// An upload that is refused, or that ends before its last byte, changes
+/// nothing: no `.part` and no half-extracted tree stays, and what was staged
+/// under the name before is still there. One that arrived whole is staged also
+/// if its sender is gone by then.
 async fn upload_package(
     State(ctx): State<Arc<ServerContext>>,
     Extension(identity): Extension<AdminIdentity>,
@@ -671,14 +673,15 @@ async fn delete_package(
     let target = name.clone();
     let found = blocking(move || -> Result<bool, AdminError> {
         let mut pending = load_pending(&data_dir)?;
-        if pending.remove_staged(&target) {
-            let staged = staged_package_dir(&data_dir, &target);
+        if let Some(taken_back) = pending.remove_staged(&target) {
+            // The record first: files without one are in nobody's way.
+            save_pending(&data_dir, &pending)?;
+            let staged = staged_package_dir(&data_dir, &taken_back.name);
             if let Err(error) = std::fs::remove_dir_all(&staged) {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     return Err(format!("Failed to delete {}: {error}", staged.display()).into());
                 }
             }
-            save_pending(&data_dir, &pending)?;
             return Ok(true);
         }
 

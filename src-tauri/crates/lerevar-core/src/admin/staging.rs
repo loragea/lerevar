@@ -124,28 +124,34 @@ impl PendingChanges {
         self.staged.is_empty() && self.removals.is_empty() && self.load_order.is_none()
     }
 
-    /// Drops a staged package from the set, reporting whether it was there.
-    /// The caller deletes its directory; this only edits the record.
-    pub fn remove_staged(&mut self, name: &str) -> bool {
-        let before = self.staged.len();
-        self.staged.retain(|package| package.name != name);
-        before != self.staged.len()
+    /// Drops a staged package from the set, and returns its record if it was
+    /// there. The caller deletes its directory; this only edits the record.
+    ///
+    /// Names are matched in any case, here and below, as an apply matches them.
+    pub fn remove_staged(&mut self, name: &str) -> Option<StagedPackage> {
+        let index = self
+            .staged
+            .iter()
+            .position(|package| package.name.eq_ignore_ascii_case(name))?;
+        Some(self.staged.remove(index))
     }
 
     /// Records an upload, replacing any earlier upload under the same name —
     /// re-uploading is how an admin corrects a mistake, not an error.
     pub fn upsert_staged(&mut self, package: StagedPackage) {
-        self.remove_staged(&package.name);
+        while self.remove_staged(&package.name).is_some() {}
         // A name that was marked for removal and is now being uploaded is an
         // ordinary replace: apply installs the new tree over the old one.
-        self.removals.retain(|name| name != &package.name);
+        self.removals
+            .retain(|name| !name.eq_ignore_ascii_case(&package.name));
         self.staged.push(package);
         self.staged.sort_by(|a, b| a.name.cmp(&b.name));
     }
 
     /// Marks an existing `data/` package for deletion at apply.
     pub fn mark_removal(&mut self, name: &str) {
-        if !self.removals.iter().any(|existing| existing == name) {
+        let marked = |existing: &String| existing.eq_ignore_ascii_case(name);
+        if !self.removals.iter().any(marked) {
             self.removals.push(name.to_string());
             self.removals.sort();
         }
@@ -487,9 +493,22 @@ mod tests {
         assert_eq!(pending.staged.len(), 1);
         assert_eq!(pending.staged[0].plugins, vec!["other.esp".to_string()]);
 
-        assert!(pending.remove_staged("Better Bodies"));
-        assert!(!pending.remove_staged("Better Bodies"));
+        assert!(pending.remove_staged("Better Bodies").is_some());
+        assert!(pending.remove_staged("Better Bodies").is_none());
         assert!(pending.is_empty());
+    }
+
+    /// An apply refuses a set that stages and removes the same package, and it
+    /// does not care how the name is written.
+    #[test]
+    fn an_upload_in_another_spelling_replaces_and_unmarks_as_well() {
+        let mut pending = PendingChanges::default();
+        pending.mark_removal("Better Bodies");
+        pending.upsert_staged(staged("better bodies", true));
+        assert!(pending.removals.is_empty());
+        pending.upsert_staged(staged("BETTER BODIES", true));
+        assert_eq!(pending.staged.len(), 1);
+        assert_eq!(pending.staged[0].name, "BETTER BODIES");
     }
 
     #[test]
