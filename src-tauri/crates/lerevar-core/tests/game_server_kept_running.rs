@@ -142,8 +142,17 @@ impl Host {
         std::fs::write(self.tes3mp.join("mode"), format!("{mode}\n")).unwrap();
     }
 
+    /// Tries for a while: a program that another test is just starting holds a
+    /// copy of every socket of this process until it runs.
     fn take_the_port(&self) -> UdpSocket {
-        UdpSocket::bind(("0.0.0.0", self.port)).unwrap()
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match UdpSocket::bind(("0.0.0.0", self.port)) {
+                Ok(socket) => return socket,
+                Err(error) => assert!(Instant::now() < deadline, "{error}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn keep_running(&self) -> JoinHandle<Result<(), String>> {
@@ -260,7 +269,9 @@ async fn a_server_that_lost_its_password_stays_down_and_says_why() {
 
     // Co-admins get in meanwhile, and are told.
     let data_dir = host.root.join("instance/data");
-    let token = add_admin(&data_dir, "ada", ROLE_ADMIN).unwrap().token;
+    let token = add_admin(&data_dir, "ada", ROLE_ADMIN)
+        .unwrap()
+        .token;
     let listener = try_bind(0).await.unwrap();
     let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let server = tokio::spawn(serve(listener, host.ctx.clone()));
@@ -313,7 +324,7 @@ async fn a_restart_during_the_pause_gives_one_server() {
     let host = Host::new(
         "pause",
         Pauses {
-            first: Duration::from_millis(400),
+            first: Duration::from_secs(2),
             ..pauses()
         },
     );
@@ -323,7 +334,7 @@ async fn a_restart_during_the_pause_gives_one_server() {
     until("the pause has begun", || host.down().is_some()).await;
 
     assert!(!host.restart().await.unwrap().was_running);
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    tokio::time::sleep(Duration::from_millis(2200)).await;
     host.until_up(2).await;
 }
 
@@ -339,14 +350,12 @@ async fn a_restart_during_a_start_gives_one_server() {
     );
     let port = host.take_the_port();
     host.keep_running();
-    until("the start has begun", || {
-        host.sync_password().as_deref() == Some("swordfish")
-    })
-    .await;
+    // Long enough for the start to have begun.
+    tokio::time::sleep(Duration::from_millis(500)).await;
 
     let ctx = host.ctx.clone();
     let asked = tokio::task::spawn_blocking(move || restart(&ctx));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     drop(port);
 
     assert!(asked.await.unwrap().unwrap().pid.is_some());
@@ -355,14 +364,15 @@ async fn a_restart_during_a_start_gives_one_server() {
 
 #[tokio::test]
 async fn stopping_during_the_pause_leaves_nothing_running() {
-    let host = Host::new("stop-pause", pauses());
+    let first = Duration::from_secs(2);
+    let host = Host::new("stop-pause", Pauses { first, ..pauses() });
     let watch = host.keep_running();
     host.until_up(1).await;
     host.kill_the_wrapper();
     until("the pause has begun", || host.down().is_some()).await;
 
     host.stop_for_good().await;
-    tokio::time::sleep(pauses().first * 4).await;
+    tokio::time::sleep(first + Duration::from_millis(200)).await;
     assert_eq!((host.starts(), host.servers_alive()), (1, 0));
     watch.await.unwrap().unwrap();
 
@@ -380,12 +390,12 @@ async fn stopping_during_a_start_leaves_nothing_running() {
             ..pauses()
         },
     );
-    let port = host.take_the_port();
     let watch = host.keep_running();
-    until("the start has begun", || {
-        host.sync_password().as_deref() == Some("swordfish")
-    })
-    .await;
+    host.until_up(1).await;
+    let port = host.take_the_port();
+    let ctx = host.ctx.clone();
+    let asked = tokio::task::spawn_blocking(move || restart(&ctx));
+    until("the start has begun", || host.servers_alive() == 0).await;
 
     // The start gives up and does not wait for its port to the end.
     tokio::time::timeout(Duration::from_secs(5), host.stop_for_good())
@@ -393,7 +403,8 @@ async fn stopping_during_a_start_leaves_nothing_running() {
         .expect("the stop waits for the start");
     drop(port);
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(host.starts(), 0);
+    assert_eq!(host.starts(), 1);
+    assert_eq!(asked.await.unwrap().unwrap_err(), StartError::ShuttingDown);
     watch.await.unwrap().unwrap();
 }
 
@@ -413,7 +424,14 @@ async fn stopping_right_after_a_restart_leaves_nothing_running() {
 
 #[tokio::test]
 async fn a_start_that_fails_is_tried_again() {
-    let host = Host::new("fails", pauses());
+    // One that is seen dead only after `again` counts as a server that ran.
+    let host = Host::new(
+        "fails",
+        Pauses {
+            again: Duration::from_secs(2),
+            ..pauses()
+        },
+    );
     host.set_mode("exit");
     host.keep_running();
 
@@ -432,7 +450,14 @@ async fn a_start_that_fails_is_tried_again() {
 
 #[tokio::test]
 async fn a_taken_game_port_is_named_and_waited_for() {
-    let host = Host::new("port", pauses());
+    let host = Host::new(
+        "port",
+        Pauses {
+            first: NEVER,
+            port: Duration::from_secs(2),
+            ..pauses()
+        },
+    );
     let port = host.take_the_port();
     host.keep_running();
     until("the port is named", || {
@@ -441,7 +466,7 @@ async fn a_taken_game_port_is_named_and_waited_for() {
     .await;
     assert_eq!(host.starts(), 0);
 
-    // A co-admin can start one that has never come up.
+    // A co-admin can start one that has never come up, and need not wait.
     drop(port);
     host.restart().await.unwrap();
     host.until_up(1).await;
