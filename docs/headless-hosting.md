@@ -520,6 +520,8 @@ apply*, which `status` reports. A name is one plain path segment: no `/`, no
 `..`, no `.`-leading or reserved names (`data`, `tes3mp`, `.lerevar`), at most
 128 characters. The body limit on this route only is **4 GiB**; if you front the
 daemon with a reverse proxy, raise its limit for `PUT /admin/packages/*` too.
+Others can go on changing and applying things while an upload is on its way. One
+that is broken off leaves nothing behind.
 
 **Set the load order.** The body is exactly the `load-order.json` document the
 desktop app writes, so the rules are that file's rules; on top of them an entry
@@ -555,7 +557,8 @@ curl -X POST -H "$A" "$H/admin/apply"      # returns the new manifest summary
 curl -X POST -H "$A" "$H/admin/discard"    # clears staging and the pending set
 ```
 
-Apply is serialized: a second one while the first is running is a `409`.
+Apply is serialized: a second one while the first is running is a `409`. An
+apply or a restart that has begun is finished even if its caller goes away.
 Applying with nothing pending is a `200` that still rebuilds — that is how you
 regenerate a manifest after changing files on the host by hand. Players pick
 the new manifest up on their next sync.

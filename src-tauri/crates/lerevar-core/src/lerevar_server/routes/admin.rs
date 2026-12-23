@@ -35,9 +35,11 @@
 //! discard takes whatever is staged. A caller that says which state it read
 //! ([`EXPECTED_REVISION_HEADER`]) gets a `412` when that state is gone.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Extension, Path as AxumPath, Request, State};
@@ -61,7 +63,7 @@ use crate::admin::{
     stage_uploaded_archive, AdminPendingReply, ApplyPlan, Capability, ADMIN_APPLY_EVENT,
     ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
 };
-use crate::instance_data::LoadOrder;
+use crate::instance_data::{lerevar_dir, LoadOrder};
 use crate::instance_setup::password_to_host_with;
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::ProcessRole;
@@ -298,6 +300,18 @@ where
     }
 }
 
+/// Runs `work` whether or not the caller waits for it. The server drops a
+/// handler whose connection is gone, and a change that has begun must not stop
+/// halfway because a co-admin closed the app or a proxy gave up.
+async fn to_the_end(work: impl Future<Output = Response> + Send + 'static) -> Response {
+    tokio::spawn(work).await.unwrap_or_else(|error| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Admin task failed: {error}"),
+        )
+    })
+}
+
 fn pending_response(data_dir: &Path) -> Response {
     Json(AdminPendingReply {
         pending_changes: pending_changes_for(data_dir),
@@ -455,7 +469,7 @@ async fn admin_status(State(ctx): State<Arc<ServerContext>>) -> Response {
 ///
 /// The body is the archive itself, raw: no multipart, so a client is one
 /// `curl --upload-file` and a server-side upload is one streamed write. It
-/// lands in `staging/<name>.part`, is extracted into `staging/<name>/`, and is
+/// lands in a file of its own, is extracted into `staging/<name>/`, and is
 /// recorded in `pending.json`; `data/` is untouched until apply. A name that
 /// already exists in `data/` is a replace-at-apply, which the pending set
 /// records and `GET /admin/status` reports.
@@ -478,31 +492,51 @@ async fn upload_package(
         Err((status, message)) => return error_response(status, message),
     };
 
+    // Received before the write lock is taken: gigabytes over a home line take
+    // hours, and nobody else could change anything meanwhile.
+    let received = match ReceivedArchive::create_in(&hosted.data_dir) {
+        Ok(received) => received,
+        Err(error) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, error),
+    };
+    let archive_bytes = match stream_body_to_file(body, &received.0).await {
+        Ok(bytes) => bytes,
+        Err(reason) => return error_response(StatusCode::BAD_REQUEST, reason),
+    };
+
+    to_the_end(stage_received(
+        ctx,
+        identity,
+        hosted,
+        name,
+        received,
+        archive_bytes,
+    ))
+    .await
+}
+
+/// Makes a staged package of an archive that has arrived whole.
+async fn stage_received(
+    ctx: Arc<ServerContext>,
+    identity: AdminIdentity,
+    hosted: Hosted,
+    name: String,
+    received: ReceivedArchive,
+    archive_bytes: u64,
+) -> Response {
     // Serialized with every other admin write: two uploads landing at once
     // would otherwise read and write `pending.json` over each other.
     let _guard = ctx.admin_write_lock.lock().await;
-
-    let staging = staging_dir(&hosted.data_dir);
-    if let Err(error) = tokio::fs::create_dir_all(&staging).await {
-        return error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Failed to create {}: {error}", staging.display()),
-        );
-    }
-
-    let archive = staged_archive_path(&hosted.data_dir, &name);
-    let archive_bytes = match stream_body_to_file(body, &archive).await {
-        Ok(bytes) => bytes,
-        Err(reason) => {
-            let _ = tokio::fs::remove_file(&archive).await;
-            return error_response(StatusCode::BAD_REQUEST, reason);
-        }
-    };
 
     let data_dir = hosted.data_dir.clone();
     let staged_by = identity.name.clone();
     let staged_name = name.clone();
     let staged = blocking(move || -> Result<_, AdminError> {
+        let archive = staged_archive_path(&data_dir, &staged_name);
+        let staging = staging_dir(&data_dir);
+        std::fs::create_dir_all(&staging)
+            .map_err(|error| format!("Failed to create {}: {error}", staging.display()))?;
+        std::fs::rename(&received.0, &archive)
+            .map_err(|error| format!("Failed to move the upload into staging: {error}"))?;
         let replaces_existing = data_package_names(&data_dir)?
             .iter()
             .any(|existing| existing.eq_ignore_ascii_case(&staged_name));
@@ -526,10 +560,37 @@ async fn upload_package(
         Ok(staged) => Json(staged).into_response(),
         // Extraction refuses a body that is not an archive; that is the
         // client's mistake, not the host's.
-        Err(error) => {
-            let _ = tokio::fs::remove_file(&archive).await;
-            error.into_response()
+        Err(error) => error.into_response(),
+    }
+}
+
+/// The file an upload arrives in, `<data dir>/.lerevar/uploads/<id>.part`. It
+/// is outside `staging/`, which an apply or a discard may clear meanwhile. The
+/// file goes with this value, also when the sender hangs up.
+struct ReceivedArchive(PathBuf);
+
+/// How long an upload may have received nothing before it counts as left behind
+/// by a host that was stopped.
+const ABANDONED_UPLOAD_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+impl ReceivedArchive {
+    fn create_in(data_dir: &Path) -> Result<Self, String> {
+        let dir = lerevar_dir(data_dir).join("uploads");
+        std::fs::create_dir_all(&dir)
+            .map_err(|error| format!("Failed to create {}: {error}", dir.display()))?;
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let age = entry.metadata().and_then(|file| file.modified());
+            if age.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > ABANDONED_UPLOAD_AGE)) {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
+        Ok(Self(dir.join(format!("{}.part", uuid::Uuid::new_v4()))))
+    }
+}
+
+impl Drop for ReceivedArchive {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
@@ -786,6 +847,14 @@ async fn apply(
     Extension(identity): Extension<AdminIdentity>,
     headers: HeaderMap,
 ) -> Response {
+    to_the_end(apply_staged(ctx, identity, headers)).await
+}
+
+async fn apply_staged(
+    ctx: Arc<ServerContext>,
+    identity: AdminIdentity,
+    headers: HeaderMap,
+) -> Response {
     let Ok(_guard) = ctx.admin_write_lock.try_lock() else {
         return error_response(
             StatusCode::CONFLICT,
@@ -924,6 +993,10 @@ async fn restart(
     State(ctx): State<Arc<ServerContext>>,
     Extension(identity): Extension<AdminIdentity>,
 ) -> Response {
+    to_the_end(restart_server(ctx, identity)).await
+}
+
+async fn restart_server(ctx: Arc<ServerContext>, identity: AdminIdentity) -> Response {
     let Some(manager) = ctx.process_manager.clone() else {
         return error_response(
             StatusCode::CONFLICT,

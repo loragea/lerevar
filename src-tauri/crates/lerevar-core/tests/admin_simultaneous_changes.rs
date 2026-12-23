@@ -1,10 +1,16 @@
-//! Several co-admins at one host at the same time.
+//! Several co-admins at one host at the same time, and co-admins who leave
+//! before their change is done.
 
 mod co_admin_host;
 
-use co_admin_host::CoAdminHost;
-use lerevar_core::admin::{load_pending, EXPECTED_REVISION_HEADER};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use co_admin_host::{write, zip, CoAdminHost};
+use lerevar_core::admin::{load_pending, ADMIN_APPLY_EVENT, EXPECTED_REVISION_HEADER};
 use serde_json::{json, Value};
+use tokio::io::AsyncWriteExt as _;
+use tokio::net::TcpStream;
 
 async fn load_order(host: &CoAdminHost) -> Value {
     reqwest::Client::new()
@@ -72,4 +78,112 @@ async fn a_change_based_on_a_state_that_is_gone_is_refused() {
         200
     );
     assert_eq!(post(&host, "load-order", None, Some(&theirs)).await, 200);
+}
+
+/// Opens a request by hand, so that a test decides how much of it is sent and
+/// when the connection goes.
+async fn open_request(host: &CoAdminHost, line: &str, body_length: usize) -> TcpStream {
+    let authority = host.address.strip_prefix("http://").unwrap();
+    let mut connection = TcpStream::connect(authority).await.unwrap();
+    let head = format!(
+        "{line} HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {}\r\n\
+         Content-Length: {body_length}\r\n\r\n",
+        host.token
+    );
+    connection.write_all(head.as_bytes()).await.unwrap();
+    connection
+}
+
+/// Every file under the instance's own folder that an unfinished upload left.
+fn unfinished_uploads(host: &CoAdminHost) -> Vec<PathBuf> {
+    ["uploads", "staging"]
+        .iter()
+        .filter_map(|dir| std::fs::read_dir(host.data_dir.join(".lerevar").join(dir)).ok())
+        .flatten()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "part")
+        })
+        .collect()
+}
+
+async fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
+    for _ in 0..600 {
+        if holds() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{what}: not within 30 seconds");
+}
+
+#[tokio::test]
+async fn an_upload_on_its_way_keeps_nobody_else_from_changing_things() {
+    let host = CoAdminHost::start(&[("ModA", &["a.esp"])]).await;
+    let archive = zip(&["New/new.esp"]);
+    let (first, rest) = archive.split_at(20);
+    let mut upload = open_request(&host, "PUT /admin/packages/New", archive.len()).await;
+    upload.write_all(first).await.unwrap();
+    wait_until("the upload has begun", || {
+        !unfinished_uploads(&host).is_empty()
+    })
+    .await;
+
+    let read = load_order(&host).await;
+    let changed = without(&read["current"], 0);
+    let others = async {
+        assert_eq!(post(&host, "load-order", None, Some(&changed)).await, 200);
+        assert_eq!(post(&host, "apply", None, None).await, 200);
+    };
+    tokio::time::timeout(Duration::from_secs(20), others)
+        .await
+        .expect("others need not wait for the upload");
+
+    upload.write_all(rest).await.unwrap();
+    wait_until("the upload is staged", || {
+        load_pending(&host.data_dir).is_ok_and(|pending| pending.staged.len() == 1)
+    })
+    .await;
+    assert!(unfinished_uploads(&host).is_empty());
+}
+
+#[tokio::test]
+async fn an_upload_that_is_broken_off_leaves_nothing_on_the_host() {
+    let host = CoAdminHost::start(&[]).await;
+    let archive = zip(&["New/new.esp"]);
+    let mut upload = open_request(&host, "PUT /admin/packages/New", archive.len()).await;
+    upload.write_all(&archive[..20]).await.unwrap();
+    wait_until("the upload has begun", || {
+        !unfinished_uploads(&host).is_empty()
+    })
+    .await;
+
+    drop(upload);
+    wait_until("the unfinished file is gone", || {
+        unfinished_uploads(&host).is_empty()
+    })
+    .await;
+    assert!(load_pending(&host.data_dir).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_apply_is_finished_after_its_caller_has_gone() {
+    let host = CoAdminHost::start(&[("ModA", &["a.esp"])]).await;
+    // Large enough to hash that the caller is gone before the apply is done.
+    write(
+        &host.data_dir.join("ModA/meshes/large.nif"),
+        &vec![7; 60_000_000],
+    );
+
+    let mut request = open_request(&host, "POST /admin/apply", 0).await;
+    request.flush().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!host.journal_has(ADMIN_APPLY_EVENT), "it was done too soon");
+    drop(request);
+
+    wait_until("the apply is finished", || {
+        host.journal_has(ADMIN_APPLY_EVENT)
+    })
+    .await;
 }
