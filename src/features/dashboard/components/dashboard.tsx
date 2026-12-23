@@ -29,7 +29,7 @@ export function Dashboard() {
         </div>
         <div className="flex flex-col items-center  rounded-xl bg-card/50 p-4">
           <p className="text-base tracking-wide text-foreground">
-            {`Owned Instances are instances that you have manually created and configured to host a server. They contain full configuarion and options to tweak and manage data such as mods, settings, and more.`}
+            {`Owned Instances are instances that you have manually created and configured to host a server. They contain full configuration and options to tweak and manage data such as mods, settings, and more.`}
           </p>
         </div>
       </div>
