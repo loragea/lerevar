@@ -69,6 +69,14 @@ async fn a_change_based_on_a_state_that_is_gone_is_refused() {
     assert_eq!(post(&host, "load-order", revision, Some(&mine)).await, 412);
     assert_eq!(post(&host, "discard", revision, None).await, 412);
     assert_eq!(post(&host, "apply", revision, None).await, 412);
+    let removal = reqwest::Client::new()
+        .delete(format!("{}/admin/packages/ModB", host.address))
+        .bearer_auth(&host.token)
+        .header(EXPECTED_REVISION_HEADER, read["revision"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(removal.status(), 412);
     let staged = load_pending(&host.data_dir).unwrap().load_order.unwrap();
     assert!(!staged.entries[0].enabled, "their change is still staged");
     assert!(staged.entries[1].enabled);

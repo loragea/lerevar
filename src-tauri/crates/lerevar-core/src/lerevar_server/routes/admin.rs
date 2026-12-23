@@ -648,10 +648,12 @@ async fn stream_body_to_file(
 ///
 /// A staged package is simply dropped from staging — the upload never
 /// happened. A package in `data/` is marked for removal, and apply is what
-/// deletes it. A name that is neither is a `404`.
+/// deletes it. A name that is neither is a `404`. Which of the two it is may
+/// change while a co-admin looks at it, so this takes a revision as well.
 async fn delete_package(
     State(ctx): State<Arc<ServerContext>>,
     AxumPath(name): AxumPath<String>,
+    headers: HeaderMap,
 ) -> Response {
     let name = match validate_staged_package_name(&name) {
         Ok(name) => name,
@@ -664,6 +666,9 @@ async fn delete_package(
     };
 
     let _guard = ctx.admin_write_lock.lock().await;
+    if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
+        return error_response(status, message);
+    }
 
     let data_dir = hosted.data_dir.clone();
     let target = name.clone();
