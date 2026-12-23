@@ -1,7 +1,7 @@
 //! Where an instance's TES3MP runtime comes from, and which platform build
 //! of it we want.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
 /// The upstream TES3MP repository. Every runtime Lerevar has ever installed
@@ -9,6 +9,9 @@ use ts_rs::TS;
 /// builds points a `RuntimeSource` at its own repo instead of Lerevar
 /// carrying a fork-specific default.
 pub const DEFAULT_TES3MP_REPO: &str = "tes3mp/tes3mp";
+
+/// Longer than any real tag, and short enough for the sentence it is shown in.
+const MAX_TAG_LENGTH: usize = 100;
 
 /// Where the TES3MP runtime for an instance is fetched from.
 ///
@@ -263,6 +266,9 @@ impl RuntimeHint {
 ///
 /// The per-platform asset names are normalised the same way: trimmed, blanks
 /// dropped, and anything that is not a plain file name refused.
+///
+/// The tag is shown to players as it is, so it has to be one word: a host that
+/// could put sentences there could tell them where to get a program.
 pub fn normalize_runtime_hint(hint: RuntimeHint) -> Result<RuntimeHint, String> {
     let RuntimeHint {
         source,
@@ -284,7 +290,7 @@ pub fn normalize_runtime_hint(hint: RuntimeHint) -> Result<RuntimeHint, String> 
                 source: RuntimeSource::GithubRelease {
                     repo,
                     release_id,
-                    tag,
+                    tag: normalize_tag(&tag)?,
                     asset_name,
                 },
                 platform_assets: platform_assets.normalized()?,
@@ -296,6 +302,32 @@ pub fn normalize_runtime_hint(hint: RuntimeHint) -> Result<RuntimeHint, String> 
                 .to_string(),
         ),
     }
+}
+
+/// A release tag, trimmed; an empty one names no version. Git allows neither
+/// spaces nor control characters in a tag.
+fn normalize_tag(tag: &str) -> Result<String, String> {
+    let tag = tag.trim();
+    if tag.len() > MAX_TAG_LENGTH || !tag.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(format!(
+            "The hint's tag is not the tag of a release: up to {MAX_TAG_LENGTH} letters, digits \
+             and signs, with no spaces"
+        ));
+    }
+    Ok(tag.to_string())
+}
+
+/// Reads the hint a host sent, checked as the host itself should have done.
+/// One that does not pass counts as absent, so that it costs the player the
+/// suggestion and not the sync.
+pub(crate) fn deserialize_received<'de, D>(deserializer: D) -> Result<Option<RuntimeHint>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<RuntimeHint>(value)
+        .ok()
+        .and_then(|hint| normalize_runtime_hint(hint).ok()))
 }
 
 /// The platform a runtime is being installed *for*. Explicit rather than

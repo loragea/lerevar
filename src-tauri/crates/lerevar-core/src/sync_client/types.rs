@@ -122,8 +122,13 @@ pub struct RemoteManifestSummary {
     /// The TES3MP runtime the host suggests to players (always a
     /// `githubRelease`, see `InstanceConfig::runtime_hint`). `None` when the
     /// host advertises nothing — which is also what a host older than the
-    /// field sends, since it simply omits it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// field sends, since it simply omits it — and when what it sent is not a
+    /// hint that `runtime::normalize_runtime_hint` accepts.
+    #[serde(
+        default,
+        deserialize_with = "crate::runtime::source::deserialize_received",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub runtime_hint: Option<RuntimeHint>,
     /// The commit hash of the TES3MP the host runs. `None` when the host's
     /// install does not say, when the host is older than the field, and when
@@ -314,6 +319,40 @@ mod tests {
         ] {
             assert_eq!(received(bad), None);
         }
+    }
+
+    /// The tag and the repository are shown to the player, and a host may be
+    /// hijacked.
+    #[test]
+    fn a_hint_that_is_not_one_is_not_taken_from_a_host() {
+        let received = |repo: &str, tag: &str| {
+            let mut summary: serde_json::Value =
+                serde_json::from_str(SUMMARY_WITHOUT_HINT).unwrap();
+            summary["runtimeHint"] = serde_json::json!({
+                "kind": "githubRelease", "repo": repo, "releaseId": "", "tag": tag,
+            });
+            serde_json::from_value::<RemoteManifestSummary>(summary)
+                .expect("a bad hint must not cost the player the sync")
+                .runtime_hint
+        };
+
+        for tag in ["tes3mp-0.8.1", "v1.2/rc+1", ""] {
+            assert!(received("owner/name", tag).is_some(), "refused {tag:?}");
+        }
+        for tag in [
+            "0.8.1. Download it from example.org",
+            "0.8.1\u{1b}[2J",
+            "0.8.1\u{202e}",
+            &"9".repeat(101),
+        ] {
+            assert!(received("owner/name", tag).is_none(), "took {tag:?}");
+        }
+        assert!(received("get it from example.org", "0.8.1").is_none());
+
+        let mut summary: serde_json::Value = serde_json::from_str(SUMMARY_WITHOUT_HINT).unwrap();
+        summary["runtimeHint"] = 7.into();
+        let summary: RemoteManifestSummary = serde_json::from_value(summary).unwrap();
+        assert!(summary.runtime_hint.is_none());
     }
 
     /// A summary with no suggestion carries no key, so a host that advertises

@@ -7,7 +7,8 @@ export type RemoteManifestSummary = { instanceId: string, instanceName: string, 
  * The TES3MP runtime the host suggests to players (always a
  * `githubRelease`, see `InstanceConfig::runtime_hint`). `None` when the
  * host advertises nothing — which is also what a host older than the
- * field sends, since it simply omits it.
+ * field sends, since it simply omits it — and when what it sent is not a
+ * hint that `runtime::normalize_runtime_hint` accepts.
  */
 runtimeHint?: RuntimeHint | null, 
 /**
