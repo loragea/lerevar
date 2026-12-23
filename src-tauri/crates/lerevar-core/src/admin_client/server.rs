@@ -267,15 +267,16 @@ fn apply_changes(state: &ServerState, after: &LoadOrder) -> ApplyChanges {
     // Where each package that stays was before, in the order they have now.
     let mut old_places = Vec::new();
     for entry in &now {
-        let Some(place) = before
+        let place = before
             .iter()
-            .position(|old| old.relative_dir.eq_ignore_ascii_case(&entry.relative_dir))
-        else {
-            continue;
-        };
-        let old = before[place];
-        old_places.push((place, &entry.name));
-        if entry.enabled != old.enabled {
+            .position(|old| old.relative_dir.eq_ignore_ascii_case(&entry.relative_dir));
+        if let Some(place) = place {
+            old_places.push((place, &entry.name));
+        }
+        // A new package comes in with everything on, unless somebody has
+        // turned it off since the upload.
+        let old = place.map(|place| before[place]);
+        if entry.enabled != old.is_none_or(|old| old.enabled) {
             let list = if entry.enabled {
                 &mut changes.enabled
             } else {
@@ -284,11 +285,14 @@ fn apply_changes(state: &ServerState, after: &LoadOrder) -> ApplyChanges {
             list.push(entry.name.clone());
         }
         for plugin in &entry.plugins {
-            let was = old
-                .plugins
-                .iter()
-                .find(|old| old.file.eq_ignore_ascii_case(&plugin.file));
-            if was.is_none_or(|was| was.enabled == plugin.enabled) {
+            let was_enabled = old
+                .and_then(|old| {
+                    old.plugins
+                        .iter()
+                        .find(|old| old.file.eq_ignore_ascii_case(&plugin.file))
+                })
+                .is_none_or(|was| was.enabled);
+            if plugin.enabled == was_enabled {
                 continue;
             }
             let list = if plugin.enabled {

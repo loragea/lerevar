@@ -33,6 +33,14 @@ fn turn(package: &str, enabled: bool) -> LoadOrderEdit {
     }
 }
 
+fn turn_plugin(package: &str, plugin: &str) -> LoadOrderEdit {
+    LoadOrderEdit::SetPluginEnabled {
+        package: package.to_string(),
+        plugin: plugin.to_string(),
+        enabled: false,
+    }
+}
+
 fn names(server: &ManagedServer) -> Vec<&str> {
     server
         .packages
@@ -173,11 +181,9 @@ async fn the_page_says_what_an_apply_changes_and_that_is_what_it_does() {
             after: None,
         },
         turn("ModC", false),
-        LoadOrderEdit::SetPluginEnabled {
-            package: "ModB".to_string(),
-            plugin: "b.esp".to_string(),
-            enabled: false,
-        },
+        turn("New", false),
+        turn_plugin("ModB", "b.esp"),
+        turn_plugin("New", "new.esp"),
     ];
     let mut page = server;
     for edit in &edits {
@@ -192,8 +198,9 @@ async fn the_page_says_what_an_apply_changes_and_that_is_what_it_does() {
     assert_eq!(changes.added[0].plugins, ["new.esp"]);
     assert_eq!(changes.replaced[0].name, "ModB");
     assert_eq!(changes.removed, ["ModA"]);
-    assert_eq!(changes.disabled, ["ModC"]);
-    assert_eq!(changes.plugins_disabled[0].plugin, "b.esp");
+    assert_eq!(changes.disabled, ["New", "ModC"]);
+    let off: Vec<_> = changes.plugins_disabled.iter().map(|p| &p.plugin).collect();
+    assert_eq!(off, ["new.esp", "b.esp"]);
     assert!(
         changes.moved.is_empty(),
         "ModB and ModC are where they were"
