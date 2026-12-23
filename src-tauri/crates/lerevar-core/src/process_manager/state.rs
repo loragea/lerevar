@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::process::{Child, ExitStatus};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -226,15 +226,17 @@ impl ProcessManager {
         Ok(true)
     }
 
-    /// Synchronous variant of `stop`: kills and reaps the process on the
-    /// calling thread instead of a background thread, so the caller knows
-    /// for certain the process (and any port it held) is gone before it
-    /// proceeds. `stop` must stay non-blocking for GUI commands (never
-    /// stall the Tauri command thread); this exists for the headless
-    /// `lerevar-host` daemon's shutdown path, where blocking briefly at
-    /// exit — after SIGTERM/SIGINT, before the process itself exits — is
-    /// exactly the point (systemd expects the port released before the
-    /// unit is considered stopped).
+    /// Synchronous variant of `stop`: kills the process group and reaps the
+    /// process on the calling thread instead of a background thread. When it
+    /// returns, the process itself is gone. The rest of its group has been sent
+    /// SIGKILL but is not waited for, so a port it held may be taken for a
+    /// moment longer.
+    ///
+    /// `stop` must stay non-blocking for GUI commands (never stall the Tauri
+    /// command thread); this exists for the headless `lerevar-host`, which must
+    /// not exit or start the next server before the last one is killed. It is
+    /// also what it does after a fault of its own, so a poisoned lock does not
+    /// keep it from killing.
     pub fn stop_blocking(
         &self,
         sink: Option<Arc<dyn EventSink>>,
@@ -246,7 +248,7 @@ impl ProcessManager {
             let mut guard = self
                 .processes
                 .lock()
-                .map_err(|_| "Process manager lock poisoned".to_string())?;
+                .unwrap_or_else(PoisonError::into_inner);
             guard.remove(&key).map(|managed| managed.child)
         };
 
@@ -485,7 +487,7 @@ fn exited_but_not_reaped(pid: u32) -> Option<bool> {
 /// non-blocking (`stop_child_in_background`) and blocking (`stop_blocking`)
 /// shutdown paths so both kill the same way.
 fn kill_and_reap(child_arc: &Arc<Mutex<Option<Child>>>, end_group: bool) -> Option<Option<i32>> {
-    let mut slot = child_arc.lock().ok()?;
+    let mut slot = child_arc.lock().unwrap_or_else(PoisonError::into_inner);
     let mut child = slot.take()?;
     // A slot can hold an already-exited, already-reaped child: `is_running`
     // reaps with `try_wait` (deliberately, without taking the slot) and a
@@ -770,6 +772,37 @@ mod tests {
         manager
             .stop_blocking(None, "inst", ProcessRole::Server)
             .unwrap();
+    }
+
+    /// The daemon stops its server also after a panic of its own.
+    #[test]
+    fn poisoned_locks_do_not_keep_a_server_from_being_stopped() {
+        let manager = ProcessManager::new();
+        let child = Command::new(if cfg!(windows) { "ping" } else { "sleep" })
+            .args(if cfg!(windows) {
+                &["-n", "60", "127.0.0.1"][..]
+            } else {
+                &["60"]
+            })
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let slot = manager.insert("inst", ProcessRole::Server, child).unwrap();
+        thread::scope(|scope| {
+            let panicked = scope.spawn(|| {
+                let _processes = manager.processes.lock().unwrap();
+                let _slot = slot.lock().unwrap();
+                panic!("on purpose");
+            });
+            assert!(panicked.join().is_err());
+        });
+
+        let sink = Arc::new(CollectingEventSink::default());
+        assert!(manager
+            .stop_blocking(Some(sink.clone()), "inst", ProcessRole::Server)
+            .unwrap());
+        // Reported by whoever did the killing.
+        assert_eq!(sink.events().len(), 1);
     }
 
     /// The app's window may close as soon as the session is over, and must not before.

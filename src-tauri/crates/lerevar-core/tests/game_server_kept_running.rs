@@ -559,3 +559,22 @@ async fn the_password_is_the_one_from_the_moment_of_the_launch() {
     assert!(host.why_down().contains("needs a password"));
     assert_eq!((host.starts(), host.servers_alive()), (2, 0));
 }
+
+/// Such a lock is what makes the host stop its server.
+#[tokio::test]
+async fn a_poisoned_lock_does_not_leave_the_server_running() {
+    let host = Host::new("poisoned", pauses());
+    let watch = host.keep_running();
+    host.until_up(1).await;
+    let sync_host = host.ctx.sync_host.clone();
+    let panicked = std::thread::spawn(move || {
+        let _held = sync_host.lock().unwrap();
+        panic!("on purpose");
+    });
+    assert!(panicked.join().is_err());
+
+    assert!(watch.await.unwrap().is_err());
+    assert_eq!(host.servers_alive(), 1);
+    host.stop_for_good().await;
+    until("the server is gone", || host.servers_alive() == 0).await;
+}

@@ -39,7 +39,7 @@ use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::{
     launch_tes3mp_server, launch_tes3mp_server_requiring, ProcessManager, ProcessRole,
 };
-use crate::sync_host::set_hosting_sync_password;
+use crate::sync_host::{set_hosting_sync_password, SyncHostState};
 
 /// How long the loop waits for what.
 #[derive(Debug, Clone, Copy)]
@@ -228,14 +228,15 @@ struct Supervised {
 
 impl Supervised {
     fn of(ctx: &ServerContext) -> Result<Self, String> {
+        let host = ctx.sync_host.lock();
+        Self::hosted(ctx, &*host.map_err(|_| "Sync host lock poisoned")?)
+    }
+
+    fn hosted(ctx: &ServerContext, host: &SyncHostState) -> Result<Self, String> {
         let manager = ctx
             .process_manager
             .clone()
             .ok_or("This host does not supervise a TES3MP server")?;
-        let host = ctx
-            .sync_host
-            .lock()
-            .map_err(|_| "Sync host lock poisoned".to_string())?;
         let missing = || "No instance is being hosted".to_string();
         Ok(Self {
             manager,
@@ -372,7 +373,10 @@ pub fn restart(ctx: &ServerContext) -> Result<RestartOutcome, StartError> {
 /// group is gone when this returns.
 pub fn stop_for_good(ctx: &ServerContext) -> Result<bool, String> {
     ctx.game_server.should_run.store(false, Ordering::SeqCst);
-    let supervised = Supervised::of(ctx)?;
+    // A poisoned lock is one of the faults after which the host stops its
+    // server, so it must not be what leaves it running.
+    let host = ctx.sync_host.lock();
+    let supervised = Supervised::hosted(ctx, &host.unwrap_or_else(PoisonError::into_inner))?;
     let _held = ctx.game_server.hold();
     supervised
         .manager
