@@ -365,20 +365,23 @@ pub async fn run(args: SyncArgs) -> Result<i32, String> {
         mismatch_action(found, args.install_runtime, args.launch) == MismatchAction::Update
     }) {
         log::info!("{} Installing {}.", found.message, found.required_tag);
-        let source = instance
-            .runtime
-            .clone()
-            .ok_or_else(|| format!("Instance {instance_id} records no runtime source to update"))?;
-        let updated = runtime::update_instance_runtime(
-            &instance_tes3mp_dir(Path::new(&instance.path)),
-            &source,
+        let updated = runtime::find_required_release(
+            instance.runtime.as_ref(),
             &found.required_tag,
+            &trusted,
+        )
+        .await?;
+        let tes3mp_dir = instance_tes3mp_dir(Path::new(&instance.path));
+        runtime::stage_runtime(
+            &tes3mp_dir,
+            &updated,
             &trusted,
             TargetPlatform::current(),
             sink.clone(),
             None,
         )
-        .await?;
+        .await?
+        .replace(&tes3mp_dir)?;
         instance.release_id = updated.legacy_release_id();
         instance.runtime = Some(updated);
         persist_synced_instance(&args.config, &mut config, instance.clone())?;

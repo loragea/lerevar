@@ -204,8 +204,8 @@ pub fn runtime_mismatch(
                     build_mismatch(instance_id, hint, installed, host, have, trusted);
                 if builds.download_page.is_none() {
                     mismatch.message.push_str(
-                        " Ask the server's owner which build it is and where to get it, then add \
-                         this server to Lerevar again and choose that build for it.",
+                        " Ask the server's owner which build it is and where to get it, then choose \
+                         that build under \"TES3MP\" on this server's page in Lerevar.",
                     );
                 }
                 mismatch
@@ -216,8 +216,8 @@ pub fn runtime_mismatch(
     if let Some(page) = &builds.download_page {
         mismatch.message.push_str(&format!(
             " This server links to a page to download its TES3MP from. Once you have \
-             the file, add this server to Lerevar again and choose it as the \"Archive file\". \
-             Lerevar has not checked the page: {page}"
+             the file, choose it under \"TES3MP\" on this server's page in Lerevar, as the \
+             \"Archive file\". Lerevar has not checked the page: {page}"
         ));
         mismatch.download_page = Some(page.clone());
     }
@@ -826,7 +826,7 @@ mod tests {
     /// Whatever the difference is, the player gets the host's page and what to
     /// do with it, and is not sent to ask for what the page already answers.
     #[test]
-    fn every_mismatch_points_to_the_owners_page() {
+    fn every_mismatch_points_to_the_hosts_page() {
         let page = DownloadPage::parse("https://example.org/tes3mp").unwrap();
         let hint = github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.1");
         let older = Some(github(DEFAULT_TES3MP_REPO, "tes3mp-0.8.0"));
@@ -850,7 +850,7 @@ mod tests {
                 assert_eq!(mismatch.download_page.as_ref(), Some(&page));
                 let message = &mismatch.message;
                 assert!(
-                    message.contains("add this server to Lerevar again"),
+                    message.contains("choose it under \"TES3MP\" on this server's page"),
                     "{message}"
                 );
                 assert!(message.ends_with(page.as_str()), "{message}");

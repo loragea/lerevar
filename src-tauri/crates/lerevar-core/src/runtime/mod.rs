@@ -48,7 +48,7 @@ pub use trust::{
     add_trusted_repo, is_trusted_repo, normalize_trusted_repo, remove_trusted_repo, trusted_repos,
     untrusted_repo_message, TrustedRepo, TrustedRuntimeRepos, BUILTIN_TRUSTED_RUNTIME_REPOS,
 };
-pub use update::update_instance_runtime;
+pub use update::{find_required_release, stage_runtime, StagedRuntime};
 pub use version_lock::{
     resolve_runtime_hint, runtime_mismatch, untrusted_hint_message, Builds, RuntimeHintResolution,
     RuntimeMismatch,

@@ -18,10 +18,10 @@ use crate::process_manager::{
 };
 use crate::reporter::{emit_event, EventSink, TauriEventSink};
 use crate::sync_client::{
-    check_game_files_for_host, check_instance_runtime, game_host, player_game_folder,
-    refresh_instance_host, resolve_reachable_address, run_instance_sync, sync_if_needed,
-    touch_last_synced, write_synced_client_connection, GameFilesProblem, ResolvedAddress,
-    SyncCoordinator, SyncOutcome,
+    check_game_files_for_host, game_host, player_game_folder, refresh_instance_host,
+    resolve_reachable_address, run_instance_sync, sync_if_needed, touch_last_synced,
+    write_synced_client_connection, GameFilesProblem, ResolvedAddress, SyncCoordinator,
+    SyncOutcome,
 };
 use crate::sync_host::commands::password_to_host;
 use crate::sync_host::{set_hosting_sync_password, SharedSyncHost};
@@ -29,7 +29,10 @@ use crate::AppState;
 use lerevar_core::config::lerevar_config::{
     build_synced_instance_config, persist_synced_instance_to_config,
 };
-use lerevar_core::runtime::{self, RuntimeMismatch, TargetPlatform, TrustedRuntimeRepos};
+use lerevar_core::connection::runtime_switch::{switch_instance_runtime, RuntimeChoice};
+use lerevar_core::runtime::{
+    self, RuntimeMismatch, RuntimeSource, TargetPlatform, TrustedRuntimeRepos,
+};
 
 /// The first contact the New Connection page and the join flow make: finds
 /// the address the host answers on — retrying a bare host over HTTPS when
@@ -259,54 +262,49 @@ fn resolve_instance_and_trust(
 }
 
 /// Installs the TES3MP version this instance's host requires, replacing the
-/// one it has.
-///
-/// The version is the host's to name; the repository is not — the new build
-/// comes from the repository this instance was installed from, and only if the
-/// player still trusts it. The old runtime stays in place until the new one has
-/// been inspected, and the instance's client cfg is pointed back at the host
-/// afterwards because a fresh install carries the release's default one.
-///
-/// Answers with what still stands between this instance and the host: the
-/// version the host named may hold another build than the one it runs.
+/// one it has. See `lerevar_core::connection::runtime_switch`.
 #[tauri::command]
 pub async fn update_instance_runtime(
     app: AppHandle,
     state: State<'_, Mutex<AppState>>,
+    process_manager: State<'_, Arc<ProcessManager>>,
     instance_id: String,
     required_tag: String,
     operation_id: Option<String>,
 ) -> Result<Option<RuntimeMismatch>, String> {
-    let (instance, trusted) = resolve_instance_and_trust(&state, &instance_id)?;
-    let source = instance.runtime.clone().ok_or_else(|| {
-        format!("Instance {instance_id} records no runtime source, so there is nothing to update")
-    })?;
-
-    let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
-    let updated_source = runtime::update_instance_runtime(
-        &instance_tes3mp_dir(Path::new(&instance.path)),
-        &source,
-        &required_tag,
-        &trusted,
+    switch_instance_runtime(
+        state.inner(),
+        process_manager.inner(),
+        Arc::new(TauriEventSink::new(app)),
+        &instance_id,
+        RuntimeChoice::HostsTag(required_tag),
         TargetPlatform::current(),
-        sink.clone(),
         operation_id,
     )
-    .await?;
+    .await
+}
 
-    let mut updated = instance.clone();
-    updated.release_id = updated_source.legacy_release_id();
-    updated.runtime = Some(updated_source);
-    let config = update_synced_instance(state.inner(), updated.clone())?;
-    emit_event(&*sink, "on_config_change", &config);
-
-    // The new install's `tes3mp-client-default.cfg` is the release's own, so
-    // the host's address and password have to be written into it again.
-    let data_dir = resolve_package_data_dir(&instance);
-    if let Ok(manifest) = load_manifest(&data_dir) {
-        write_synced_client_connection(&instance, &manifest)?;
-    }
-    Ok(check_instance_runtime(&*sink, &updated, &trusted).await)
+/// Replaces a joined server's TES3MP with one the player chose, and keeps the
+/// server's mods.
+#[tauri::command]
+pub async fn choose_instance_runtime(
+    app: AppHandle,
+    state: State<'_, Mutex<AppState>>,
+    process_manager: State<'_, Arc<ProcessManager>>,
+    instance_id: String,
+    runtime: RuntimeSource,
+    operation_id: Option<String>,
+) -> Result<Option<RuntimeMismatch>, String> {
+    switch_instance_runtime(
+        state.inner(),
+        process_manager.inner(),
+        Arc::new(TauriEventSink::new(app)),
+        &instance_id,
+        RuntimeChoice::Player(runtime),
+        TargetPlatform::current(),
+        operation_id,
+    )
+    .await
 }
 
 #[tauri::command]

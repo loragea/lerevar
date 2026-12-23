@@ -1,5 +1,6 @@
 pub mod instance_delete;
 pub mod instance_edit;
+pub mod runtime_switch;
 
 pub use instance_delete::delete_instance;
 pub use instance_edit::{
