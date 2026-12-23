@@ -138,10 +138,21 @@ fn pipe_process_output(
     instance_id: String,
     role: ProcessRole,
     stream: ProcessStream,
-    reader: impl BufRead + Send + 'static,
+    mut reader: impl BufRead + Send + 'static,
 ) {
     thread::spawn(move || {
-        for line in reader.lines().map_while(Result::ok) {
+        let mut bytes = Vec::new();
+        // To the end, whatever the output holds: a player's name may not be
+        // UTF-8, and a process whose output nobody reads any more dies of its
+        // next line.
+        while reader
+            .read_until(b'\n', &mut bytes)
+            .is_ok_and(|read| read > 0)
+        {
+            let text = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+            let text = text.strip_suffix(b"\r").unwrap_or(text);
+            let line = String::from_utf8_lossy(text).into_owned();
+            bytes.clear();
             emit_event(
                 &*sink,
                 "process-output",
@@ -414,6 +425,39 @@ mod tests {
 
         let found = find_executable(&dir, CLIENT_EXE_NAMES, 5).unwrap();
         assert_eq!(found, dir.join("tes3mp.exe"));
+    }
+
+    /// A player's name can be in any encoding.
+    #[cfg(unix)]
+    #[test]
+    fn output_that_is_not_utf8_does_not_end_the_reading() {
+        let mut child = Command::new("sh")
+            .args(["-c", r"printf 'J\366rg joined\r\nand left\n'"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let sink = Arc::new(crate::reporter::CollectingEventSink::default());
+        pipe_process_output(
+            sink.clone(),
+            "inst".to_string(),
+            ProcessRole::Server,
+            ProcessStream::Stdout,
+            BufReader::new(child.stdout.take().unwrap()),
+        );
+        child.wait().unwrap();
+
+        let started = std::time::Instant::now();
+        while sink.events().len() < 2 {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "only read {:?}",
+                sink.events()
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let events = sink.events();
+        let lines: Vec<_> = events.iter().map(|(_, event)| &event["line"]).collect();
+        assert_eq!(lines, ["J\u{fffd}rg joined", "and left"]);
     }
 
     #[test]
