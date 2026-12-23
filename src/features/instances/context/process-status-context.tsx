@@ -157,8 +157,16 @@ export function ProcessStatusProvider({
       void refresh();
     });
 
+    const unlistenCloseHeld = listen("close-held", () => {
+      toast.info(
+        "TES3MP is still running. Nerevar puts your own Morrowind settings back when you leave the game, so it stays open until then. You can minimize it.",
+        { id: "close-held", duration: 10_000 },
+      );
+    });
+
     return () => {
       window.clearInterval(interval);
+      void unlistenCloseHeld.then((fn) => fn());
       void unlistenOutput.then((fn) => fn());
       void unlistenStatus.then((fn) => fn());
     };

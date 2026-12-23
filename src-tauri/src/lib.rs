@@ -66,7 +66,7 @@ use nerevar_core::runtime::{
 };
 use std::sync::{Arc, Mutex};
 use tauri::State;
-use tauri::{Manager, RunEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tokio::sync::watch;
 
 #[tauri::command]
@@ -483,10 +483,35 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app_handle, event| {
-            if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
-                if let Some(manager) = app_handle.try_state::<Arc<ProcessManager>>() {
-                    manager.restore_global_openmw_session_if_any();
+            let Some(manager) = app_handle.try_state::<Arc<ProcessManager>>() else {
+                return;
+            };
+            match event {
+                RunEvent::WindowEvent {
+                    label,
+                    event: WindowEvent::CloseRequested { api, .. },
+                    ..
+                } if client_is_running(&manager) => {
+                    api.prevent_close();
+                    if let Some(window) = app_handle.get_webview_window(&label) {
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                    }
+                    let _ = app_handle.emit("close-held", ());
                 }
+                RunEvent::Exit | RunEvent::ExitRequested { .. } => {
+                    manager.restore_global_openmw_session_on_exit();
+                }
+                _ => {}
             }
         });
+}
+
+/// Nerevar's window stays open while the game runs: the game writes its settings when it
+/// quits, and someone has to put the player's own back after that.
+fn client_is_running(manager: &ProcessManager) -> bool {
+    matches!(
+        manager.running_instance_for_role(process_manager::ProcessRole::Client),
+        Ok(Some(_))
+    )
 }
