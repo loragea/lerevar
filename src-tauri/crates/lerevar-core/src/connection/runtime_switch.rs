@@ -62,13 +62,13 @@ pub async fn switch_instance_runtime(
         operation_id,
     )
     .await?;
-    // A download takes minutes, in which the player may have started the game.
+    // A download takes minutes. The player may have started the game since, or
+    // removed the server, or changed its name or address, which saving what was
+    // read at the start would undo.
     refuse_while_playing(process_manager, instance_id)?;
+    let (mut instance, trusted) = joined_instance(state, instance_id)?;
     staged.replace(&tes3mp_dir)?;
 
-    // Read again, or a change of the server's name or address made in the
-    // meantime would be undone here.
-    let (mut instance, trusted) = joined_instance(state, instance_id)?;
     instance.release_id = source.legacy_release_id();
     instance.runtime = Some(source);
     let config = update_synced_instance(state, instance.clone())?;

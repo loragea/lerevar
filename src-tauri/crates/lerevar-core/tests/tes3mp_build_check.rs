@@ -83,6 +83,7 @@ async fn sync(instance: &InstanceConfig) -> (SyncOutcome, usize) {
         false,
         &TrustedRuntimeRepos::builtin_only(),
         None,
+        &[],
     )
     .await
     .expect("sync");

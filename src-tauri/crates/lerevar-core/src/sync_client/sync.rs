@@ -1,14 +1,15 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 
-use crate::data::InstanceConfig;
+use crate::config::lerevar_config::update_synced_instance;
+use crate::data::{InstanceConfig, LerevarConfig};
 use crate::instance_data::{
-    load_load_order, load_manifest, manifest_path, manifests_differ, resolve_package_data_dir,
-    resolve_synced_load_order, validate_manifest_against_disk, write_instance_launch_cfg,
-    LerevarManifest, ManifestValidationResult, ResolvedOpenMwConfig,
+    find_instance_by_id, load_load_order, load_manifest, manifest_path, manifests_differ,
+    resolve_package_data_dir, resolve_synced_load_order, validate_manifest_against_disk,
+    write_instance_launch_cfg, LerevarManifest, ManifestValidationResult, ResolvedOpenMwConfig,
 };
 use crate::instance_setup::instance_tes3mp_dir;
 use crate::reporter::{emit_event, EventSink};
@@ -16,6 +17,7 @@ use crate::runtime::{
     client_build, runtime_mismatch, Builds, RuntimeMismatch, TrustedRuntimeRepos,
 };
 use crate::sync_paths::refuse_lerevars_own_folders;
+use crate::AppState;
 
 use super::apply::apply_manifest_to_load_order;
 use super::coordinator::SyncCoordinator;
@@ -24,6 +26,7 @@ use super::fetch::{fetch_full_manifest, fetch_manifest_summary};
 use super::game_files::{check_instance_game_files, instance_game_folder, GameFilesProblemEvent};
 use super::metadata::{apply_manifest_metadata, write_synced_client_connection};
 use super::progress::emit_sync_progress;
+use super::shared_files::take_from_other_servers;
 use super::sync_state::{instance_sync_status, load_sync_state, sync_is_complete};
 use super::types::{InstanceSyncStatus, SyncOutcome, SyncPhase, SyncProgressEvent};
 
@@ -33,8 +36,18 @@ pub async fn run_instance_sync(
     instance: &InstanceConfig,
     trusted: &TrustedRuntimeRepos,
     game_folder: Option<&Path>,
+    other_servers: &[PathBuf],
 ) -> Result<SyncOutcome, String> {
-    sync_if_needed(sink, coordinator, instance, false, trusted, game_folder).await
+    sync_if_needed(
+        sink,
+        coordinator,
+        instance,
+        false,
+        trusted,
+        game_folder,
+        other_servers,
+    )
+    .await
 }
 
 /// When `force` is true, re-downloads every file. Otherwise resumes using sync-state checksums.
@@ -49,6 +62,9 @@ pub async fn run_instance_sync(
 /// When the files in it are not the ones the host's list needs, the sync stops
 /// before it downloads anything and says so, as a `game-files-problem` event
 /// and in the outcome.
+///
+/// `other_servers` are the data folders to take files from that they already
+/// have (`other_joined_servers`). `force` takes none and downloads everything.
 pub async fn sync_if_needed(
     sink: Arc<dyn EventSink>,
     coordinator: Arc<SyncCoordinator>,
@@ -56,6 +72,7 @@ pub async fn sync_if_needed(
     force: bool,
     trusted: &TrustedRuntimeRepos,
     game_folder: Option<&Path>,
+    other_servers: &[PathBuf],
 ) -> Result<SyncOutcome, String> {
     let host = instance
         .remote_host
@@ -82,6 +99,7 @@ pub async fn sync_if_needed(
         force,
         trusted,
         instance_game_folder(game_folder, &data_dir).as_deref(),
+        other_servers,
     )
     .await;
 
@@ -106,6 +124,7 @@ async fn sync_if_needed_inner(
     force: bool,
     trusted: &TrustedRuntimeRepos,
     game_folder: Option<&Path>,
+    other_servers: &[PathBuf],
 ) -> Result<SyncOutcome, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled".to_string());
@@ -246,6 +265,32 @@ async fn sync_if_needed_inner(
     );
 
     persist_manifest(data_dir, &remote)?;
+
+    if !force && !other_servers.is_empty() {
+        emit_sync_progress(
+            &*sink,
+            instance_id,
+            SyncPhase::VerifyingExisting,
+            "Looking for files your other servers have",
+            0,
+            remote.total_download_bytes.max(1),
+            0,
+            0,
+            None,
+        );
+        let (others, data_dir, manifest, cancel) = (
+            other_servers.to_vec(),
+            data_dir.to_path_buf(),
+            remote.clone(),
+            cancel.clone(),
+        );
+        let taken = tokio::task::spawn_blocking(move || {
+            take_from_other_servers(&others, &data_dir, &manifest, &cancel)
+        })
+        .await
+        .map_err(|e| format!("Looking through the other servers failed: {e}"))??;
+        log::info!("{taken} files are shared with other servers");
+    }
 
     let download_result = download_manifest_files(
         sink.clone(),
@@ -456,6 +501,28 @@ fn finalize_after_sync(
         &manifest.instance_settings,
     )?;
     Ok(())
+}
+
+/// Puts a finished sync on record and returns the instance as it is now.
+///
+/// It is read again for that. A sync can take an hour, and saving what was read
+/// before it would undo what the player has changed since, such as its TES3MP.
+pub fn record_sync(
+    state: &Mutex<AppState>,
+    instance_id: &str,
+    manifest: &LerevarManifest,
+) -> Result<(InstanceConfig, LerevarConfig), String> {
+    let mut instance = {
+        let guard = state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?;
+        find_instance_by_id(&guard.lerevar_config, instance_id)
+            .ok_or_else(|| format!("Instance not found: {instance_id}"))?
+            .clone()
+    };
+    touch_last_synced(&mut instance, manifest);
+    let config = update_synced_instance(state, instance.clone())?;
+    Ok((instance, config))
 }
 
 pub fn touch_last_synced(instance: &mut InstanceConfig, manifest: &LerevarManifest) {

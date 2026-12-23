@@ -140,6 +140,7 @@ async fn an_untrusted_hint_pins_the_version_but_never_the_repository() {
         false,
         &trusted,
         None,
+        &[],
     )
     .await
     .expect("the sync itself must still succeed");

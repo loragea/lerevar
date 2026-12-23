@@ -828,6 +828,7 @@ async fn sync_if_needed_reports_already_up_to_date_on_the_second_call() {
         false,
         &TrustedRuntimeRepos::builtin_only(),
         None,
+        &[],
     )
     .await
     .expect("first sync");
@@ -861,6 +862,7 @@ async fn sync_if_needed_reports_already_up_to_date_on_the_second_call() {
         false,
         &TrustedRuntimeRepos::builtin_only(),
         None,
+        &[],
     )
     .await
     .expect("second sync");

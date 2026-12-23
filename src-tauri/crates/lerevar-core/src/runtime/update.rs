@@ -96,11 +96,12 @@ impl StagedRuntime {
         if let Err(e) = std::fs::rename(&self.0, tes3mp_dir) {
             // Put the old one back: a half-swapped instance is worse than one
             // that never changed.
-            if retired.exists() {
-                let _ = std::fs::rename(&retired, tes3mp_dir);
-            }
+            let old = match std::fs::rename(&retired, tes3mp_dir) {
+                Err(_) if retired.exists() => format!(" The old one is in {}.", retired.display()),
+                _ => String::new(),
+            };
             return Err(format!(
-                "Failed to install the new runtime at {}: {e}",
+                "Failed to install the new runtime at {}: {e}.{old}",
                 tes3mp_dir.display()
             ));
         }
