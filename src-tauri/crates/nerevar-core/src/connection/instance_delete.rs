@@ -152,9 +152,61 @@ pub fn delete_instance(
             serde_json::to_string_pretty(&guard.nerevar_config).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
+        guard.update_sync_server();
         guard.nerevar_config.clone()
     };
 
     emit_event(&*sink, "on_config_change", &config);
     Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::nerevar_config::{complete_onboarding, persist_owned_instance_to_config};
+    use crate::reporter::NullEventSink;
+    use crate::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
+
+    #[tokio::test]
+    async fn the_sync_server_runs_only_while_there_is_an_instance_to_host() {
+        let dir = std::env::temp_dir().join(format!("nerevar-sync-server-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sink: Arc<dyn EventSink> = Arc::new(NullEventSink);
+        let (enabled_tx, enabled) = tokio::sync::watch::channel(false);
+        let state = Mutex::new(AppState {
+            event_sink: Some(sink.clone()),
+            nerevar_config_path: dir.join("config.json").to_string_lossy().into_owned(),
+            server_enabled_tx: Some(enabled_tx),
+            ..AppState::default()
+        });
+
+        complete_onboarding(&state).await.unwrap();
+        assert!(!*enabled.borrow(), "someone who only joins opens no port");
+
+        let instance: InstanceConfig = serde_json::from_value(serde_json::json!({
+            "id": "mine",
+            "name": "Mine",
+            "description": "",
+            "path": dir.join("mine"),
+            "dataDir": dir.join("mine/data"),
+        }))
+        .unwrap();
+        persist_owned_instance_to_config(&state, instance).unwrap();
+        assert!(*enabled.borrow(), "the first instance of one's own opens it");
+
+        delete_instance(
+            &state,
+            &new_shared_sync_host(),
+            &new_shared_hosting_manifest_cache(),
+            &ProcessManager::new(),
+            &SyncCoordinator::new(),
+            sink,
+            "mine".into(),
+            false,
+        )
+        .unwrap();
+        assert!(!*enabled.borrow(), "deleting the last one closes it");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

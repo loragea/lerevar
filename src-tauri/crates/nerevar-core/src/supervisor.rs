@@ -101,7 +101,7 @@ pub async fn run_server_supervisor(
         log::info!("NEREVAR SERVER: starting on port {port}");
         current_task = Some(start(port, ctx.clone(), sink.clone(), transport.clone()));
     } else {
-        log::info!("NEREVAR SERVER: waiting for onboarding to complete");
+        log::info!("NEREVAR SERVER: not started — nothing to host yet");
         current_task = None;
     }
 
@@ -115,14 +115,13 @@ pub async fn run_server_supervisor(
                     if let Some(task) = current_task.take() {
                         task.abort();
                     }
+                    log::info!("NEREVAR SERVER: stopped — nothing left to host");
                     current_task = None;
                     continue;
                 }
 
                 port = *port_rx.borrow();
-                log::info!(
-                    "NEREVAR SERVER: onboarding complete — starting on port {port}"
-                );
+                log::info!("NEREVAR SERVER: starting on port {port}");
                 if let Some(task) = current_task.take() {
                     task.abort();
                 }

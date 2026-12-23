@@ -140,6 +140,19 @@ pub struct NerevarConfig {
     pub trusted_runtime_repos: Vec<String>,
 }
 
+impl NerevarConfig {
+    /// Only an instance of one's own can be hosted. Someone who only joins
+    /// servers must not have a port open to the network, nor be asked by a
+    /// firewall to allow one.
+    pub fn needs_sync_server(&self) -> bool {
+        self.onboarding_complete
+            && self
+                .owned_instances
+                .as_ref()
+                .is_some_and(|owned| !owned.is_empty())
+    }
+}
+
 // impl Default for NerevarConfig {
 //     fn default() -> Self {
 //         Self {

@@ -346,16 +346,16 @@ pub fn run() {
                 .nerevar_config
                 .sync_port;
 
-            let onboarding_complete = app
+            let needs_sync_server = app
                 .state::<Mutex<AppState>>()
                 .lock()
                 .unwrap()
                 .nerevar_config
-                .onboarding_complete;
+                .needs_sync_server();
 
             let (tx, rx) = watch::channel(initial_port);
             let (retry_tx, retry_rx) = watch::channel(0u64);
-            let (enabled_tx, enabled_rx) = watch::channel(onboarding_complete);
+            let (enabled_tx, enabled_rx) = watch::channel(needs_sync_server);
             app.state::<Mutex<AppState>>()
                 .lock()
                 .unwrap()

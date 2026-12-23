@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { useConfig } from "@/features/config/context/config-context-provider";
 import { useProcessStatus } from "@/features/instances/context/process-status-context";
 import { useSyncHostStatus } from "@/features/instances/hooks/use-sync-host-status";
 import { SYNC_PHASE_LABELS } from "@/lib/sync-progress";
@@ -7,9 +8,16 @@ import { Link } from "wouter";
 import { Loader2, Radio, Server, Square } from "lucide-react";
 import { toast } from "sonner";
 
+/**
+ * What Nerevar shares with the network, and the sync in progress. Without an
+ * instance of one's own there is nothing to share, so only the sync shows.
+ */
 export function SyncHostStatusBar() {
+  const canHost = Boolean(useConfig()?.ownedInstances?.length);
   const { status, loading, activeSync, stopHosting } = useSyncHostStatus();
   const { resolveInstanceName } = useProcessStatus();
+
+  if (!canHost && !activeSync) return null;
 
   if (loading && !status) {
     return (
@@ -36,18 +44,21 @@ export function SyncHostStatusBar() {
 
   return (
     <div className="flex h-9 shrink-0 items-center gap-3 border-b border-border/40 bg-background/60 px-3 text-xs">
-      <StatusDot
-        online={serverOnline}
-        label={
-          serverOnline
-            ? `Sync server online · :${status.syncPort}`
-            : `Sync server offline · :${status.syncPort}`
-        }
-      />
+      {canHost ? (
+        <>
+          <StatusDot
+            online={serverOnline}
+            label={
+              serverOnline
+                ? `Sync server online · :${status.syncPort}`
+                : `Sync server offline · :${status.syncPort}`
+            }
+          />
+          <span className="hidden text-foreground/30 sm:inline">|</span>
+        </>
+      ) : null}
 
-      <span className="hidden text-foreground/30 sm:inline">|</span>
-
-      {hosting ? (
+      {!canHost ? null : hosting ? (
         <span className="flex min-w-0 items-center gap-1.5 text-foreground/75">
           <Radio className="size-3 shrink-0 text-emerald-500" />
           <span className="truncate">
@@ -67,7 +78,9 @@ export function SyncHostStatusBar() {
 
       {activeSync ? (
         <>
-          <span className="hidden text-foreground/30 sm:inline">|</span>
+          {canHost ? (
+            <span className="hidden text-foreground/30 sm:inline">|</span>
+          ) : null}
           <span className="flex min-w-0 items-center gap-1.5 text-accent">
             <Loader2 className="size-3 shrink-0 animate-spin" />
             <span className="truncate">

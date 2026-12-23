@@ -30,3 +30,14 @@ pub struct AppState {
     pub server_enabled_tx: Option<watch::Sender<bool>>,
     pub server_retry_generation: u64,
 }
+
+impl AppState {
+    /// Starts or stops the sync server to match the config. Call it after a
+    /// change to what [`NerevarConfig::needs_sync_server`] reads.
+    pub fn update_sync_server(&self) {
+        let needed = self.nerevar_config.needs_sync_server();
+        if let Some(tx) = &self.server_enabled_tx {
+            tx.send_if_modified(|enabled| std::mem::replace(enabled, needed) != needed);
+        }
+    }
+}
