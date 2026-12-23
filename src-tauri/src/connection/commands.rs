@@ -23,6 +23,8 @@ use crate::sync_client::{
     touch_last_synced, write_synced_client_connection, GameFilesProblem, ResolvedAddress,
     SyncCoordinator, SyncOutcome,
 };
+use crate::sync_host::commands::password_to_host;
+use crate::sync_host::{set_hosting_sync_password, SharedSyncHost};
 use crate::AppState;
 use lerevar_core::config::lerevar_config::{
     build_synced_instance_config, persist_synced_instance_to_config,
@@ -400,6 +402,7 @@ pub async fn launch_instance_client(
 pub fn launch_instance_server(
     app: AppHandle,
     state: State<'_, Mutex<AppState>>,
+    sync_host: State<'_, SharedSyncHost>,
     process_manager: State<'_, Arc<ProcessManager>>,
     instance_id: String,
 ) -> Result<(), String> {
@@ -415,6 +418,7 @@ pub fn launch_instance_server(
     process_manager
         .inner()
         .ensure_can_launch(&instance_id, ProcessRole::Server)?;
+    let password = password_to_host(&state, Path::new(&instance.path))?;
 
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
     let data_dir = resolve_package_data_dir(&instance);
@@ -424,7 +428,8 @@ pub fn launch_instance_server(
         &instance_id,
         Path::new(&instance.path),
         &data_dir,
-    )
+    )?;
+    set_hosting_sync_password(&sync_host, &instance_id, password)
 }
 
 #[tauri::command]

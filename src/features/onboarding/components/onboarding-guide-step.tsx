@@ -110,7 +110,7 @@ const HOST_GUIDE: GuideSectionData = {
   steps: [
     {
       title: "Create an owned instance",
-      body: "From the dashboard, open Owned Instances → New Instance. Set your server name, TES3MP game port, and optional password.",
+      body: "From the dashboard, open Owned Instances → New Instance. Set your server name, TES3MP game port, and password.",
     },
     {
       title: "Build your mod list",
@@ -122,7 +122,7 @@ const HOST_GUIDE: GuideSectionData = {
     },
     {
       title: "Launch and share connection info",
-      body: "Launch the TES3MP server from the instance page. Give players your public IP, Lerevar sync port, and password if you set one. Lerevar handles passing along the port for your TES3MP server to the connecting client. Just make sure port forwarding is setup for both the Lerevar sync port and the TES3MP Server port.",
+      body: "Launch the TES3MP server from the instance page. Give players your public IP, Lerevar sync port, and password. Lerevar handles passing along the port for your TES3MP server to the connecting client. Just make sure port forwarding is setup for both the Lerevar sync port and the TES3MP Server port.",
     },
     {
       title: "Update anytime",

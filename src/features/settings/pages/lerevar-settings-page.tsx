@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useConfig } from "@/features/config/context/config-context-provider";
 import { useSyncHostStatus } from "@/features/instances/hooks/use-sync-host-status";
+import { ServerPasswordSection } from "@/features/settings/components/server-password-section";
 import { TrustedRuntimeSourcesSection } from "@/features/settings/components/trusted-runtime-sources-section";
 import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
@@ -139,6 +140,8 @@ export function LerevarSettingsPage() {
               ) : null}
             </div>
           </section>
+
+          <ServerPasswordSection />
 
           <TrustedRuntimeSourcesSection />
 

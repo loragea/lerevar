@@ -114,19 +114,28 @@ the source of truth for the game port, the server password, and the player cap:
 
 ```ini
 [General]
-port = 25565                  # UDP game port clients connect to
+# UDP game port clients connect to
+port = 25565
 maximumPlayers = 8
 hostname = Mundus Patens
-password = choose-something    # doubles as the sync password (see below)
+# doubles as the sync password (see below)
+password = choose-something
 
 [MasterServer]
-enabled = true                 # false keeps the server off the public browser
+# false keeps the server off the public browser
+enabled = true
 ```
+
+A comment needs a line of its own. TES3MP takes everything after the `=` as the
+value, so one behind the password becomes part of it.
 
 The `[General] password` value is what Lerevar clients must send to sync
 (`X-Lerevar-Sync-Password`), and it is what the game client asks for on connect.
-An empty password means anyone who can reach the sync port can download the mod
-list.
+
+The daemon does not start without a password, since anyone who finds an open
+server can join it and download its mods. To host one all the same, put
+`"allowServersWithoutPassword": true` in the Lerevar config. Only the owner of the
+machine can: co-admins have no way to change it.
 
 ### 3. Mod packages
 
@@ -321,6 +330,7 @@ lerevar-host --check
   tes3mp runtime: OpenMW 0.47 at /srv/lerevar/mundus/tes3mp
   tes3mp server:  found (/srv/lerevar/mundus/tes3mp/tes3mp-server)
   tes3mp build:   68954091c54d0596037c4fb54d2812313b7582a1
+  password:       set
   load order:     4 package(s), 4 enabled, 3 plugin(s)
   manifest:       none yet (…/data/.lerevar/manifest.json) — a run rebuilds it
   result:         OK
@@ -791,6 +801,26 @@ mw.example.org {
 
 Caddy needs no body-size directive unless you add one; if you do, give
 `request_body max_size` room for your largest package.
+
+Caddy writes the request headers to its log, the password among them, whenever the
+daemon does not answer, and for every request if you turn on the access log. This, at
+the top of the Caddyfile, leaves it out of both:
+
+```caddy
+{
+    log {
+        format filter {
+            wrap json
+            fields {
+                request>headers>X-Lerevar-Sync-Password delete
+            }
+        }
+    }
+}
+```
+
+For an access log, add a plain `log` to the site. One with settings of its own needs
+the same `format`.
 
 Only the *sync* traffic goes through the proxy. TES3MP itself is UDP straight to
 the game port, so that port stays open on the host and the game connection is

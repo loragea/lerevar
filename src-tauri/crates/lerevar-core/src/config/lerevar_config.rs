@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use crate::data::{InstanceConfig, LerevarConfig, NewConnectionConfig, NewInstanceConfig};
 use crate::instance_data::ensure_instance_data_layout;
 use crate::instance_setup::{
-    apply_server_defaults, create_instance_data_dir, instance_tes3mp_dir, unique_instance_name,
-    InstancePaths,
+    apply_server_defaults, create_instance_data_dir, instance_tes3mp_dir, require_server_password,
+    unique_instance_name, InstancePaths,
 };
 use crate::port_conflict;
 use crate::reporter::{emit_event, EventSink};
@@ -100,6 +100,7 @@ pub fn load_or_create_lerevar_config_at(config_path: &Path) -> Result<LerevarCon
             sync_port: 25567,
             morrowind_data_files: None,
             trusted_runtime_repos: Vec::new(),
+            allow_servers_without_password: false,
         };
         std::fs::write(
             config_path,
@@ -282,6 +283,19 @@ pub async fn set_sync_port(state: &Mutex<AppState>, port: i32) -> Result<(), Str
     Ok(())
 }
 
+/// Sets whether servers without a password may be created and hosted here. One
+/// that is already running is left alone.
+pub fn set_allow_servers_without_password(
+    state: &Mutex<AppState>,
+    allow: bool,
+) -> Result<(), String> {
+    change_config(state, |config| {
+        config.allow_servers_without_password = allow;
+        Ok(())
+    })
+    .map(|_| ())
+}
+
 /// The repositories this player trusts for TES3MP runtimes.
 pub fn list_trusted_runtime_repos(state: &Mutex<AppState>) -> Result<Vec<TrustedRepo>, String> {
     let guard = state
@@ -310,12 +324,19 @@ pub fn untrust_runtime_repo(
     mutate_trusted_repos(state, |config| remove_trusted_repo(config, &repo))
 }
 
-/// Applies a change to the trust list, persists the config and tells the
-/// frontend — the shape both trust commands share.
+/// Applies a change to the trust list and returns the list as it now stands.
 fn mutate_trusted_repos(
     state: &Mutex<AppState>,
     change: impl FnOnce(&mut LerevarConfig) -> Result<(), String>,
 ) -> Result<Vec<TrustedRepo>, String> {
+    change_config(state, change).map(|config| trusted_repos(&config))
+}
+
+/// Applies a change to the config, saves it and tells the frontend.
+fn change_config(
+    state: &Mutex<AppState>,
+    change: impl FnOnce(&mut LerevarConfig) -> Result<(), String>,
+) -> Result<LerevarConfig, String> {
     let (config_path, config_snapshot, sink) = {
         let mut guard = state
             .lock()
@@ -338,7 +359,7 @@ fn mutate_trusted_repos(
         emit_event(&*sink, "on_config_change", &config_snapshot);
     }
 
-    Ok(trusted_repos(&config_snapshot))
+    Ok(config_snapshot)
 }
 
 fn new_instance_id() -> String {
@@ -561,6 +582,10 @@ pub async fn add_instance(
             .event_sink
             .clone()
             .ok_or_else(|| "Event sink not initialized".to_string())?;
+        require_server_password(
+            guard.lerevar_config.allow_servers_without_password,
+            &new_instance.password,
+        )?;
         (
             sink,
             TrustedRuntimeRepos::from_config(&guard.lerevar_config),
@@ -889,6 +914,7 @@ mod tests {
             sync_port: 25567,
             morrowind_data_files: Some("/games/Morrowind/Data Files".to_string()),
             trusted_runtime_repos: Vec::new(),
+            allow_servers_without_password: false,
         };
         std::fs::write(&path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
 
@@ -942,6 +968,7 @@ mod tests {
             sync_port: 25567,
             morrowind_data_files: None,
             trusted_runtime_repos: Vec::new(),
+            allow_servers_without_password: false,
         };
 
         assert_eq!(

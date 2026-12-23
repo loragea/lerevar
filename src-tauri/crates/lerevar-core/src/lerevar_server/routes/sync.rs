@@ -149,9 +149,10 @@ fn verify_sync_password(
         }
     };
 
+    // Not `to_str`, which gives up at the first letter outside ASCII.
     let provided = headers
         .get(SYNC_PASSWORD_HEADER)
-        .and_then(|value| value.to_str().ok());
+        .and_then(|value| std::str::from_utf8(value.as_bytes()).ok());
 
     if sync_password_matches(&expected, provided) {
         Ok(())

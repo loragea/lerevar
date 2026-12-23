@@ -7,7 +7,7 @@ use crate::data::LerevarConfig;
 use crate::instance_data::{
     find_instance_by_id, load_manifest, manifest_path, resolve_package_data_dir, LerevarManifest,
 };
-use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
+use crate::instance_setup::password_to_host_with;
 use crate::reporter::{EventSink, TauriEventSink};
 use crate::sync_client::ping_lerevar_server;
 use crate::sync_host::SharedHostingManifestCache;
@@ -17,6 +17,20 @@ use super::{activate_hosting, deactivate_hosting, SharedSyncHost, SyncHostStatus
 
 fn instance_name(config: &LerevarConfig, instance_id: &str) -> Option<String> {
     find_instance_by_id(config, instance_id).map(|instance| instance.name.clone())
+}
+
+/// [`password_to_host_with`] under this app's config.
+pub(crate) fn password_to_host(
+    state: &Mutex<AppState>,
+    instance_root: &Path,
+) -> Result<String, String> {
+    let guard = state
+        .lock()
+        .map_err(|_| "App state lock poisoned".to_string())?;
+    password_to_host_with(
+        guard.lerevar_config.allow_servers_without_password,
+        instance_root,
+    )
 }
 
 fn build_status(
@@ -99,10 +113,7 @@ pub fn activate_hosting_instance(
     })?;
 
     let instance_root = Path::new(&instance.path).to_path_buf();
-    let tes3mp_dir = instance_tes3mp_dir(&instance_root);
-    let sync_password = read_tes3mp_server_settings(&tes3mp_dir)
-        .map(|settings| settings.password)
-        .unwrap_or_default();
+    let sync_password = password_to_host(&state, &instance_root)?;
 
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
     activate_hosting(

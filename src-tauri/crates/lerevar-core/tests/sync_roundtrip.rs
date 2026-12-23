@@ -49,7 +49,8 @@ use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync
 
 /// Sync password used to exercise the auth path end to end. Distinct from the (empty)
 /// TES3MP server password so the two concepts stay clearly separated.
-const SYNC_PASSWORD: &str = "swordfish";
+/// With a letter outside ASCII, which a header carries as raw bytes.
+const SYNC_PASSWORD: &str = "svärdfisk";
 
 fn write(path: &Path, contents: &[u8]) {
     if let Some(parent) = path.parent() {

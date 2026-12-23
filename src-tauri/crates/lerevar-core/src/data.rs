@@ -138,6 +138,12 @@ pub struct LerevarConfig {
     /// build reads a config this one wrote unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trusted_runtime_repos: Vec<String>,
+    /// Whether this installation may create and host servers that anyone can
+    /// join. Off unless its owner turns it on, and only on this computer: no
+    /// `/admin` route reaches it. Omitted when off, so that a config written
+    /// before the setting existed asks for passwords too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_servers_without_password: bool,
 }
 
 impl LerevarConfig {
