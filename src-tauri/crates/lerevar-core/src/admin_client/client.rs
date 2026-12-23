@@ -174,9 +174,14 @@ impl AdminClient {
         self.send(self.quick(self.http.get(self.url(path)))).await
     }
 
-    pub async fn delete(&self, path: &str) -> Result<Response, AdminProblem> {
-        self.send(self.quick(self.http.delete(self.url(path))))
-            .await
+    /// See [`AdminClient::post`] for `revision`.
+    pub async fn delete(
+        &self,
+        path: &str,
+        revision: Option<&str>,
+    ) -> Result<Response, AdminProblem> {
+        let request = self.quick(self.http.delete(self.url(path)));
+        self.send(expecting(request, revision)).await
     }
 
     /// A POST with no body. With a `revision`, the host does it only if it is

@@ -72,6 +72,13 @@ impl ServerState {
         order_after_apply(&self.load_order, self.status.pending_changes.as_ref())
     }
 
+    /// Whether the host is still at this state, as far as it cannot tell so
+    /// itself: one that names no revision is read again. Asked right before a
+    /// change, this leaves the moment between the two.
+    async fn is_still_there(&self, client: &AdminClient) -> Result<bool, AdminProblem> {
+        Ok(self.load_order.revision.is_some() || Self::read(client).await?.seen() == self.seen())
+    }
+
     /// The state once the host has taken `order`, from what it answered.
     fn after_staging(mut self, order: LoadOrder, reply: AdminPendingReply) -> Self {
         self.status.pending_changes = reply.pending_changes;
@@ -105,9 +112,7 @@ pub async fn stage_edit<T>(
         let mut order = before.order_after_apply();
         let made = edit(&mut order, &before)?;
         let revision = before.load_order.revision.as_deref();
-        // A host that cannot refuse an outdated order is asked once more, right
-        // before the change. What is left is the moment between the two.
-        if revision.is_none() && ServerState::read(client).await?.seen() != before.seen() {
+        if !before.is_still_there(client).await? {
             continue;
         }
         let answer = client
@@ -161,6 +166,9 @@ pub struct ManagedServer {
 pub struct ManagedPackage {
     pub entry: LoadOrderEntry,
     pub state: ManagedPackageState,
+    /// When it was uploaded, for one that waits for an apply. [`remove_package`]
+    /// takes it, to take back that upload and nothing else.
+    pub staged_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -221,23 +229,27 @@ impl ManagedServer {
         let changes = apply_changes(&state, &order);
         let mut entries = order.entries.clone();
         entries.sort_by_key(|entry| entry.priority);
-        let in_list = |list: &[StagedPackage], entry: &LoadOrderEntry| {
+        let staged_at = |list: &[StagedPackage], entry: &LoadOrderEntry| {
             list.iter()
-                .any(|package| package.name == entry.relative_dir)
+                .find(|package| package.name == entry.relative_dir)
+                .map(|package| package.staged_at.clone())
         };
         Ok(Self {
             seen: state.seen(),
             packages: entries
                 .into_iter()
-                .map(|entry| ManagedPackage {
-                    state: if in_list(&changes.added, &entry) {
-                        ManagedPackageState::New
-                    } else if in_list(&changes.replaced, &entry) {
-                        ManagedPackageState::Replaced
-                    } else {
-                        ManagedPackageState::Installed
-                    },
-                    entry,
+                .map(|entry| {
+                    let new = staged_at(&changes.added, &entry);
+                    let replaced = staged_at(&changes.replaced, &entry);
+                    ManagedPackage {
+                        state: match (&new, &replaced) {
+                            (Some(_), _) => ManagedPackageState::New,
+                            (_, Some(_)) => ManagedPackageState::Replaced,
+                            _ => ManagedPackageState::Installed,
+                        },
+                        staged_at: new.or(replaced),
+                        entry,
+                    }
                 })
                 .collect(),
             plugin_order: plugin_order(&order, host_order),
@@ -354,6 +366,10 @@ fn longest_rising(values: &[usize]) -> Vec<usize> {
     run
 }
 
+/// A change that was made, and the server after it, or why that could not be
+/// read. The change is not undone by the latter, so it is no failure of it.
+pub type Made = Result<ManagedServer, AdminProblem>;
+
 pub async fn read_server(client: &AdminClient) -> Result<ManagedServer, AdminProblem> {
     ManagedServer::of(ServerState::read(client).await?)
 }
@@ -391,48 +407,75 @@ pub async fn edit_server(
     })
 }
 
-/// Marks a package for removal at the next apply, or takes back an upload.
+/// Takes back the upload of `package` that was `staged_at`, or marks the package
+/// on the server for removal at the next apply if that is `None`.
+///
+/// The host has one request for both, and which of them it does depends on what
+/// is staged by then. So this looks first, and is refused if the upload is not
+/// the one that was on the screen. Other changes do not stand in its way.
 pub async fn remove_package(
     client: &AdminClient,
-    name: &str,
-) -> Result<ManagedServer, AdminProblem> {
-    // The name comes from the host, and must not lead out of this route.
-    if name.contains('/') || name == "." || name == ".." {
-        return Err(AdminProblem::local(format!(
-            "{name} is not the name of a package."
-        )));
+    package: &str,
+    staged_at: Option<&str>,
+) -> Result<Made, AdminProblem> {
+    for _ in 0..EDIT_ATTEMPTS {
+        let state = ServerState::read(client).await?;
+        let changes = state.status.pending_changes.iter();
+        let upload = changes
+            .flat_map(|changes| &changes.staged)
+            .find(|upload| upload.name.eq_ignore_ascii_case(package));
+        if upload.map(|upload| upload.staged_at.as_str()) != staged_at {
+            return Err(outdated());
+        }
+        let mut on_the_server = state.load_order.current.entries.iter();
+        let name = match upload {
+            Some(upload) => &upload.name,
+            None => on_the_server
+                .find(|entry| entry.relative_dir.eq_ignore_ascii_case(package))
+                .map(|entry| &entry.relative_dir)
+                .ok_or_else(outdated)?,
+        };
+        // The name comes from the host, and must not lead out of this route.
+        if name.contains('/') || name == "." || name == ".." {
+            return Err(AdminProblem::local(format!(
+                "{package} is not the name of a package."
+            )));
+        }
+        if !state.is_still_there(client).await? {
+            continue;
+        }
+        let revision = state.load_order.revision.as_deref();
+        let answer = client
+            .delete(&format!("/admin/packages/{name}"), revision)
+            .await?
+            .into_success();
+        match answer {
+            Ok(_) => return Ok(read_server(client).await),
+            Err(problem) if problem.kind == AdminProblemKind::Changed => continue,
+            Err(problem) => return Err(problem),
+        }
     }
-    client
-        .delete(&format!("/admin/packages/{name}"))
-        .await?
-        .into_success()?;
-    read_server(client).await
+    Err(outdated())
 }
 
 /// Publishes what is staged, if it is still what `seen` names.
-pub async fn apply_changes_seen(
-    client: &AdminClient,
-    seen: &str,
-) -> Result<ManagedServer, AdminProblem> {
+pub async fn apply_changes_seen(client: &AdminClient, seen: &str) -> Result<Made, AdminProblem> {
     let revision = still_there(client, seen).await?;
     client
         .post_long("/admin/apply", revision)
         .await?
         .into_success()?;
-    read_server(client).await
+    Ok(read_server(client).await)
 }
 
 /// Throws away what is staged, if it is still what `seen` names.
-pub async fn discard_changes_seen(
-    client: &AdminClient,
-    seen: &str,
-) -> Result<ManagedServer, AdminProblem> {
+pub async fn discard_changes_seen(client: &AdminClient, seen: &str) -> Result<Made, AdminProblem> {
     let revision = still_there(client, seen).await?;
     client
         .post("/admin/discard", revision)
         .await?
         .into_success()?;
-    read_server(client).await
+    Ok(read_server(client).await)
 }
 
 /// The revision to send with a request that is about the state `seen` names. A
@@ -452,22 +495,19 @@ async fn still_there<'a>(
 }
 
 /// Restarts the game server, which throws everyone out of it. At once.
-pub async fn restart_server(client: &AdminClient) -> Result<ManagedServer, AdminProblem> {
+pub async fn restart_server(client: &AdminClient) -> Result<Made, AdminProblem> {
     client
         .post_long("/admin/restart", None)
         .await?
         .into_success()?;
-    read_server(client).await
+    Ok(read_server(client).await)
 }
 
 /// Points players to `address` for the server's TES3MP, or to no page if it is
 /// empty. At once.
-pub async fn set_download_page(
-    client: &AdminClient,
-    address: &str,
-) -> Result<ManagedServer, AdminProblem> {
+pub async fn set_download_page(client: &AdminClient, address: &str) -> Result<Made, AdminProblem> {
     let reply = match address.trim() {
-        "" => client.delete(DOWNLOAD_PAGE_ROUTE).await?,
+        "" => client.delete(DOWNLOAD_PAGE_ROUTE, None).await?,
         address => {
             client
                 .post_json(
@@ -479,7 +519,7 @@ pub async fn set_download_page(
         }
     };
     reply.into_success()?;
-    read_server(client).await
+    Ok(read_server(client).await)
 }
 
 #[cfg(test)]

@@ -88,9 +88,8 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
     };
     let edited = edit_server(&client, &page.seen, &edit).await.unwrap();
     told += &serde_json::to_string(&edited).unwrap();
-    set_download_page(&client, "https://example.org/tes3mp")
-        .await
-        .unwrap();
+    let made = set_download_page(&client, "https://example.org/tes3mp").await;
+    told += &serde_json::to_string(&made.unwrap()).unwrap();
     let archive = profile.join("New.zip");
     write(&archive, &zip(&["New/new.esp"]));
     let events = Arc::new(CollectingEventSink::default());

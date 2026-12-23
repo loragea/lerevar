@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use lerevar_core::admin::StagedPackage;
 use lerevar_core::admin_client::load_order::LoadOrderEdit;
-use lerevar_core::admin_client::server::{self, EditedServer, ManagedServer};
+use lerevar_core::admin_client::server::{self, EditedServer, Made, ManagedServer};
 use lerevar_core::admin_client::{
     AdminAddress, AdminProblem, AdminUploads, ChosenArchive, FoundAddress, SavedHost, SavedHosts,
 };
@@ -19,6 +19,10 @@ type Answer<T> = Result<T, AdminProblem>;
 
 fn explained<T>(answer: Answer<T>) -> Answer<T> {
     answer.map_err(AdminProblem::explained)
+}
+
+fn explained_after(answer: Answer<Made>) -> Answer<Made> {
+    explained(answer.map(explained))
 }
 
 #[tauri::command]
@@ -81,8 +85,10 @@ pub async fn remove_co_admin_package(
     hosts: State<'_, SavedHosts>,
     host_id: String,
     package: String,
-) -> Answer<ManagedServer> {
-    explained(server::remove_package(&hosts.client(&host_id)?, &package).await)
+    staged_at: Option<String>,
+) -> Answer<Made> {
+    let client = hosts.client(&host_id)?;
+    explained_after(server::remove_package(&client, &package, staged_at.as_deref()).await)
 }
 
 #[tauri::command]
@@ -90,8 +96,8 @@ pub async fn apply_co_admin_changes(
     hosts: State<'_, SavedHosts>,
     host_id: String,
     seen: String,
-) -> Answer<ManagedServer> {
-    explained(server::apply_changes_seen(&hosts.client(&host_id)?, &seen).await)
+) -> Answer<Made> {
+    explained_after(server::apply_changes_seen(&hosts.client(&host_id)?, &seen).await)
 }
 
 #[tauri::command]
@@ -99,16 +105,16 @@ pub async fn discard_co_admin_changes(
     hosts: State<'_, SavedHosts>,
     host_id: String,
     seen: String,
-) -> Answer<ManagedServer> {
-    explained(server::discard_changes_seen(&hosts.client(&host_id)?, &seen).await)
+) -> Answer<Made> {
+    explained_after(server::discard_changes_seen(&hosts.client(&host_id)?, &seen).await)
 }
 
 #[tauri::command]
 pub async fn restart_co_admin_game_server(
     hosts: State<'_, SavedHosts>,
     host_id: String,
-) -> Answer<ManagedServer> {
-    explained(server::restart_server(&hosts.client(&host_id)?).await)
+) -> Answer<Made> {
+    explained_after(server::restart_server(&hosts.client(&host_id)?).await)
 }
 
 /// An empty `page` removes the link.
@@ -117,8 +123,8 @@ pub async fn set_co_admin_download_page(
     hosts: State<'_, SavedHosts>,
     host_id: String,
     page: String,
-) -> Answer<ManagedServer> {
-    explained(server::set_download_page(&hosts.client(&host_id)?, &page).await)
+) -> Answer<Made> {
+    explained_after(server::set_download_page(&hosts.client(&host_id)?, &page).await)
 }
 
 /// Lets the co-admin choose mod archives. An empty list means they chose none.

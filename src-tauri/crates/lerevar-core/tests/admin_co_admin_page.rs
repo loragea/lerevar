@@ -137,7 +137,8 @@ async fn nobody_applies_or_throws_away_what_they_have_not_seen() {
         assert_eq!(host.staged_as_enabled(), ["ModB", "ModC"]);
 
         let page = read_server(&mine).await.unwrap();
-        discard_changes_seen(&mine, &page.seen).await.unwrap();
+        let after = discard_changes_seen(&mine, &page.seen).await.unwrap();
+        assert!(after.unwrap().status.pending_changes.is_none());
         assert!(load_pending(&host.data_dir).unwrap().is_empty());
     }
 }
@@ -171,7 +172,7 @@ async fn the_page_says_what_an_apply_changes_and_that_is_what_it_does() {
     let sent = upload(&host, "New.zip", &archive, "New").await;
     assert_eq!(sent.last(), Some(&(archive.len() as u64)));
     upload(&host, "b2.zip", &zip(&["b.esp", "extra.esp"]), "ModB").await;
-    let server = remove_package(&mine, "ModA").await.unwrap();
+    let server = remove_package(&mine, "ModA", None).await.unwrap().unwrap();
     assert_eq!(names(&server), ["ModB", "ModC", "New"]);
 
     // The order can be edited although a package in it is about to go.
@@ -207,7 +208,10 @@ async fn the_page_says_what_an_apply_changes_and_that_is_what_it_does() {
     );
 
     let expected: Vec<_> = page.packages.iter().map(|p| p.entry.clone()).collect();
-    let applied = apply_changes_seen(&mine, &page.seen).await.unwrap();
+    let applied = apply_changes_seen(&mine, &page.seen)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(applied.changes, Default::default());
     assert!(applied.status.tes3mp_plugin_list_stale);
     for (after, before) in applied.packages.iter().zip(&expected) {
@@ -225,14 +229,62 @@ async fn an_upload_that_is_taken_back_does_not_stand_in_the_way() {
     upload(&host, "New.zip", &zip(&["New/new.esp"]), "New").await;
     let page = read_server(&mine).await.unwrap();
     let edited = edit_server(&mine, &page.seen, &turn("New", false)).await;
-    edited.unwrap();
+    let page = edited.unwrap().server;
 
     // The staged order still names New, and a host refuses an order that does.
-    let page = remove_package(&mine, "New").await.unwrap();
+    let staged_at = page.packages[1].staged_at.as_deref();
+    let page = remove_package(&mine, "New", staged_at)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(names(&page), ["ModA"]);
     edit_server(&mine, &page.seen, &turn("ModA", false))
         .await
         .unwrap();
+}
+
+/// The host has one request for "take the upload back" and "remove the package".
+#[tokio::test]
+async fn a_delete_does_what_the_page_showed_or_nothing() {
+    let host = CoAdminHost::start(THREE).await;
+    for address in [host.address.clone(), host.as_an_older_one().await] {
+        let mine = client(&address, &host.token);
+        let shown = async || {
+            let page = read_server(&mine).await.unwrap();
+            let upload = page.packages.into_iter().find(|p| p.staged_at.is_some());
+            upload.unwrap().staged_at
+        };
+        let delete = async |staged_at: &Option<String>| {
+            remove_package(&mine, "ModA", staged_at.as_deref()).await
+        };
+        let refused = async |staged_at: &Option<String>| {
+            let problem = delete(staged_at).await.unwrap_err();
+            assert_eq!(problem.kind, AdminProblemKind::Changed, "at {address}");
+        };
+        let pending = || load_pending(&host.data_dir).unwrap();
+
+        // Twice on an upload over a package: the second is not for the package.
+        host.stage_by_hand("ModA");
+        let first = shown().await;
+        delete(&first).await.unwrap().unwrap();
+        refused(&first).await;
+        assert!(pending().is_empty());
+
+        // Somebody has uploaded it anew, or for the first time.
+        host.stage_by_hand("ModA");
+        refused(&first).await;
+        refused(&None).await;
+        assert_eq!(pending().staged.len(), 1);
+        assert!(pending().removals.is_empty());
+
+        // What somebody else did to another package does not stand in the way.
+        delete(&shown().await).await.unwrap().unwrap();
+        host.somebody_else_turns_off("ModB");
+        delete(&None).await.unwrap().unwrap();
+        assert_eq!(pending().removals, ["ModA"]);
+        assert_eq!(host.staged_as_enabled(), ["ModA", "ModC"]);
+        lerevar_core::admin::clear_staging(&host.data_dir).unwrap();
+    }
 }
 
 /// Uploads a new file with these contents, as "Large" and with the id "it".
@@ -341,14 +393,15 @@ async fn stub(answer: axum::response::Response<String>) -> (String, Arc<AtomicUs
         count.fetch_add(1, Ordering::Relaxed);
         (parts.status, parts.headers, body)
     };
+    let router = axum::Router::new().fallback(handler);
+    (serve(router).await, asked)
+}
+
+async fn serve(router: axum::Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        axum::serve(listener, axum::Router::new().fallback(handler))
-            .await
-            .unwrap();
-    });
-    (address, asked)
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    address
 }
 
 fn answer(status: u16, body: impl Into<String>) -> axum::response::Response<String> {
@@ -451,7 +504,10 @@ async fn an_order_of_plugins_reaches_the_players() {
     assert!(!page.plugins_sorted_by_host);
     assert_eq!(page.plugin_order[2], first);
 
-    let applied = apply_changes_seen(&mine, &page.seen).await.unwrap();
+    let applied = apply_changes_seen(&mine, &page.seen)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(applied.plugin_order, page.plugin_order);
     let manifest = lerevar_core::instance_data::load_manifest(&host.data_dir).unwrap();
     let players: Vec<_> = manifest
@@ -465,6 +521,27 @@ async fn an_order_of_plugins_reaches_the_players() {
         .unwrap()
         .content_order
         .is_some());
+}
+
+#[tokio::test]
+async fn a_change_that_was_made_is_not_reported_as_failed() {
+    let done = axum::routing::any(async || "{}");
+    let router = axum::Router::new()
+        .route("/admin/apply", done.clone())
+        .route("/admin/discard", done.clone())
+        .route("/admin/restart", done.clone())
+        .route("/admin/download-page", done)
+        .fallback(async || axum::http::StatusCode::BAD_GATEWAY);
+    let mine = client(&serve(router).await, "t");
+    for made in [
+        apply_changes_seen(&mine, "seen").await,
+        discard_changes_seen(&mine, "seen").await,
+        restart_server(&mine).await,
+        set_download_page(&mine, "").await,
+    ] {
+        let unread = made.expect("it was made").unwrap_err();
+        assert_eq!(unread.kind, AdminProblemKind::HostFailed);
+    }
 }
 
 /// A server may be joined at an address that leads to another one. The token

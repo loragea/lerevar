@@ -6,7 +6,7 @@ import {
 } from "@/features/co-admin/components/co-admin-ui";
 import type { ApplyChanges, ManagedServer, StagedPackage } from "@/types";
 import { Check, Loader2, Undo2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 /** What an apply would change, and the buttons to do it or to forget it. */
 export function StagedChangesSection({
@@ -21,9 +21,13 @@ export function StagedChangesSection({
   applying: boolean;
   discarding: boolean;
   disabled: boolean;
-  onApply: () => void;
-  onDiscard: () => void;
+  /** `seen` names the state that was on the screen ({@link ManagedServer}). */
+  onApply: (seen: string) => void;
+  onDiscard: (seen: string) => void;
 }) {
+  // What the co-admin was asked about. The page behind the question may change.
+  const asked = useRef("");
+
   if (!server.status.pendingChanges) {
     return (
       <Section
@@ -46,7 +50,7 @@ export function StagedChangesSection({
           variant="launch"
           className="h-10 flex-1 text-base"
           disabled={disabled}
-          onClick={onApply}
+          onClick={() => onApply(server.seen)}
         >
           {applying ? (
             <Loader2 className="animate-spin" data-icon="inline-start" />
@@ -59,7 +63,10 @@ export function StagedChangesSection({
           title="Throw the changes away?"
           description="Everything in the list is forgotten, with the archives that were uploaded for it, and with what other co-admins have added. The server stays as it is."
           confirm="Throw away"
-          onConfirm={onDiscard}
+          onAsk={() => {
+            asked.current = server.seen;
+          }}
+          onConfirm={() => onDiscard(asked.current)}
           trigger={
             <Button
               variant="outline"

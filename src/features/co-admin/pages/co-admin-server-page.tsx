@@ -49,7 +49,7 @@ export function CoAdminServerPage() {
 /** A host, and under it the server it runs. */
 function HostPage({ host }: { host: SavedHost }) {
   const managed = useManagedServer(host.id);
-  const { server, problem, action } = managed;
+  const { server, problem, action, refreshing } = managed;
   const instanceId = host.instanceIds[0];
 
   return (
@@ -74,11 +74,11 @@ function HostPage({ host }: { host: SavedHost }) {
             <Button
               variant="outline"
               size="sm"
-              disabled={action !== null}
+              disabled={refreshing || action !== null}
               onClick={() => void managed.refresh()}
             >
               <RefreshCw
-                className={action === "refresh" ? "animate-spin" : undefined}
+                className={refreshing ? "animate-spin" : undefined}
                 data-icon="inline-start"
               />
               Refresh
@@ -146,7 +146,7 @@ function ServerPanel({
   managed: ReturnType<typeof useManagedServer>;
 }) {
   const { action, editing, run, refresh, edit } = managed;
-  const busy = action !== null && action !== "refresh";
+  const busy = action !== null;
   const page = server.status.tes3mpDownloadPage ?? "";
 
   const changesRef = useRef<HTMLDivElement>(null);
@@ -180,7 +180,7 @@ function ServerPanel({
         restarting={action === "restart"}
         disabled={busy}
         onRestart={() =>
-          void run(
+          run(
             "restart",
             () => coAdminApi.restart(hostId),
             "The game server is back. Players can connect again.",
@@ -194,9 +194,9 @@ function ServerPanel({
         server={server}
         removing={action === "remove"}
         disabled={busy}
-        onEdit={(change, preview) => void edit(change, preview)}
-        onRemove={(name) =>
-          void run("remove", () => coAdminApi.removePackage(hostId, name))
+        onEdit={edit}
+        onRemove={(name, stagedAt) =>
+          run("remove", () => coAdminApi.removePackage(hostId, name, stagedAt))
         }
       />
       <Separator className="bg-border/60" />
@@ -207,17 +207,17 @@ function ServerPanel({
           discarding={action === "discard"}
           // Not before the list shows what the last edit came to.
           disabled={busy || editing}
-          onApply={() =>
-            void run(
+          onApply={(seen) =>
+            run(
               "apply",
-              (seen) => coAdminApi.apply(hostId, seen),
+              () => coAdminApi.apply(hostId, seen),
               "Applied. Players get the new mods at their next sync.",
             )
           }
-          onDiscard={() =>
-            void run(
+          onDiscard={(seen) =>
+            run(
               "discard",
-              (seen) => coAdminApi.discard(hostId, seen),
+              () => coAdminApi.discard(hostId, seen),
               "The waiting changes are thrown away.",
             )
           }
@@ -244,7 +244,7 @@ function ServerPanel({
           saving={action === "downloadPage"}
           disabled={busy}
           onWrite={(address) =>
-            void run(
+            run(
               "downloadPage",
               () => coAdminApi.setDownloadPage(hostId, address),
               address ? "Download page saved" : "Download page removed",

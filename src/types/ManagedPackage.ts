@@ -2,4 +2,9 @@
 import type { LoadOrderEntry } from "./LoadOrderEntry";
 import type { ManagedPackageState } from "./ManagedPackageState";
 
-export type ManagedPackage = { entry: LoadOrderEntry, state: ManagedPackageState, };
+export type ManagedPackage = { entry: LoadOrderEntry, state: ManagedPackageState, 
+/**
+ * When it was uploaded, for one that waits for an apply. [`remove_package`]
+ * takes it, to take back that upload and nothing else.
+ */
+stagedAt: string | null, };

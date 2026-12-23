@@ -64,15 +64,17 @@ export function ModsSection({
   removing: boolean;
   disabled: boolean;
   onEdit: Edit;
-  onRemove: (name: string) => void;
+  /** `stagedAt` names an upload that is to be taken back. */
+  onRemove: (name: string, stagedAt: string | null) => void;
 }) {
   const [asked, setAsked] = useState<string | null>(null);
   const [removed, setRemoved] = useState<string | null>(null);
 
   const entries = server.packages.map(({ entry }) => entry);
-  const stateOf = (entry: LoadOrderEntry) =>
-    server.packages.find((item) => item.entry.relativeDir === entry.relativeDir)
-      ?.state;
+  const packageOf = (entry: LoadOrderEntry) =>
+    server.packages.find(
+      (item) => item.entry.relativeDir === entry.relativeDir,
+    );
 
   /** Moves the package so that it has the place it has in `next`. */
   const move = (entry: LoadOrderEntry | undefined, next: LoadOrderEntry[]) => {
@@ -94,11 +96,12 @@ export function ModsSection({
 
   const remove = (entry: LoadOrderEntry) => {
     // An upload that is taken back can be uploaded again.
-    if (stateOf(entry) === "installed") {
-      setAsked(entry.relativeDir);
-    } else {
+    const stagedAt = packageOf(entry)?.stagedAt;
+    if (stagedAt) {
       setRemoved(entry.relativeDir);
-      onRemove(entry.relativeDir);
+      onRemove(entry.relativeDir, stagedAt);
+    } else {
+      setAsked(entry.relativeDir);
     }
   };
 
@@ -133,7 +136,7 @@ export function ModsSection({
                   : null
               }
               renderState={(entry) => {
-                const state = stateOf(entry);
+                const state = packageOf(entry)?.state;
                 return state === "new" || state === "replaced" ? (
                   <Badge className="shrink-0 text-xs">
                     {state === "new" ? "New" : "Replaced"}
@@ -229,7 +232,7 @@ export function ModsSection({
           onConfirm={() => {
             if (asked) {
               setRemoved(asked);
-              onRemove(asked);
+              onRemove(asked, null);
             }
           }}
         />

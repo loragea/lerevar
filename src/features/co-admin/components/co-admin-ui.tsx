@@ -92,16 +92,23 @@ export function ConfirmButton({
   title,
   description,
   confirm,
+  onAsk,
   onConfirm,
 }: {
   trigger: ReactNode;
   title: string;
   description: ReactNode;
   confirm: string;
+  /** The question is on the screen from now on. */
+  onAsk?: () => void;
   onConfirm: () => void;
 }) {
   return (
-    <AlertDialog>
+    <AlertDialog
+      onOpenChange={(open) => {
+        if (open) onAsk?.();
+      }}
+    >
       <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
       <ConfirmContent
         title={title}

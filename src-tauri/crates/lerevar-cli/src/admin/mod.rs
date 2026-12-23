@@ -98,7 +98,7 @@ pub async fn run(
 
         AdminAction::Remove { name } => {
             let response = client
-                .delete(&format!("/admin/packages/{name}"))
+                .delete(&format!("/admin/packages/{name}"), None)
                 .await?
                 .into_success()?;
             if options.json {
@@ -168,7 +168,7 @@ pub async fn run(
                         )
                         .await?
                 }
-                DownloadPageAction::Remove => client.delete(DOWNLOAD_PAGE_ROUTE).await?,
+                DownloadPageAction::Remove => client.delete(DOWNLOAD_PAGE_ROUTE, None).await?,
             }
             .into_success()?;
             if options.json {
