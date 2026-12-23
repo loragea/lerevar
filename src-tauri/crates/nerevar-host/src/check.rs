@@ -2,12 +2,14 @@ use std::path::Path;
 
 use nerevar_core::data::InstanceConfig;
 use nerevar_core::instance_data::{
-    load_load_order, load_manifest, load_order_path, manifest_path, resolve_package_data_dir,
+    load_load_order, load_manifest, load_order_path, manifest_path, resolve_load_order,
+    resolve_package_data_dir,
 };
 use nerevar_core::instance_setup::instance_tes3mp_dir;
 use nerevar_core::runtime::{inspect, normalize_runtime_hint, RuntimeHint, RuntimeSource};
 
 use crate::config::ResolvedConfig;
+use crate::manifest::missing_game_files_warning;
 use crate::tls::TlsSettings;
 
 /// Resolves everything a run would need (paths, exe, mod list, manifest) and
@@ -105,6 +107,16 @@ pub fn run_check(
                     "  load order:     {} package(s), {enabled} enabled, {plugins} plugin(s)",
                     load_order.entries.len()
                 );
+                match resolve_load_order(&data_dir, &load_order) {
+                    Ok(resolved) => {
+                        if let Some(warning) =
+                            missing_game_files_warning(&resolved.content, &data_dir)
+                        {
+                            println!("  WARNING: {warning}");
+                        }
+                    }
+                    Err(err) => println!("  load order:     UNUSABLE ({err})"),
+                }
             }
             Err(err) => println!("  load order:     UNREADABLE ({err})"),
         }

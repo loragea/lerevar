@@ -65,7 +65,7 @@ pub fn prepare(
                  passed: serving the older manifest. Clients will not see recent mod changes."
             );
         }
-        log_manifest(&manifest, "Hosting existing manifest");
+        log_manifest(&manifest, "Hosting existing manifest", data_dir);
         return Ok(manifest);
     }
 
@@ -91,11 +91,28 @@ pub fn prepare(
         &load_order,
         &mut no_progress,
     )?;
-    log_manifest(&manifest, "Built manifest");
+    log_manifest(&manifest, "Built manifest", data_dir);
     Ok(manifest)
 }
 
-fn log_manifest(manifest: &NerevarManifest, what: &str) {
+/// What to tell the operator when the list players receive leaves out the
+/// game itself. Nothing else shows it on the host: the server starts, and
+/// each player's game stops at the first plugin that needs `Morrowind.esm`.
+pub fn missing_game_files_warning(content: &[String], data_dir: &Path) -> Option<String> {
+    if content
+        .iter()
+        .any(|file| file.eq_ignore_ascii_case("Morrowind.esm"))
+    {
+        return None;
+    }
+    Some(format!(
+        "the mod list does not name Morrowind.esm, so the game will not start for players. \
+         Set \"baseGameData\" in {} to the folder with this host's Morrowind data files.",
+        load_order_path(data_dir).display()
+    ))
+}
+
+fn log_manifest(manifest: &NerevarManifest, what: &str, data_dir: &Path) {
     log::info!(
         "{what}: {} package(s), {} file(s), {:.1} MiB, {} required plugin(s)",
         manifest.packages.len(),
@@ -107,6 +124,9 @@ fn log_manifest(manifest: &NerevarManifest, what: &str) {
         manifest.total_download_bytes as f64 / (1024.0 * 1024.0),
         manifest.required_data_files.len(),
     );
+    if let Some(warning) = missing_game_files_warning(&manifest.resolved.content, data_dir) {
+        log::warn!("Players cannot use this: {warning}");
+    }
 }
 
 fn load_order_is_newer_than_manifest(data_dir: &Path) -> bool {
@@ -153,6 +173,16 @@ mod tests {
         let err = prepare("id", "name", &dir, &dir, false).unwrap_err();
         assert!(err.contains("--no-manifest-rebuild"), "unexpected error: {err}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_without_the_game_itself_is_warned_about() {
+        let dir = Path::new("/srv/data");
+        let content = |files: &[&str]| files.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+
+        let warning = missing_game_files_warning(&content(&["mod.esp"]), dir).unwrap();
+        assert!(warning.contains("baseGameData"), "unexpected: {warning}");
+        assert!(missing_game_files_warning(&content(&["morrowind.ESM", "mod.esp"]), dir).is_none());
     }
 
     #[test]

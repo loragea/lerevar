@@ -309,6 +309,9 @@ on each plugin). Base-game data goes in `baseGameData`:
 }
 ```
 
+Leave it out and the list names no game files: the server starts, but no
+player's game does. `--check` and every start warn about it.
+
 ### 6. Instance settings (optional)
 
 `data/.nerevar/instance-settings.json` holds the per-instance game and OpenMW
