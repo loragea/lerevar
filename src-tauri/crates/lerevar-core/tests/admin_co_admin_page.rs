@@ -4,7 +4,7 @@ mod co_admin_host;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_admin_host::{write, zip, CoAdminHost};
 use lerevar_core::admin::{
@@ -521,6 +521,107 @@ async fn an_order_of_plugins_reaches_the_players() {
         .unwrap()
         .content_order
         .is_some());
+}
+
+/// A name that the host sent is shown without what could disguise it, and still
+/// names the package it belongs to.
+#[tokio::test]
+async fn a_name_that_disguises_itself_is_shown_plain_and_can_be_changed() {
+    let disguised = "Mod\u{202e}A";
+    let host = CoAdminHost::start(&[(disguised, &["pse.\u{202e}a.esp"]), THREE[1]]).await;
+    let mine = client(&host.address, &host.token);
+    let long = "x".repeat(1_000);
+    let mut manifest = lerevar_core::instance_data::load_manifest(&host.data_dir).unwrap();
+    manifest.instance_name = format!("Friday\u{2066}{long}");
+    write(
+        &lerevar_core::instance_data::manifest_path(&host.data_dir),
+        &serde_json::to_vec(&manifest).unwrap(),
+    );
+
+    let page = read_server(&mine).await.unwrap();
+    let told = serde_json::to_string(&page).unwrap();
+    assert!(!told.contains(['\u{202e}', '\u{2066}']), "{told}");
+    assert!(!told.contains(&"x".repeat(300)));
+    assert!(told.contains("Fridayx"));
+    assert_eq!(names(&page), ["ModA", "ModB"]);
+
+    let edit = turn_plugin("ModA", "pse.a.esp");
+    let page = edit_server(&mine, &page.seen, &edit).await.unwrap().server;
+    let page = edit_server(&mine, &page.seen, &turn("ModA", false)).await;
+    assert_eq!(page.unwrap().server.changes.disabled, ["ModA"]);
+    assert_eq!(host.staged_as_enabled(), ["ModB"]);
+    remove_package(&mine, "ModA", None).await.unwrap().unwrap();
+    assert_eq!(load_pending(&host.data_dir).unwrap().removals, [disguised]);
+}
+
+/// A host that answers with these lists, and how long a page takes over them.
+async fn a_page_of(
+    entries: usize,
+    staged: usize,
+    removals: usize,
+    plugins: usize,
+) -> (Result<ManagedServer, AdminProblem>, Duration) {
+    use serde_json::json;
+    // Every id is the same, which made each new one a search of its own.
+    let entry = |index: usize, plugins: Vec<serde_json::Value>| {
+        json!({ "id": "x", "name": "x", "kind": "mod", "relativeDir": format!("Mod {index}"),
+                "enabled": true, "priority": 10, "plugins": plugins })
+    };
+    let names: Vec<String> = (0..plugins).map(|n| format!("{n}.esp")).collect();
+    let on = |names: &[String]| -> Vec<_> {
+        let plugin = |file: &String| json!({ "file": file, "enabled": true });
+        names.iter().map(plugin).collect()
+    };
+    let current: Vec<_> = (0..entries)
+        .map(|index| entry(index, if index == 0 { on(&names) } else { vec![] }))
+        .collect();
+    let load_order = json!({
+        "current": { "version": 1, "entries": current },
+        "pending": { "version": 1, "entries": [], "contentOrder": names },
+        "pluginOrder": names,
+    });
+    let uploads: Vec<_> = (0..staged)
+        .map(|index| {
+            json!({ "name": format!("New {index}"), "kind": "mod", "plugins": [],
+                    "replacesExisting": false, "archiveBytes": 1, "extractedBytes": 1,
+                    "stagedAt": "now", "stagedBy": "bo" })
+        })
+        .collect();
+    let gone: Vec<_> = (0..removals).map(|index| format!("Gone {index}")).collect();
+    let status = json!({
+        "hosting": true, "tes3mpPluginListStale": false,
+        "pendingChanges": { "staged": uploads, "removals": gone, "hasLoadOrder": true },
+    });
+    let (status, load_order) = (status.to_string(), load_order.to_string());
+    let router = axum::Router::new()
+        .route("/admin/status", axum::routing::get(|| async { status }))
+        .route(
+            "/admin/load-order",
+            axum::routing::get(|| async { load_order }),
+        );
+    let mine = client(&serve(router).await, "t");
+    let started = Instant::now();
+    let page = read_server(&mine).await;
+    (page, started.elapsed())
+}
+
+#[tokio::test]
+async fn a_list_of_any_length_keeps_the_app_only_for_a_moment() {
+    let (page, took) = a_page_of(3_000, 3_000, 3_000, 20_000).await;
+    let page = page.unwrap();
+    assert_eq!(page.packages.len(), 6_000);
+    assert_eq!(page.plugin_order.len(), 20_000);
+    assert!(took < Duration::from_secs(20), "it took {took:?}");
+
+    for (entries, staged, removals, plugins) in [
+        (3_001, 0, 0, 1),
+        (1, 3_001, 0, 1),
+        (1, 0, 100_000, 1),
+        (1, 0, 0, 20_001),
+    ] {
+        let (page, _) = a_page_of(entries, staged, removals, plugins).await;
+        assert_eq!(page.unwrap_err().kind, AdminProblemKind::HostFailed);
+    }
 }
 
 #[tokio::test]

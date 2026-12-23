@@ -7,6 +7,7 @@
 
 pub mod archive;
 pub mod client;
+mod host_text;
 pub mod load_order;
 pub mod problem;
 pub mod saved_hosts;

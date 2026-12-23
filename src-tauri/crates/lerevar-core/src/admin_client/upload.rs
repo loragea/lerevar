@@ -12,6 +12,7 @@ use ts_rs::TS;
 
 use super::archive::package_name_from_archive;
 use super::client::AdminClient;
+use super::host_text::with_clean_names;
 use super::problem::{AdminProblem, AdminProblemKind};
 use crate::admin::{validate_staged_package_name, AdminStatus, StagedPackage};
 use crate::lerevar_server::MAX_PACKAGE_UPLOAD_BYTES;
@@ -214,11 +215,13 @@ async fn send(
         progress.tell(sent, total);
         Ok(())
     };
-    client
+    let staged: StagedPackage = client
         .put_file(&format!("/admin/packages/{name}"), archive, on_piece)
         .await?
         .into_success()?
-        .parse()
+        .parse()?;
+    with_clean_names(&staged)
+        .map_err(|error| AdminProblem::new(AdminProblemKind::HostFailed, error))
 }
 
 struct Progress {

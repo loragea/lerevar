@@ -10,9 +10,12 @@
 //! (`instance_data::manifest` sorts by it), so [`reorder`] rewrites both and
 //! keeps them agreeing.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::Deserialize;
 use ts_rs::TS;
 
+use super::host_text::is_shown_as;
 use crate::admin::{AdminLoadOrder, AdminPendingChanges};
 use crate::instance_data::{LoadOrder, LoadOrderEntry, PluginEntry};
 use crate::openmw_ini_importer::is_archive_file;
@@ -75,39 +78,55 @@ pub fn order_after_apply(
 ) -> LoadOrder {
     let staged = changes.map_or(&[][..], |changes| &changes.staged);
     let removals = changes.map_or(&[][..], |changes| &changes.removals);
-    let is_staged = |dir: &str| staged.iter().any(|p| p.name.eq_ignore_ascii_case(dir));
-    let stays = |dir: &str| {
-        find_dir(&read.current, dir).is_some()
-            && !removals.iter().any(|name| name.eq_ignore_ascii_case(dir))
-    };
+    let uploaded = Names::of(staged.iter().map(|package| &package.name));
+    let removed = Names::of(removals);
+    let current = Names::of(read.current.entries.iter().map(|entry| &entry.relative_dir));
+    let stays = |dir: &str| current.has(dir) && !removed.has(dir);
 
     let mut order = read.pending.as_ref().unwrap_or(&read.current).clone();
     order
         .entries
-        .retain(|entry| is_staged(&entry.relative_dir) || stays(&entry.relative_dir));
+        .retain(|entry| uploaded.has(&entry.relative_dir) || stays(&entry.relative_dir));
     order.entries.sort_by_key(|entry| entry.priority);
 
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for (index, entry) in order.entries.iter().enumerate() {
+        places
+            .entry(entry.relative_dir.to_ascii_lowercase())
+            .or_insert(index);
+    }
+    let mut ids = EntryIds::of(&order);
+    let mut priority = next_priority(&order);
+
     for entry in &read.current.entries {
-        if stays(&entry.relative_dir) && find_dir(&order, &entry.relative_dir).is_none() {
-            let priority = next_priority(&order);
+        let dir = entry.relative_dir.to_ascii_lowercase();
+        if stays(&dir) && !places.contains_key(&dir) {
+            places.insert(dir, order.entries.len());
             order.entries.push(LoadOrderEntry {
-                id: fresh_entry_id(&order, &entry.id),
+                id: ids.fresh(&entry.id),
                 enabled: true,
                 priority,
                 ..entry.clone()
             });
+            priority = priority.saturating_add(PRIORITY_STEP);
         }
     }
     for package in staged {
-        let known = find_dir(&order, &package.name);
+        let dir = package.name.to_ascii_lowercase();
+        let known = places.get(&dir).copied();
+        let turned_off = Names::of(
+            known
+                .iter()
+                .flat_map(|index| &order.entries[*index].plugins)
+                .filter(|plugin| !plugin.enabled)
+                .map(|plugin| &plugin.file),
+        );
         let plugins = package
             .plugins
             .iter()
             .map(|file| PluginEntry {
                 file: file.clone(),
-                enabled: known
-                    .and_then(|index| find_plugin(&order.entries[index], file))
-                    .is_none_or(|plugin| plugin.enabled),
+                enabled: !turned_off.has(file),
             })
             .collect();
         match known {
@@ -118,35 +137,43 @@ pub fn order_after_apply(
                 entry.plugins = plugins;
             }
             None => {
-                let entry = LoadOrderEntry {
-                    id: fresh_entry_id(&order, &package.name),
+                places.insert(dir, order.entries.len());
+                order.entries.push(LoadOrderEntry {
+                    id: ids.fresh(&package.name),
                     name: package.name.clone(),
                     kind: package.kind,
                     relative_dir: package.name.clone(),
                     enabled: true,
-                    priority: next_priority(&order),
+                    priority,
                     plugins,
                     tree_checksum: None,
-                };
-                order.entries.push(entry);
+                });
+                priority = priority.saturating_add(PRIORITY_STEP);
             }
         }
     }
     order
 }
 
-fn find_dir(order: &LoadOrder, dir: &str) -> Option<usize> {
-    order
-        .entries
-        .iter()
-        .position(|entry| entry.relative_dir.eq_ignore_ascii_case(dir))
-}
+/// Names to look up in any case. The lists come from the host and can be long,
+/// so nothing here searches one of them for each entry of another.
+#[derive(Default)]
+pub(super) struct Names(HashSet<String>);
 
-fn find_plugin<'a>(entry: &'a LoadOrderEntry, file: &str) -> Option<&'a PluginEntry> {
-    entry
-        .plugins
-        .iter()
-        .find(|plugin| plugin.file.eq_ignore_ascii_case(file))
+impl Names {
+    pub(super) fn of<T: AsRef<str>>(names: impl IntoIterator<Item = T>) -> Self {
+        let lowercase = |name: T| name.as_ref().to_ascii_lowercase();
+        Self(names.into_iter().map(lowercase).collect())
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.0.contains(&name.to_ascii_lowercase())
+    }
+
+    /// Whether `name` was not there before.
+    pub(super) fn add(&mut self, name: &str) -> bool {
+        self.0.insert(name.to_ascii_lowercase())
+    }
 }
 
 /// Turns `name` on or off, returning the package directory it resolved to.
@@ -191,7 +218,9 @@ impl LoadOrderEdit {
     /// Makes the change. `host_order` is [`AdminLoadOrder::plugin_order`].
     pub fn make(&self, order: &mut LoadOrder, host_order: &[String]) -> Result<(), String> {
         let gone = |name: &str| format!("\"{name}\" is not in the load order any more.");
-        let package_at = |order: &LoadOrder, name: &str| find_dir(order, name).ok_or(gone(name));
+        let package_at = |order: &LoadOrder, name: &str| {
+            position(order.entries.iter().map(|entry| &entry.relative_dir), name).ok_or(gone(name))
+        };
         match self {
             Self::SetPackageEnabled { package, enabled } => {
                 let index = package_at(order, package)?;
@@ -214,21 +243,24 @@ impl LoadOrderEdit {
                 enabled,
             } => {
                 let index = package_at(order, package)?;
-                order.entries[index]
-                    .plugins
-                    .iter_mut()
-                    .find(|entry| entry.file.eq_ignore_ascii_case(plugin))
-                    .ok_or(gone(plugin))?
-                    .enabled = *enabled;
+                let plugins = &mut order.entries[index].plugins;
+                let index = position(plugins.iter().map(|entry| &entry.file), plugin)
+                    .ok_or(gone(plugin))?;
+                plugins[index].enabled = *enabled;
             }
             Self::MovePlugin { plugin, after } => {
-                let mut names = plugin_order(order, host_order);
+                let on = plugin_order(order, host_order);
                 // One that is off keeps its place for when it is on again.
+                let mut known = Names::of(&on);
+                let mut on = on.into_iter();
+                let mut names = Vec::new();
                 for (index, name) in order.content_order.iter().flatten().enumerate() {
-                    if position(&names, name).is_none() {
-                        names.insert(index.min(names.len()), name.clone());
+                    if known.add(name) {
+                        names.extend(on.by_ref().take(index.saturating_sub(names.len())));
+                        names.push(name.clone());
                     }
                 }
+                names.extend(on);
                 let from = position(&names, plugin).ok_or(gone(plugin))?;
                 let name = names.remove(from);
                 let to = match after {
@@ -244,8 +276,16 @@ impl LoadOrderEdit {
     }
 }
 
-fn position(names: &[String], name: &str) -> Option<usize> {
-    names.iter().position(|n| n.eq_ignore_ascii_case(name))
+/// Where the name is that the page shows as `shown`.
+fn position<T: AsRef<str>>(
+    names: impl IntoIterator<Item = T, IntoIter: Clone>,
+    shown: &str,
+) -> Option<usize> {
+    let mut names = names.into_iter();
+    names
+        .clone()
+        .position(|name| name.as_ref().eq_ignore_ascii_case(shown))
+        .or_else(|| names.position(|name| is_shown_as(name.as_ref(), shown)))
 }
 
 /// The game's own plugins, for a host that does not say which it has.
@@ -267,52 +307,48 @@ pub fn plugin_order(order: &LoadOrder, host_order: &[String]) -> Vec<String> {
         .filter(|plugin| plugin.enabled && !is_archive_file(&plugin.file))
         .map(|plugin| plugin.file.as_str())
         .collect();
-    let of_the_game = GAME_PLUGINS.into_iter().filter(|name| {
-        if host_order.is_empty() {
-            order.base_game_data.is_some()
-        } else {
-            position(host_order, name).is_some()
-        }
-    });
+    let known_to_host = Names::of(host_order);
+    let of_the_game: Vec<&str> = GAME_PLUGINS
+        .into_iter()
+        .filter(|name| match host_order {
+            [] => order.base_game_data.is_some(),
+            _ => known_to_host.has(name),
+        })
+        .collect();
 
-    let mut names: Vec<String> = Vec::new();
+    let on = Names::of(of_packages.iter().chain(&of_the_game));
+    let mut placed = Names::default();
     let known = order.content_order.as_deref().unwrap_or(host_order);
-    let on = |name: &str| {
-        of_packages.iter().any(|n| n.eq_ignore_ascii_case(name))
-            || of_the_game.clone().any(|n| n.eq_ignore_ascii_case(name))
-    };
-    for name in known {
-        if on(name) && position(&names, name).is_none() {
-            names.push(name.clone());
-        }
-    }
+    let mut names: Vec<String> = known
+        .iter()
+        .filter(|name| on.has(name) && placed.add(name))
+        .cloned()
+        .collect();
+
     // The game's own come first where nobody says otherwise, and last in an
     // order that somebody made without them, as at the host.
-    let mut rest: Vec<&str> = of_packages.clone();
     if order.content_order.is_some() {
-        rest.extend(of_the_game);
-    } else {
-        rest.splice(0..0, of_the_game);
+        let rest = of_packages.into_iter().chain(of_the_game);
+        names.extend(rest.filter(|name| placed.add(name)).map(str::to_string));
+        return names;
     }
-    for name in rest {
-        if position(&names, name).is_some() {
-            continue;
+    let mut rest: [Vec<String>; 3] = Default::default();
+    for name in of_the_game.into_iter().chain(of_packages) {
+        if placed.add(name) {
+            rest[plugin_sort(name)].push(name.to_string());
         }
-        let at = if order.content_order.is_some() {
-            names.len()
-        } else {
-            names
-                .iter()
-                .rposition(|n| plugin_sort(n) <= plugin_sort(name))
-                .map_or(0, |index| index + 1)
-        };
-        names.insert(at, name.to_string());
+    }
+    // From the back, so that the places in front stay what they are.
+    for (sort, new) in rest.into_iter().enumerate().rev() {
+        let last = names.iter().rposition(|name| plugin_sort(name) <= sort);
+        let at = last.map_or(0, |index| index + 1);
+        names.splice(at..at, new);
     }
     names
 }
 
 /// Masters, then plugins, then what only OpenMW reads, as the host sorts them.
-fn plugin_sort(name: &str) -> u8 {
+fn plugin_sort(name: &str) -> usize {
     let name = name.to_ascii_lowercase();
     match name.rsplit_once('.').map(|(_, extension)| extension) {
         Some("esm") => 0,
@@ -321,17 +357,36 @@ fn plugin_sort(name: &str) -> u8 {
     }
 }
 
-/// An id no entry is using. Derived from the package name rather than random
-/// so the same upload staged twice produces the same document.
-fn fresh_entry_id(order: &LoadOrder, package: &str) -> String {
-    let taken = |candidate: &str| order.entries.iter().any(|entry| entry.id == candidate);
-    if !taken(package) {
-        return package.to_string();
+/// The ids in a load order, to find one that no entry is using.
+struct EntryIds {
+    taken: HashSet<String>,
+    /// Where to go on counting for a name that has been asked for before.
+    next: HashMap<String, u32>,
+}
+
+impl EntryIds {
+    fn of(order: &LoadOrder) -> Self {
+        Self {
+            taken: order.entries.iter().map(|entry| entry.id.clone()).collect(),
+            next: HashMap::new(),
+        }
     }
-    (2u32..)
-        .map(|n| format!("{package}-{n}"))
-        .find(|candidate| !taken(candidate))
-        .expect("an unused suffix exists")
+
+    /// Derived from the package name rather than random, so the same upload
+    /// staged twice produces the same document.
+    fn fresh(&mut self, package: &str) -> String {
+        if self.taken.insert(package.to_string()) {
+            return package.to_string();
+        }
+        let next = self.next.entry(package.to_string()).or_insert(2);
+        loop {
+            let candidate = format!("{package}-{next}");
+            *next += 1;
+            if self.taken.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
+    }
 }
 
 /// Priorities 10, 20, 30 … in the sequence of `entries`.
@@ -654,8 +709,10 @@ mod tests {
                 ..entry("ModB", 20, true)
             },
         ]);
-        assert_eq!(fresh_entry_id(&doc, "New Mod"), "New Mod-3");
-        assert_eq!(fresh_entry_id(&doc, "Other"), "Other");
+        let mut ids = EntryIds::of(&doc);
+        assert_eq!(ids.fresh("New Mod"), "New Mod-3");
+        assert_eq!(ids.fresh("New Mod"), "New Mod-4");
+        assert_eq!(ids.fresh("Other"), "Other");
     }
 
     // ---- order ---------------------------------------------------------------------

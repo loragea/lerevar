@@ -7,14 +7,19 @@
 //! has changed, and an apply or a discard, which would take their changes
 //! along, is refused.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
 use super::client::{AdminClient, Response};
-use super::load_order::{order_after_apply, plugin_order, LoadOrderEdit};
+use super::host_text::{host_name, is_shown_as, with_clean_names};
+use super::load_order::{order_after_apply, plugin_order, LoadOrderEdit, Names};
 use super::problem::{AdminProblem, AdminProblemKind};
-use crate::admin::{AdminLoadOrder, AdminPendingReply, AdminStatus, StagedPackage};
+use crate::admin::{
+    AdminLoadOrder, AdminPendingChanges, AdminPendingReply, AdminStatus, StagedPackage,
+};
 use crate::instance_data::{LoadOrder, LoadOrderEntry};
 
 const STATUS_ROUTE: &str = "/admin/status";
@@ -24,7 +29,8 @@ const DOWNLOAD_PAGE_ROUTE: &str = "/admin/download-page";
 /// How often an edit is made again because somebody else was faster.
 const EDIT_ATTEMPTS: usize = 5;
 
-/// More than any mod list has. A page with a row for each would stand still.
+/// More than any mod list has. Every list a host sends is held to one of these
+/// before anything is worked out from it.
 const MAX_PACKAGES: usize = 3_000;
 const MAX_PLUGINS: usize = 20_000;
 
@@ -53,6 +59,7 @@ impl ServerState {
             if status.revision != load_order.revision && attempts < EDIT_ATTEMPTS {
                 continue;
             }
+            check_size(&load_order, status.pending_changes.as_ref())?;
             return Ok(Self { status, load_order });
         }
     }
@@ -79,6 +86,13 @@ impl ServerState {
         Ok(self.load_order.revision.is_some() || Self::read(client).await?.seen() == self.seen())
     }
 
+    fn with_clean_names(&self) -> Result<Self, String> {
+        Ok(Self {
+            status: with_clean_names(&self.status)?,
+            load_order: with_clean_names(&self.load_order)?,
+        })
+    }
+
     /// The state once the host has taken `order`, from what it answered.
     fn after_staging(mut self, order: LoadOrder, reply: AdminPendingReply) -> Self {
         self.status.pending_changes = reply.pending_changes;
@@ -87,6 +101,41 @@ impl ServerState {
         self.load_order.revision = reply.revision;
         self
     }
+}
+
+fn check_size(
+    load_order: &AdminLoadOrder,
+    changes: Option<&AdminPendingChanges>,
+) -> Result<(), AdminProblem> {
+    let AdminLoadOrder {
+        current,
+        pending,
+        plugin_order,
+        ..
+    } = load_order;
+    let staged = changes.map_or(&[][..], |changes| &changes.staged);
+    let mut packages = vec![staged.len(), changes.map_or(0, |c| c.removals.len())];
+    let mut plugins = vec![
+        plugin_order.len(),
+        staged.iter().map(|package| package.plugins.len()).sum(),
+    ];
+    for order in [Some(current), pending.as_ref()].into_iter().flatten() {
+        packages.push(order.entries.len());
+        plugins.push(order.entries.iter().map(|entry| entry.plugins.len()).sum());
+        plugins.push(order.content_order.as_ref().map_or(0, Vec::len));
+    }
+    if packages.iter().all(|count| *count <= MAX_PACKAGES)
+        && plugins.iter().all(|count| *count <= MAX_PLUGINS)
+    {
+        return Ok(());
+    }
+    Err(AdminProblem::new(
+        AdminProblemKind::HostFailed,
+        format!(
+            "The host lists more than {MAX_PACKAGES} packages or {MAX_PLUGINS} plugins, which no \
+             mod list has."
+        ),
+    ))
 }
 
 /// An edit of the load order that the host has staged.
@@ -212,47 +261,43 @@ pub struct PackagePlugin {
 
 impl ManagedServer {
     fn of(state: ServerState) -> Result<Self, AdminProblem> {
-        let order = state.order_after_apply();
-        let plugins: usize = order.entries.iter().map(|e| e.plugins.len()).sum();
-        if order.entries.len() > MAX_PACKAGES || plugins > MAX_PLUGINS {
-            return Err(AdminProblem::new(
-                AdminProblemKind::HostFailed,
-                format!(
-                    "The host lists {} packages with {plugins} plugins, which is more than this \
-                     page can show.",
-                    order.entries.len()
-                ),
-            ));
-        }
+        let seen = state.seen();
+        // An address is checked where it is parsed, and may be longer.
+        let download_page = state.status.tes3mp_download_page.clone();
+        let mut state = state
+            .with_clean_names()
+            .map_err(|error| AdminProblem::new(AdminProblemKind::HostFailed, error))?;
+        state.status.tes3mp_download_page = download_page;
 
-        let host_order = &state.load_order.plugin_order;
+        let order = state.order_after_apply();
         let changes = apply_changes(&state, &order);
-        let mut entries = order.entries.clone();
-        entries.sort_by_key(|entry| entry.priority);
-        let staged_at = |list: &[StagedPackage], entry: &LoadOrderEntry| {
+        let waiting: HashMap<&str, (ManagedPackageState, &str)> = [
+            (ManagedPackageState::New, &changes.added),
+            (ManagedPackageState::Replaced, &changes.replaced),
+        ]
+        .into_iter()
+        .flat_map(|(state, list)| {
             list.iter()
-                .find(|package| package.name == entry.relative_dir)
-                .map(|package| package.staged_at.clone())
-        };
+                .map(move |package| (package.name.as_str(), (state, package.staged_at.as_str())))
+        })
+        .collect();
+        let mut packages: Vec<ManagedPackage> = order
+            .entries
+            .iter()
+            .map(|entry| {
+                let waiting = waiting.get(entry.relative_dir.as_str());
+                ManagedPackage {
+                    state: waiting.map_or(ManagedPackageState::Installed, |(state, _)| *state),
+                    staged_at: waiting.map(|(_, staged_at)| staged_at.to_string()),
+                    entry: entry.clone(),
+                }
+            })
+            .collect();
+        packages.sort_by_key(|package| package.entry.priority);
         Ok(Self {
-            seen: state.seen(),
-            packages: entries
-                .into_iter()
-                .map(|entry| {
-                    let new = staged_at(&changes.added, &entry);
-                    let replaced = staged_at(&changes.replaced, &entry);
-                    ManagedPackage {
-                        state: match (&new, &replaced) {
-                            (Some(_), _) => ManagedPackageState::New,
-                            (_, Some(_)) => ManagedPackageState::Replaced,
-                            _ => ManagedPackageState::Installed,
-                        },
-                        staged_at: new.or(replaced),
-                        entry,
-                    }
-                })
-                .collect(),
-            plugin_order: plugin_order(&order, host_order),
+            seen,
+            packages,
+            plugin_order: plugin_order(&order, &state.load_order.plugin_order),
             plugins_sorted_by_host: order.content_order.is_none(),
             changes,
             status: state.status,
@@ -276,12 +321,17 @@ fn apply_changes(state: &ServerState, after: &LoadOrder) -> ApplyChanges {
     let mut now: Vec<_> = after.entries.iter().collect();
     now.sort_by_key(|entry| entry.priority);
 
+    let mut place_before: HashMap<String, usize> = HashMap::new();
+    for (place, entry) in before.iter().enumerate() {
+        let dir = entry.relative_dir.to_ascii_lowercase();
+        place_before.entry(dir).or_insert(place);
+    }
+
     // Where each package that stays was before, in the order they have now.
     let mut old_places = Vec::new();
     for entry in &now {
-        let place = before
-            .iter()
-            .position(|old| old.relative_dir.eq_ignore_ascii_case(&entry.relative_dir));
+        let dir = entry.relative_dir.to_ascii_lowercase();
+        let place = place_before.get(&dir).copied();
         if let Some(place) = place {
             old_places.push((place, &entry.name));
         }
@@ -296,15 +346,14 @@ fn apply_changes(state: &ServerState, after: &LoadOrder) -> ApplyChanges {
             };
             list.push(entry.name.clone());
         }
+        let were_off = Names::of(
+            old.iter()
+                .flat_map(|old| &old.plugins)
+                .filter(|plugin| !plugin.enabled)
+                .map(|plugin| &plugin.file),
+        );
         for plugin in &entry.plugins {
-            let was_enabled = old
-                .and_then(|old| {
-                    old.plugins
-                        .iter()
-                        .find(|old| old.file.eq_ignore_ascii_case(&plugin.file))
-                })
-                .is_none_or(|was| was.enabled);
-            if plugin.enabled == was_enabled {
+            if plugin.enabled != were_off.has(&plugin.file) {
                 continue;
             }
             let list = if plugin.enabled {
@@ -331,9 +380,10 @@ fn apply_changes(state: &ServerState, after: &LoadOrder) -> ApplyChanges {
     let old_plugins = plugin_order(&state.load_order.current, host_order);
     let new_plugins = plugin_order(after, host_order);
     let common = |of: &[String], other: &[String]| -> Vec<String> {
+        let other = Names::of(other);
         of.iter()
+            .filter(|name| other.has(name))
             .map(|name| name.to_ascii_lowercase())
-            .filter(|name| other.iter().any(|n| n.eq_ignore_ascii_case(name)))
             .collect()
     };
     changes.plugins_reordered = state.load_order.current.content_order.is_none()
@@ -344,7 +394,7 @@ fn apply_changes(state: &ServerState, after: &LoadOrder) -> ApplyChanges {
 
 /// The indexes of a longest subsequence of `values` that only rises. The rest
 /// is what has to move.
-fn longest_rising(values: &[usize]) -> Vec<usize> {
+fn longest_rising(values: &[usize]) -> HashSet<usize> {
     // `length[i]`: how long a run ending at `i` can be; `before[i]`: what comes
     // before it there.
     let mut length = vec![1; values.len()];
@@ -357,10 +407,10 @@ fn longest_rising(values: &[usize]) -> Vec<usize> {
             }
         }
     }
-    let mut run = Vec::new();
+    let mut run = HashSet::new();
     let mut next = (0..values.len()).max_by_key(|&i| length[i]);
     while let Some(index) = next {
-        run.push(index);
+        run.insert(index);
         next = before[index];
     }
     run
@@ -401,8 +451,10 @@ pub async fn edit_server(
     .await?;
     let changed_by_others = staged.before.seen() != seen;
     let reply: AdminPendingReply = staged.reply.parse()?;
+    let after = staged.before.after_staging(staged.order, reply);
+    check_size(&after.load_order, after.status.pending_changes.as_ref())?;
     Ok(EditedServer {
-        server: ManagedServer::of(staged.before.after_staging(staged.order, reply))?,
+        server: ManagedServer::of(after)?,
         changed_by_others,
     })
 }
@@ -423,15 +475,15 @@ pub async fn remove_package(
         let changes = state.status.pending_changes.iter();
         let upload = changes
             .flat_map(|changes| &changes.staged)
-            .find(|upload| upload.name.eq_ignore_ascii_case(package));
-        if upload.map(|upload| upload.staged_at.as_str()) != staged_at {
+            .find(|upload| is_shown_as(&upload.name, package));
+        if upload.map(|upload| host_name(&upload.staged_at)).as_deref() != staged_at {
             return Err(outdated());
         }
         let mut on_the_server = state.load_order.current.entries.iter();
         let name = match upload {
             Some(upload) => &upload.name,
             None => on_the_server
-                .find(|entry| entry.relative_dir.eq_ignore_ascii_case(package))
+                .find(|entry| is_shown_as(&entry.relative_dir, package))
                 .map(|entry| &entry.relative_dir)
                 .ok_or_else(outdated)?,
         };

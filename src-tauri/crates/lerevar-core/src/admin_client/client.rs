@@ -26,15 +26,13 @@ use futures_util::StreamExt as _;
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 
+use super::host_text::host_words;
 use super::problem::{AdminProblem, AdminProblemKind};
 use crate::admin::EXPECTED_REVISION_HEADER;
 use crate::sync_client::{base_url, root_cause};
 
 /// Longer than the load order of any mod list, and short enough to hold.
 const MAX_REPLY_BYTES: usize = 8 * 1024 * 1024;
-
-/// How much of a host's own words is repeated.
-const MAX_HOST_WORDS: usize = 600;
 
 const CONNECT_TIME_LIMIT: Duration = Duration::from_secs(15);
 
@@ -119,25 +117,6 @@ impl Response {
         };
         Err(AdminProblem::new(kind, message))
     }
-}
-
-/// A host's text without what could hide or reorder it on a screen, and cut
-/// off where nobody reads on.
-fn host_words(text: &str) -> String {
-    let mut words: String = text
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-        .take(MAX_HOST_WORDS + 1)
-        .collect();
-    if words.chars().count() > MAX_HOST_WORDS {
-        words.pop();
-        words.push('…');
-    }
-    words
 }
 
 impl AdminClient {
@@ -350,16 +329,6 @@ fn expecting(request: reqwest::RequestBuilder, revision: Option<&str>) -> reqwes
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_hosts_words_are_cut_off_and_cannot_rearrange_the_screen() {
-        assert_eq!(
-            host_words("no\u{1b}[2J\u{202e}pe\nat all"),
-            "no[2Jpe at all"
-        );
-        let long = host_words(&"a".repeat(100_000));
-        assert_eq!(long.chars().count(), MAX_HOST_WORDS + 1);
-    }
 
     fn client(host: &str, port: u16) -> AdminClient {
         AdminClient::new(host, port, "t".to_string()).unwrap()
