@@ -161,26 +161,9 @@ pub fn save_admins(data_dir: &Path, store: &AdminStore) -> Result<(), String> {
         .map_err(|error| format!("Failed to create {}: {error}", dir.display()))?;
 
     let path = admins_file_path(data_dir);
-    let temp = temp_path(&path);
     let json = serde_json::to_string_pretty(store)
         .map_err(|error| format!("Failed to serialize the admin store: {error}"))?;
-
-    // Remove first: the private mode below is applied at creation only, so
-    // reusing a leftover temp file could keep whatever mode it had.
-    let _ = std::fs::remove_file(&temp);
-    if let Err(error) = write_private(&temp, json.as_bytes()) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(error);
-    }
-    if let Err(error) = std::fs::rename(&temp, &path) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(format!(
-            "Failed to replace {} with {}: {error}",
-            path.display(),
-            temp.display()
-        ));
-    }
-    Ok(())
+    write_private(&path, json.as_bytes())
 }
 
 /// Creates an admin and returns its token, which is shown once and never
@@ -246,10 +229,30 @@ fn temp_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Creates `path` readable and writable by its owner only, on platforms that
-/// have file modes. Windows gets the default ACL — the daemon is a Linux
-/// story, and a mode-less create is better than not compiling there.
-fn write_private(path: &Path, contents: &[u8]) -> Result<(), String> {
+/// Puts a file with `contents` at `path`, readable and writable by its owner
+/// only, in one step: a failure leaves what was there. On Windows, which has
+/// no file modes, it gets the access rules of its folder.
+pub(crate) fn write_private(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let temp = temp_path(path);
+    // Remove first: the private mode is applied at creation only, so reusing a
+    // leftover temp file could keep whatever mode it had.
+    let _ = std::fs::remove_file(&temp);
+    let written = create_private(&temp, contents).and_then(|()| {
+        std::fs::rename(&temp, path).map_err(|error| {
+            format!(
+                "Failed to replace {} with {}: {error}",
+                path.display(),
+                temp.display()
+            )
+        })
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+fn create_private(path: &Path, contents: &[u8]) -> Result<(), String> {
     use std::io::Write as _;
 
     let mut options = std::fs::OpenOptions::new();

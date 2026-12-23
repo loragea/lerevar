@@ -8,6 +8,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { InstanceCoAdminLink } from "@/features/co-admin/components/co-admin-links";
 import { ChooseRuntimeSection } from "@/features/instances/components/choose-runtime-section";
 import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { SyncProgressPanel } from "@/features/instances/components/sync-progress-panel";
@@ -94,12 +95,14 @@ function InstanceDetailShell({
   backLabel,
   kindLabel,
   instance,
+  footer,
   children,
 }: {
   backHref: string;
   backLabel: string;
   kindLabel: string;
   instance: InstanceConfig;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const lastSynced = instance.lastSyncedAt
@@ -155,6 +158,7 @@ function InstanceDetailShell({
           </DetailSection>
         </CardContent>
       </Card>
+      {footer}
     </div>
   );
 }
@@ -484,6 +488,7 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
       backLabel="Synced instances"
       kindLabel="Synced"
       instance={instance}
+      footer={<InstanceCoAdminLink instanceId={instance.id} />}
     >
       <SyncedInstanceSyncPanel sync={sync} clientLaunching={client.launching} />
 

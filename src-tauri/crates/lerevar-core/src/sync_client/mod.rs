@@ -14,6 +14,7 @@ pub mod types;
 
 pub use apply::apply_manifest_to_load_order;
 pub use coordinator::SyncCoordinator;
+pub(crate) use fetch::root_cause;
 pub use fetch::{fetch_full_manifest, fetch_manifest_summary, ping_lerevar_server};
 pub use game_files::{
     check_game_files_for_host, instance_game_folder, player_game_folder, GameFileFault,

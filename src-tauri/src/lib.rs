@@ -1,5 +1,6 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod app_update;
+mod co_admin;
 mod config;
 mod connection;
 mod file_actions;
@@ -59,6 +60,7 @@ use crate::process_manager::ProcessManager;
 use crate::reporter::{EventSink, TauriEventSink};
 use crate::sync_client::SyncCoordinator;
 use crate::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
+use lerevar_core::admin_client::{AdminUploads, SavedHosts};
 use lerevar_core::morrowind_locate::MorrowindCandidate;
 use lerevar_core::runtime::{
     resolve_runtime_hint, select_release_asset, RuntimeHint, RuntimeHintResolution,
@@ -383,6 +385,8 @@ pub fn run() {
             app.manage(manifest_cache.clone());
             app.manage(Arc::new(SyncCoordinator::new()));
             app.manage(Arc::new(ProcessManager::new()));
+            app.manage(SavedHosts::beside(&config::lerevar_config_file_path()));
+            app.manage(AdminUploads::default());
             if let Err(err) = lerevar_core::openmw_ini_importer::restore_interrupted_openmw_launch()
             {
                 log::error!("Could not put back the OpenMW config of the last session: {err}");
@@ -490,6 +494,20 @@ pub fn run() {
             instance_settings::commands::get_instance_setting_definitions,
             instance_settings::commands::get_instance_settings,
             instance_settings::commands::save_instance_settings_command,
+            co_admin::list_co_admin_hosts,
+            co_admin::find_co_admin_host,
+            co_admin::add_co_admin_host,
+            co_admin::forget_co_admin_host,
+            co_admin::get_co_admin_server,
+            co_admin::edit_co_admin_load_order,
+            co_admin::remove_co_admin_package,
+            co_admin::apply_co_admin_changes,
+            co_admin::discard_co_admin_changes,
+            co_admin::restart_co_admin_game_server,
+            co_admin::set_co_admin_download_page,
+            co_admin::pick_co_admin_archives,
+            co_admin::upload_co_admin_archive,
+            co_admin::cancel_co_admin_upload,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

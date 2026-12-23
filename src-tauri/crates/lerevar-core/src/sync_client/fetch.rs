@@ -80,7 +80,7 @@ impl ProbeError {
 
 /// The innermost error in `err`'s source chain — the OS or TLS reason under
 /// reqwest's and hyper's wrappers.
-fn root_cause(err: &(dyn std::error::Error + 'static)) -> String {
+pub(crate) fn root_cause(err: &(dyn std::error::Error + 'static)) -> String {
     let mut current = err;
     while let Some(source) = current.source() {
         current = source;

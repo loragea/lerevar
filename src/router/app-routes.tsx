@@ -1,4 +1,7 @@
 import { AppLayout } from "@/app/app-layout";
+import { AddCoAdminHostPage } from "@/features/co-admin/pages/add-co-admin-host-page";
+import { CoAdminHostsPage } from "@/features/co-admin/pages/co-admin-hosts-page";
+import { CoAdminServerPage } from "@/features/co-admin/pages/co-admin-server-page";
 import { InstanceDataManagerPage } from "@/features/instances/pages/instance-data-manager";
 import { InstanceServerSettingsRoutePage } from "@/features/instances/pages/instance-server-settings-page";
 import { InstanceDetailPage } from "@/features/instances/pages/instance-detail";
@@ -70,12 +73,18 @@ export function AppRoutes() {
           <Route path="/mo2" component={Mo2PluginPage} />
           <Route path="/settings" component={LerevarSettingsPage} />
           <Route path="/update-available" component={UpdateAvailablePage} />
-          <Route path="/instances/:id/data" component={InstanceDataManagerPage} />
+          <Route
+            path="/instances/:id/data"
+            component={InstanceDataManagerPage}
+          />
           <Route
             path="/instances/:id/server-settings"
             component={InstanceServerSettingsRoutePage}
           />
           <Route path="/instances/:id" component={InstanceDetailPage} />
+          <Route path="/co-admin" component={CoAdminHostsPage} />
+          <Route path="/co-admin/add" component={AddCoAdminHostPage} />
+          <Route path="/co-admin/hosts/:hostId" component={CoAdminServerPage} />
           <Route component={NotFound} />
         </Switch>
       </AppLayout>

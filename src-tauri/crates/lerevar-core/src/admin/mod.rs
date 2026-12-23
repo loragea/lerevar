@@ -42,8 +42,7 @@ pub mod store;
 pub mod upload;
 
 pub use apply::{
-    current_and_pending_load_order, execute_apply, instance_name_for_rebuild, plan_apply,
-    ApplyOutcome, ApplyPlan, PlannedInstall,
+    execute_apply, instance_name_for_rebuild, plan_apply, ApplyOutcome, ApplyPlan, PlannedInstall,
 };
 #[cfg(any(test, feature = "test-util"))]
 pub use capability::ROLE_TEST_STATUS_ONLY;
@@ -55,14 +54,16 @@ pub use restart::{
 };
 pub use staging::{
     available_package_names, clear_staging, data_package_names, load_pending, pending_path,
-    save_pending, staged_archive_path, staged_package_dir, staging_dir,
+    save_pending, staged_archive_path, staged_package_dir, staging_dir, staging_revision,
     validate_pending_load_order, validate_staged_package_name, PendingChanges, StagedPackage,
     MAX_PACKAGE_NAME_LEN, PENDING_FILE, PENDING_SET_VERSION, STAGING_DIR,
 };
 pub use status::{
-    build_admin_status, pending_changes_for, AdminLoadOrderSummary, AdminManifestSummary,
-    AdminPendingChanges, AdminStatus,
+    build_admin_status, current_revision, read_load_order, read_pending, AdminLoadOrder,
+    AdminLoadOrderSummary, AdminManifestSummary, AdminPendingChanges, AdminPendingReply,
+    AdminStatus, EXPECTED_REVISION_HEADER,
 };
+pub(crate) use store::write_private;
 pub use store::{
     add_admin, admins_file_path, generate_token, list_admins, load_admins, revoke_admin,
     save_admins, token_hash, AdminRecord, AdminStore, NewAdmin, ADMINS_FILE, ADMIN_STORE_VERSION,

@@ -292,6 +292,7 @@ mod tests {
             pending_changes: None,
             tes3mp_plugin_list_stale: false,
             tes3mp_download_page: None,
+            revision: None,
         };
         status(&empty, "http://myhost:25567", &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();

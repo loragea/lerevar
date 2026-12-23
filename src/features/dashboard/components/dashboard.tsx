@@ -1,3 +1,4 @@
+import { DashboardCoAdminCard } from "@/features/co-admin/components/co-admin-links";
 import {
   DashboardOwnedInstancesCard,
   DashboardSettingsCard,
@@ -37,6 +38,7 @@ export function Dashboard() {
         <DashboardSettingsCard className="" />
         <DashboardMO2Card className="" />
       </div>
+      <DashboardCoAdminCard />
     </div>
   );
 }

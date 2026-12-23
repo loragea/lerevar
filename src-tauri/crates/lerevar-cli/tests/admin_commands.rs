@@ -15,9 +15,9 @@
 
 use std::io::Write;
 
-use lerevar_cli::admin::client::AdminClient;
 use lerevar_cli::cli::{AdminAction, AdminOptions, DownloadPageAction};
 use lerevar_core::admin::{add_admin, ROLE_ADMIN};
+use lerevar_core::admin_client::AdminClient;
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};

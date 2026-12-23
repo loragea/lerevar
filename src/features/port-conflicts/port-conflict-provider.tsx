@@ -76,14 +76,17 @@ export function PortConflictProvider({
 
     void refreshConflicts();
 
-    const unlisten = listen<PortConflict[]>("port-conflicts-detected", (event) => {
-      const detected = event.payload ?? [];
-      if (detected.length === 0) {
-        return;
-      }
-      setConflicts((current) => mergeConflicts(current, detected));
-      setOpen(true);
-    });
+    const unlisten = listen<PortConflict[]>(
+      "port-conflicts-detected",
+      (event) => {
+        const detected = event.payload ?? [];
+        if (detected.length === 0) {
+          return;
+        }
+        setConflicts((current) => mergeConflicts(current, detected));
+        setOpen(true);
+      },
+    );
 
     return () => {
       void unlisten.then((fn) => fn());
@@ -121,8 +124,8 @@ export function PortConflictProvider({
         {conflicts.length > 1 ? (
           <p>
             {conflicts.length - 1} additional blocked port
-            {conflicts.length - 1 === 1 ? "" : "s"} will be shown after this
-            one is resolved.
+            {conflicts.length - 1 === 1 ? "" : "s"} will be shown after this one
+            is resolved.
           </p>
         ) : null}
         <p>
@@ -198,7 +201,6 @@ export function PortConflictProvider({
               </AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
-                className="text-primary-foreground"
                 disabled={
                   killingPid !== null ||
                   !activeConflict ||

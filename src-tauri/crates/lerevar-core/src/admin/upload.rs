@@ -33,9 +33,9 @@ use super::staging::{
 /// An archive containing any official game file (`Morrowind.esm`,
 /// `Morrowind.bsa`, … at any depth) is refused.
 ///
-/// The archive is deleted whether this succeeds or fails, and a failure
-/// leaves no `staging/<name>/` behind: a rejected upload must not look like a
-/// staged package to the next `GET /admin/status`.
+/// The archive is deleted whether this succeeds or fails. What was staged under
+/// the name before is replaced only once the new package is accepted, so a
+/// failure leaves `staging/` as it was.
 ///
 /// `replaces_existing` is the caller's answer (it knows `data/`); it is
 /// carried into the record rather than recomputed here.
@@ -50,14 +50,13 @@ pub fn stage_uploaded_archive(
     let destination = staged_package_dir(data_dir, name);
     let scratch = extraction_scratch(data_dir, name);
 
-    let outcome = extract_into_place(&archive, &scratch, &destination)
-        .and_then(|()| refuse_official_game_files(&destination));
+    let outcome = extract(&archive, &scratch).and_then(|root| {
+        refuse_official_game_files(&root)?;
+        replace_staged(&root, &destination)
+    });
     let _ = std::fs::remove_file(&archive);
     let _ = std::fs::remove_dir_all(&scratch);
-    if let Err(error) = outcome {
-        let _ = std::fs::remove_dir_all(&destination);
-        return Err(error);
-    }
+    outcome?;
 
     let scanned = scan_package_dir(name, &destination);
     Ok(StagedPackage {
@@ -97,7 +96,8 @@ fn extraction_scratch(data_dir: &Path, name: &str) -> PathBuf {
     staged_archive_path(data_dir, name).with_file_name(format!(".{name}.extract"))
 }
 
-fn extract_into_place(archive: &Path, scratch: &Path, destination: &Path) -> Result<(), String> {
+/// Unpacks `archive` into `scratch`, and returns the package in it.
+fn extract(archive: &Path, scratch: &Path) -> Result<PathBuf, String> {
     if !archive.is_file() {
         return Err(format!("No uploaded archive at {}", archive.display()));
     }
@@ -128,19 +128,38 @@ fn extract_into_place(archive: &Path, scratch: &Path, destination: &Path) -> Res
         ArchiveFormat::TarGz => extract_tar_gz(archive, scratch),
     }?;
 
-    let root = package_root(scratch)?;
+    package_root(scratch)
+}
 
-    let _ = std::fs::remove_dir_all(destination);
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("Failed to create {}: {error}", parent.display()))?;
-    }
-    std::fs::rename(&root, destination).map_err(|error| {
+/// Puts the tree at `root` in the place of what is staged as `destination`,
+/// also where that is spelled in another case. The old tree is moved aside
+/// first and put back if the new one cannot take its place.
+fn replace_staged(root: &Path, destination: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| {
         format!(
             "Failed to move the extracted package into {}: {error}",
             destination.display()
         )
-    })
+    };
+    let staging = destination.parent().unwrap_or(destination);
+    let name = destination.file_name().unwrap_or_default();
+    let mut aside = Vec::new();
+    for entry in std::fs::read_dir(staging).map_err(failed)?.flatten() {
+        if entry.file_name().eq_ignore_ascii_case(name) {
+            let place = staging.join(format!(".{}.replaced", uuid::Uuid::new_v4()));
+            std::fs::rename(entry.path(), &place).map_err(failed)?;
+            aside.push((entry.path(), place));
+        }
+    }
+    let moved = std::fs::rename(root, destination).map_err(failed);
+    for (from, place) in aside {
+        if moved.is_ok() {
+            let _ = std::fs::remove_dir_all(place);
+        } else {
+            let _ = std::fs::rename(place, from);
+        }
+    }
+    moved
 }
 
 /// Applies the top-level-directory rule documented at the top of this module
@@ -331,6 +350,39 @@ mod tests {
         assert!(!dir.join("first.esp").exists(), "the old tree must be gone");
         assert!(dir.join("second.esp").is_file());
         assert_eq!(staged.plugins, vec!["second.esp".to_string()]);
+    }
+
+    #[test]
+    fn a_second_upload_that_is_refused_leaves_the_first_as_it_was() {
+        let scratch = scratch("refused-second");
+        let archive = staged_archive_path(&scratch.0, "Mod");
+        write_zip(&archive, &[("first.esp", b"TES3")]);
+        stage(&scratch.0, "Mod").unwrap();
+        let staged = staged_package_dir(&scratch.0, "Mod");
+
+        // Not an archive, one that breaks off, and one with the game's files.
+        std::fs::write(&archive, b"this is not an archive at all").unwrap();
+        stage(&scratch.0, "Mod").unwrap_err();
+        assert!(staged.join("first.esp").is_file());
+        write_zip(&archive, &[("second.esp", b"TES3")]);
+        let whole = std::fs::read(&archive).unwrap();
+        std::fs::write(&archive, &whole[..whole.len() / 2]).unwrap();
+        stage(&scratch.0, "Mod").unwrap_err();
+        assert!(staged.join("first.esp").is_file());
+        write_zip(&archive, &[("Morrowind.esm", b"TES3")]);
+        stage(&scratch.0, "Mod").unwrap_err();
+        assert!(staged.join("first.esp").is_file());
+        assert!(!staged.join("Morrowind.esm").exists());
+
+        // Accepted, it takes the place of the first, however it is spelled.
+        let other = staged_archive_path(&scratch.0, "MOD");
+        write_zip(&other, &[("second.esp", b"TES3")]);
+        stage(&scratch.0, "MOD").unwrap();
+        let left: Vec<_> = std::fs::read_dir(staging_dir(&scratch.0))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["MOD"]);
     }
 
     #[test]

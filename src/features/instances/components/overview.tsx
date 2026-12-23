@@ -1,3 +1,4 @@
+import { CoAdminHostsLink } from "@/features/co-admin/components/co-admin-links";
 import { useConfig } from "@/features/config/context/config-context-provider";
 import type { InstanceConfig } from "@/types";
 
@@ -79,6 +80,7 @@ export function SyncedInstancesOverview() {
           {`You haven't connected to any Lerevar servers yet.`}
         </p>
         <NewConnectionCard className="min-w-64" />
+        <CoAdminHostsLink />
       </div>
     );
   }
@@ -91,6 +93,7 @@ export function SyncedInstancesOverview() {
         ))}
         <NewConnectionCard />
       </div>
+      <CoAdminHostsLink />
     </div>
   );
 }

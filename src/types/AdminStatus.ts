@@ -46,4 +46,8 @@ tes3mpPluginListStale: boolean,
  * The page players are pointed to for this server's TES3MP, or `null`
  * when none is set.
  */
-tes3mpDownloadPage: string | null, };
+tes3mpDownloadPage: string | null, 
+/**
+ * The same as [`AdminLoadOrder::revision`], for a caller that reads both.
+ */
+revision: string | null, };

@@ -6,7 +6,8 @@
 //! 1. [`authenticate`] — reads `Authorization: Bearer <token>`, re-reads
 //!    `admins.json` from the hosted instance, and either rejects (401) or puts
 //!    an [`AdminIdentity`] in the request extensions. Whatever the inner
-//!    layers decide, it then writes one audit line through the `EventSink`.
+//!    layers decide, it then writes one audit line through the `EventSink`,
+//!    also when the caller has gone by then.
 //! 2. A per-route capability guard — the route names the [`Capability`] it
 //!    needs; a role that does not grant it gets 403. No handler ever asks
 //!    whether the caller "is an admin".
@@ -25,15 +26,25 @@
 //! file cache are the new ones. Restart touches no files at all: it replaces
 //! the TES3MP process so the applied plugin list finally takes effect
 //! (`crate::admin::restart`). The download page is told to players at once: it
-//! changes no file of theirs, so there is nothing to stage. Apply and restart run on a blocking thread — apply hashes the
-//! whole data directory, restart waits for the game port to be released — and
-//! every write route serializes on [`ServerContext::admin_write_lock`], which
-//! those two take without waiting so a second concurrent one is a `409` rather
-//! than a queue.
+//! changes no file of theirs, so there is nothing to stage. Apply and restart
+//! run on a blocking thread — apply hashes the whole data directory, restart
+//! waits for the game port to be released — and every write route serializes on
+//! [`ServerContext::admin_write_lock`], which those two take without waiting so
+//! a second concurrent one is a `409` rather than a queue.
+//!
+//! **A request that has begun is finished** ([`to_the_end`]), whether or not
+//! its caller waits. The write lock is then held for as long as the files are
+//! being changed.
+//!
+//! **Two co-admins at once.** The load order is posted whole, and an apply or a
+//! discard takes whatever is staged. A caller that says which state it read
+//! ([`EXPECTED_REVISION_HEADER`]) gets a `412` when that state is gone.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Extension, Path as AxumPath, Request, State};
@@ -55,12 +66,12 @@ use crate::admin::staging::{
     validate_staged_package_name,
 };
 use crate::admin::{
-    build_admin_status, execute_apply, instance_name_for_rebuild, load_admins, pending_changes_for,
-    restart_tes3mp_server, role_grants, stage_uploaded_archive, AdminPendingChanges, ApplyPlan,
-    Capability, ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT,
-    ADMIN_RESTART_EVENT,
+    build_admin_status, current_revision, execute_apply, instance_name_for_rebuild, load_admins,
+    read_load_order, read_pending, restart_tes3mp_server, role_grants, stage_uploaded_archive,
+    ApplyPlan, Capability, ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT,
+    ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
 };
-use crate::instance_data::LoadOrder;
+use crate::instance_data::{lerevar_dir, LoadOrder};
 use crate::instance_setup::password_to_host_with;
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::ProcessRole;
@@ -72,7 +83,8 @@ use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required,
 
 /// The largest archive `PUT /admin/packages/{name}` takes. 4 GiB is above the
 /// largest Morrowind package anyone ships (Tamriel Rebuilt is ~2 GiB unpacked)
-/// and still a real ceiling, so one upload cannot fill the host's disk.
+/// and still a real ceiling. It bounds the bytes of one upload: not how many
+/// arrive at once, nor how much an archive unpacks to.
 ///
 /// [`upload_package`] holds to it itself. axum's own body limit does not reach
 /// a handler that takes the raw `Body`, neither its 2 MiB default nor a
@@ -89,7 +101,8 @@ pub struct AdminIdentity {
 
 /// Audit payload for one authenticated `/admin` request. Emitted after the
 /// response is known, so `status` records what the caller actually got —
-/// including a 403 from the capability guard.
+/// including a 403 from the capability guard — and `error` why, which a caller
+/// who has gone does not get to read.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AdminRequestEvent {
@@ -98,7 +111,16 @@ struct AdminRequestEvent {
     method: String,
     path: String,
     status: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
+
+/// The reason in an [`error_response`], kept on the response for the audit line.
+#[derive(Clone)]
+struct RefusalReason(String);
+
+/// A reason may repeat what the caller sent, at any length.
+const MAX_LOGGED_REASON: usize = 600;
 
 #[derive(Serialize)]
 struct AdminErrorBody {
@@ -106,13 +128,9 @@ struct AdminErrorBody {
 }
 
 fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
-    (
-        status,
-        Json(AdminErrorBody {
-            error: message.into(),
-        }),
-    )
-        .into_response()
+    let error: String = message.into();
+    let logged = RefusalReason(error.chars().take(MAX_LOGGED_REASON).collect());
+    (status, Extension(logged), Json(AdminErrorBody { error })).into_response()
 }
 
 /// The `/admin` group. Takes the context by value rather than through
@@ -284,20 +302,42 @@ where
     }
 }
 
-/// The body every staging write answers with: the whole pending set as
-/// `GET /admin/status` would report it, so a caller sees the result of its
-/// change without a second request.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PendingChangesResponse {
-    pending_changes: Option<AdminPendingChanges>,
+/// Runs `work` whether or not the caller waits for it. The server drops a
+/// handler whose connection is gone, and with it the write lock, while what the
+/// handler started on a blocking thread goes on. A change that has begun must
+/// also not stop halfway because a co-admin closed the app or a proxy gave up.
+/// An upload whose caller goes ends on its own, since its body does.
+async fn to_the_end(work: impl Future<Output = Response> + Send + 'static) -> Response {
+    tokio::spawn(work).await.unwrap_or_else(|error| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Admin task failed: {error}"),
+        )
+    })
 }
 
 fn pending_response(data_dir: &Path) -> Response {
-    Json(PendingChangesResponse {
-        pending_changes: pending_changes_for(data_dir),
-    })
-    .into_response()
+    Json(read_pending(data_dir)).into_response()
+}
+
+/// Refuses a change that its caller based on a state which is gone, so that
+/// two co-admins do not undo each other's work unseen. Call it with the write
+/// lock held. A caller that names no state is taken as it comes.
+fn refuse_outdated(headers: &HeaderMap, data_dir: &Path) -> Result<(), (StatusCode, String)> {
+    let Some(expected) = headers.get(EXPECTED_REVISION_HEADER) else {
+        return Ok(());
+    };
+    let revision =
+        current_revision(data_dir).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    if expected.as_bytes() == revision.as_bytes() {
+        return Ok(());
+    }
+    Err((
+        StatusCode::PRECONDITION_FAILED,
+        "The staged changes or the load order are not the ones you last read; somebody has \
+         changed them since. Nothing was done. Read them again first"
+            .to_string(),
+    ))
 }
 
 async fn authenticate(
@@ -342,21 +382,24 @@ async fn authenticate(
     };
 
     request.extensions_mut().insert(identity.clone());
-    let response = next.run(request).await;
-
-    emit_event(
-        &*ctx.sink,
-        ADMIN_REQUEST_EVENT,
-        &AdminRequestEvent {
-            admin: identity.name,
-            role: identity.role,
-            method: method.to_string(),
-            path,
-            status: response.status().as_u16(),
-        },
-    );
-
-    response
+    to_the_end(async move {
+        let response = next.run(request).await;
+        let reason = response.extensions().get::<RefusalReason>();
+        emit_event(
+            &*ctx.sink,
+            ADMIN_REQUEST_EVENT,
+            &AdminRequestEvent {
+                admin: identity.name,
+                role: identity.role,
+                method: method.to_string(),
+                path,
+                status: response.status().as_u16(),
+                error: reason.map(|reason| reason.0.clone()),
+            },
+        );
+        response
+    })
+    .await
 }
 
 /// Per-route guard: the caller authenticated, but does their role grant this?
@@ -429,13 +472,15 @@ async fn admin_status(State(ctx): State<Arc<ServerContext>>) -> Response {
 ///
 /// The body is the archive itself, raw: no multipart, so a client is one
 /// `curl --upload-file` and a server-side upload is one streamed write. It
-/// lands in `staging/<name>.part`, is extracted into `staging/<name>/`, and is
+/// lands in a file of its own, is extracted into `staging/<name>/`, and is
 /// recorded in `pending.json`; `data/` is untouched until apply. A name that
 /// already exists in `data/` is a replace-at-apply, which the pending set
 /// records and `GET /admin/status` reports.
 ///
-/// A failed upload leaves nothing behind — no `.part`, no half-extracted
-/// tree, no record.
+/// An upload that is refused, or that ends before its last byte, changes
+/// nothing: no `.part` and no half-extracted tree stays, and what was staged
+/// under the name before is still there. One that arrived whole is staged also
+/// if its sender is gone by then.
 async fn upload_package(
     State(ctx): State<Arc<ServerContext>>,
     Extension(identity): Extension<AdminIdentity>,
@@ -457,31 +502,47 @@ async fn upload_package(
         Err((status, message)) => return error_response(status, message),
     };
 
+    // Received before the write lock is taken: gigabytes over a home line take
+    // hours, and nobody else could change anything meanwhile.
+    let received = match ReceivedArchive::create_in(&hosted.data_dir) {
+        Ok(received) => received,
+        Err(error) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, error),
+    };
+    let archive_bytes = match stream_body_to_file(body, &received.0, MAX_PACKAGE_UPLOAD_BYTES).await
+    {
+        Ok(bytes) => bytes,
+        Err((status, reason)) => return error_response(status, reason),
+    };
+    if announced_length(&headers).is_some_and(|length| length != archive_bytes) {
+        return error_response(StatusCode::BAD_REQUEST, "The upload did not arrive whole");
+    }
+
+    stage_received(ctx, identity, hosted, name, received, archive_bytes).await
+}
+
+/// Makes a staged package of an archive that has arrived whole.
+async fn stage_received(
+    ctx: Arc<ServerContext>,
+    identity: AdminIdentity,
+    hosted: Hosted,
+    name: String,
+    received: ReceivedArchive,
+    archive_bytes: u64,
+) -> Response {
     // Serialized with every other admin write: two uploads landing at once
     // would otherwise read and write `pending.json` over each other.
     let _guard = ctx.admin_write_lock.lock().await;
-
-    let staging = staging_dir(&hosted.data_dir);
-    if let Err(error) = tokio::fs::create_dir_all(&staging).await {
-        return error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Failed to create {}: {error}", staging.display()),
-        );
-    }
-
-    let archive = staged_archive_path(&hosted.data_dir, &name);
-    let archive_bytes = match stream_body_to_file(body, &archive, MAX_PACKAGE_UPLOAD_BYTES).await {
-        Ok(bytes) => bytes,
-        Err((status, reason)) => {
-            let _ = tokio::fs::remove_file(&archive).await;
-            return error_response(status, reason);
-        }
-    };
 
     let data_dir = hosted.data_dir.clone();
     let staged_by = identity.name.clone();
     let staged_name = name.clone();
     let staged = blocking(move || -> Result<_, AdminError> {
+        let archive = staged_archive_path(&data_dir, &staged_name);
+        let staging = staging_dir(&data_dir);
+        std::fs::create_dir_all(&staging)
+            .map_err(|error| format!("Failed to create {}: {error}", staging.display()))?;
+        std::fs::rename(&received.0, &archive)
+            .map_err(|error| format!("Failed to move the upload into staging: {error}"))?;
         let replaces_existing = data_package_names(&data_dir)?
             .iter()
             .any(|existing| existing.eq_ignore_ascii_case(&staged_name));
@@ -505,10 +566,37 @@ async fn upload_package(
         Ok(staged) => Json(staged).into_response(),
         // Extraction refuses a body that is not an archive; that is the
         // client's mistake, not the host's.
-        Err(error) => {
-            let _ = tokio::fs::remove_file(&archive).await;
-            error.into_response()
+        Err(error) => error.into_response(),
+    }
+}
+
+/// The file an upload arrives in, `<data dir>/.lerevar/uploads/<id>.part`. It
+/// is outside `staging/`, which an apply or a discard may clear meanwhile. The
+/// file goes with this value, also when the sender hangs up.
+struct ReceivedArchive(PathBuf);
+
+/// How long an upload may have received nothing before it counts as left behind
+/// by a host that was stopped.
+const ABANDONED_UPLOAD_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+impl ReceivedArchive {
+    fn create_in(data_dir: &Path) -> Result<Self, String> {
+        let dir = lerevar_dir(data_dir).join("uploads");
+        std::fs::create_dir_all(&dir)
+            .map_err(|error| format!("Failed to create {}: {error}", dir.display()))?;
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let age = entry.metadata().and_then(|file| file.modified());
+            if age.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > ABANDONED_UPLOAD_AGE)) {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
+        Ok(Self(dir.join(format!("{}.part", uuid::Uuid::new_v4()))))
+    }
+}
+
+impl Drop for ReceivedArchive {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
@@ -560,10 +648,12 @@ async fn stream_body_to_file(
 ///
 /// A staged package is simply dropped from staging — the upload never
 /// happened. A package in `data/` is marked for removal, and apply is what
-/// deletes it. A name that is neither is a `404`.
+/// deletes it. A name that is neither is a `404`. Which of the two it is may
+/// change while a co-admin looks at it, so this takes a revision as well.
 async fn delete_package(
     State(ctx): State<Arc<ServerContext>>,
     AxumPath(name): AxumPath<String>,
+    headers: HeaderMap,
 ) -> Response {
     let name = match validate_staged_package_name(&name) {
         Ok(name) => name,
@@ -576,19 +666,23 @@ async fn delete_package(
     };
 
     let _guard = ctx.admin_write_lock.lock().await;
+    if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
+        return error_response(status, message);
+    }
 
     let data_dir = hosted.data_dir.clone();
     let target = name.clone();
     let found = blocking(move || -> Result<bool, AdminError> {
         let mut pending = load_pending(&data_dir)?;
-        if pending.remove_staged(&target) {
-            let staged = staged_package_dir(&data_dir, &target);
+        if let Some(taken_back) = pending.remove_staged(&target) {
+            // The record first: files without one are in nobody's way.
+            save_pending(&data_dir, &pending)?;
+            let staged = staged_package_dir(&data_dir, &taken_back.name);
             if let Err(error) = std::fs::remove_dir_all(&staged) {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     return Err(format!("Failed to delete {}: {error}", staged.display()).into());
                 }
             }
-            save_pending(&data_dir, &pending)?;
             return Ok(true);
         }
 
@@ -614,17 +708,6 @@ async fn delete_package(
     }
 }
 
-/// What `GET /admin/load-order` serves: the order on disk, and the pending
-/// one if a `POST /admin/load-order` is waiting. The read half of the write
-/// route — an admin with no shell has nowhere else to get the document they
-/// are about to edit.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LoadOrderView {
-    current: LoadOrder,
-    pending: Option<LoadOrder>,
-}
-
 async fn get_load_order(State(ctx): State<Arc<ServerContext>>) -> Response {
     let hosted = match hosted_instance(&ctx) {
         Ok(hosted) => hosted,
@@ -632,12 +715,7 @@ async fn get_load_order(State(ctx): State<Arc<ServerContext>>) -> Response {
     };
 
     let data_dir = hosted.data_dir.clone();
-    match blocking(move || -> Result<LoadOrderView, AdminError> {
-        let (current, pending) = crate::admin::current_and_pending_load_order(&data_dir)?;
-        Ok(LoadOrderView { current, pending })
-    })
-    .await
-    {
+    match blocking(move || Ok(read_load_order(&data_dir)?)).await {
         Ok(view) => Json(view).into_response(),
         Err(error) => error.into_response(),
     }
@@ -651,6 +729,7 @@ async fn get_load_order(State(ctx): State<Arc<ServerContext>>) -> Response {
 /// apply. Nothing is written to `load-order.json` until apply.
 async fn set_load_order(
     State(ctx): State<Arc<ServerContext>>,
+    headers: HeaderMap,
     Json(load_order): Json<LoadOrder>,
 ) -> Response {
     let hosted = match hosted_instance(&ctx) {
@@ -659,6 +738,9 @@ async fn set_load_order(
     };
 
     let _guard = ctx.admin_write_lock.lock().await;
+    if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
+        return error_response(status, message);
+    }
 
     let data_dir = hosted.data_dir.clone();
     let stored = blocking(move || -> Result<(), AdminError> {
@@ -678,13 +760,16 @@ async fn set_load_order(
 }
 
 /// `POST /admin/discard` — throw the whole pending set away.
-async fn discard_pending(State(ctx): State<Arc<ServerContext>>) -> Response {
+async fn discard_pending(State(ctx): State<Arc<ServerContext>>, headers: HeaderMap) -> Response {
     let hosted = match hosted_instance(&ctx) {
         Ok(hosted) => hosted,
         Err((status, message)) => return error_response(status, message),
     };
 
     let _guard = ctx.admin_write_lock.lock().await;
+    if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
+        return error_response(status, message);
+    }
 
     let data_dir = hosted.data_dir.clone();
     match blocking(move || Ok(clear_staging(&data_dir)?)).await {
@@ -793,6 +878,7 @@ struct AdminApplyEvent {
 async fn apply(
     State(ctx): State<Arc<ServerContext>>,
     Extension(identity): Extension<AdminIdentity>,
+    headers: HeaderMap,
 ) -> Response {
     let Ok(_guard) = ctx.admin_write_lock.try_lock() else {
         return error_response(
@@ -805,6 +891,9 @@ async fn apply(
         Ok(hosted) => hosted,
         Err((status, message)) => return error_response(status, message),
     };
+    if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
+        return error_response(status, message);
+    }
     let runtime_hint = match hosting_runtime_hint(&ctx) {
         Ok(hint) => hint,
         Err((status, message)) => return error_response(status, message),

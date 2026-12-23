@@ -1,10 +1,9 @@
 //! `lerevar-cli admin` — the co-admin surface for a headless host.
 //!
-//! One HTTP client ([`client`]) against a host's `/admin` routes, plus the two
-//! things a co-admin does that the routes do not do for them: pick a token out
-//! of three possible sources ([`token`]), and edit a load-order document
-//! ([`load_order`]) so that `enable`, `disable` and `order` are single
-//! commands rather than a fetch-edit-post by hand.
+//! The HTTP client and the load-order edits are `lerevar_core::admin_client`,
+//! which the desktop app's co-admin page uses too. What is here is the command
+//! line's own: picking a token out of three possible sources ([`token`]), and
+//! printing ([`render`]).
 //!
 //! Every command takes the same shape: build the request, let the host decide,
 //! print either its raw body (`--json`) or a summary ([`render`]). Business
@@ -12,20 +11,20 @@
 //! never decides what an apply does, and never validates a load order the
 //! host is about to validate itself.
 
-pub mod archive;
-pub mod client;
-pub mod load_order;
 pub mod render;
 pub mod token;
 
 use std::io::Write;
 
 use lerevar_core::admin::{AdminStatus, StagedPackage};
+use lerevar_core::admin_client::server::stage_edit;
+use lerevar_core::admin_client::{
+    load_order, package_name_from_archive, AdminClient, AdminProblem,
+};
 use lerevar_core::instance_data::LoadOrder;
 use lerevar_core::sync_client::resolve_reachable_host;
 
 use crate::cli::{AdminAction, AdminOptions, DownloadPageAction, LoadOrderAction};
-use client::AdminClient;
 
 const STATUS_ROUTE: &str = "/admin/status";
 const LOAD_ORDER_ROUTE: &str = "/admin/load-order";
@@ -83,10 +82,11 @@ pub async fn run(
         AdminAction::Upload { archive, name } => {
             let name = match name {
                 Some(name) => lerevar_core::admin::validate_staged_package_name(name)?,
-                None => archive::package_name_from_archive(archive)?,
+                None => package_name_from_archive(archive)
+                    .map_err(|reason| format!("{reason} Pass --name."))?,
             };
             let response = client
-                .put_file(&format!("/admin/packages/{name}"), archive)
+                .put_file(&format!("/admin/packages/{name}"), archive, |_, _| Ok(()))
                 .await?
                 .into_success()?;
             if options.json {
@@ -98,7 +98,7 @@ pub async fn run(
 
         AdminAction::Remove { name } => {
             let response = client
-                .delete(&format!("/admin/packages/{name}"))
+                .delete(&format!("/admin/packages/{name}"), None)
                 .await?
                 .into_success()?;
             if options.json {
@@ -111,23 +111,23 @@ pub async fn run(
         AdminAction::LoadOrder { action } => load_order_command(client, options, action, out).await,
 
         AdminAction::Enable { name } => {
-            edit_load_order(client, options, out, |order, staged| {
-                let resolved = load_order::set_enabled(order, staged, name, true)?;
+            edit_load_order(client, options, out, |order| {
+                let resolved = load_order::set_enabled(order, name, true)?;
                 Ok(format!("Enabled \"{resolved}\" in the staged load order."))
             })
             .await
         }
 
         AdminAction::Disable { name } => {
-            edit_load_order(client, options, out, |order, staged| {
-                let resolved = load_order::set_enabled(order, staged, name, false)?;
+            edit_load_order(client, options, out, |order| {
+                let resolved = load_order::set_enabled(order, name, false)?;
                 Ok(format!("Disabled \"{resolved}\" in the staged load order."))
             })
             .await
         }
 
         AdminAction::Order { names } => {
-            edit_load_order(client, options, out, |order, _| {
+            edit_load_order(client, options, out, |order| {
                 load_order::reorder(order, names)?;
                 Ok(format!(
                     "Moved {} to the front of the staged load order.",
@@ -138,7 +138,10 @@ pub async fn run(
         }
 
         AdminAction::Apply => {
-            let response = client.post("/admin/apply").await?.into_success()?;
+            let response = client
+                .post_long("/admin/apply", None)
+                .await?
+                .into_success()?;
             if options.json {
                 return raw(&response.body, out);
             }
@@ -146,7 +149,7 @@ pub async fn run(
         }
 
         AdminAction::Discard => {
-            let response = client.post("/admin/discard").await?.into_success()?;
+            let response = client.post("/admin/discard", None).await?.into_success()?;
             if options.json {
                 return raw(&response.body, out);
             }
@@ -161,10 +164,11 @@ pub async fn run(
                         .post_json(
                             DOWNLOAD_PAGE_ROUTE,
                             &serde_json::json!({ "address": address }),
+                            None,
                         )
                         .await?
                 }
-                DownloadPageAction::Remove => client.delete(DOWNLOAD_PAGE_ROUTE).await?,
+                DownloadPageAction::Remove => client.delete(DOWNLOAD_PAGE_ROUTE, None).await?,
             }
             .into_success()?;
             if options.json {
@@ -178,7 +182,10 @@ pub async fn run(
                 writeln!(out, "Cancelled; nothing was restarted.").map_err(write_error)?;
                 return Ok(());
             }
-            let response = client.post("/admin/restart").await?.into_success()?;
+            let response = client
+                .post_long("/admin/restart", None)
+                .await?
+                .into_success()?;
             if options.json {
                 return raw(&response.body, out);
             }
@@ -230,10 +237,7 @@ async fn load_order_command(
                 format!("{} is not a load-order document: {error}", file.display())
             })?;
             let response = client
-                .post_json(
-                    LOAD_ORDER_ROUTE,
-                    &serde_json::to_value(&document).map_err(|e| e.to_string())?,
-                )
+                .post_json(LOAD_ORDER_ROUTE, &document, None)
                 .await?
                 .into_success()?;
             if options.json {
@@ -251,11 +255,8 @@ async fn load_order_command(
     }
 }
 
-/// The shared body of `enable`, `disable` and `order`: fetch the document the
-/// next apply will start from, let `edit` change it, post it back.
-///
-/// The pending document wins over the one on disk, so two edits in a row
-/// compose instead of the second undoing the first.
+/// The shared body of `enable`, `disable` and `order`: `edit` changes the
+/// document the next apply will start from, and the result is staged.
 async fn edit_load_order<F>(
     client: &AdminClient,
     options: &AdminOptions,
@@ -263,47 +264,16 @@ async fn edit_load_order<F>(
     edit: F,
 ) -> Result<(), String>
 where
-    F: FnOnce(&mut LoadOrder, &[StagedPackage]) -> Result<String, String>,
+    F: Fn(&mut LoadOrder) -> Result<String, String>,
 {
-    let view = client.get(LOAD_ORDER_ROUTE).await?.into_success()?.json()?;
-    let source = match view.get("pending") {
-        Some(serde_json::Value::Null) | None => view.get("current"),
-        pending => pending,
-    }
-    .ok_or_else(|| "The host's load-order reply had no document in it.".to_string())?;
-    let mut document: LoadOrder = serde_json::from_value(source.clone())
-        .map_err(|error| format!("The host's load order did not parse: {error}"))?;
-
-    // Only needed to enable a package that was uploaded but not yet applied,
-    // so it costs one extra request on exactly the commands that might need
-    // it and none on the rest.
-    let staged = staged_packages(client).await?;
-
-    let note = edit(&mut document, &staged)?;
-
-    let response = client
-        .post_json(
-            LOAD_ORDER_ROUTE,
-            &serde_json::to_value(&document).map_err(|e| e.to_string())?,
-        )
-        .await?
-        .into_success()?;
+    let staged = stage_edit(client, |order, _| edit(order).map_err(AdminProblem::local)).await?;
 
     if options.json {
-        return raw(&response.body, out);
+        return raw(&staged.reply.body, out);
     }
-    writeln!(out, "{note}").map_err(write_error)?;
+    writeln!(out, "{}", staged.made).map_err(write_error)?;
     writeln!(out, "Staged, not live: run `lerevar-cli admin apply`.").map_err(write_error)?;
-    pending_from(&response.body, out)
-}
-
-/// The packages uploaded but not yet applied, from `GET /admin/status`.
-async fn staged_packages(client: &AdminClient) -> Result<Vec<StagedPackage>, String> {
-    let status: AdminStatus = parse(&client.get(STATUS_ROUTE).await?.into_success()?.body)?;
-    Ok(status
-        .pending_changes
-        .map(|changes| changes.staged)
-        .unwrap_or_default())
+    pending_from(&staged.reply.body, out)
 }
 
 /// Renders the `pendingChanges` every staging write answers with.
