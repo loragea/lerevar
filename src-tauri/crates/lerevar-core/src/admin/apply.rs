@@ -138,10 +138,20 @@ pub fn execute_apply(
     let pending = load_pending(data_dir)?;
     let plan = plan_apply(&data_package_names(data_dir)?, &pending)?;
 
+    // All of it before the first file moves: an apply that stops halfway has
+    // changed `data/` under a manifest that still describes the old one.
     // Upload already refuses official game data; this catches a staged tree
-    // that reached `staging/` some other way, before any file moves.
+    // that reached `staging/` some other way.
     for install in &plan.installs {
-        refuse_official_game_files(&staged_package_dir(data_dir, &install.name))
+        let source = staged_package_dir(data_dir, &install.name);
+        if !source.is_dir() {
+            return Err(format!(
+                "Staged package \"{}\" is recorded in pending.json but its directory is gone; \
+                 nothing was changed. Upload it again, or take it back",
+                install.name
+            ));
+        }
+        refuse_official_game_files(&source)
             .map_err(|reason| format!("Staged package \"{}\": {reason}", install.name))?;
     }
 
@@ -153,12 +163,6 @@ pub fn execute_apply(
 
     for install in &plan.installs {
         let source = staged_package_dir(data_dir, &install.name);
-        if !source.is_dir() {
-            return Err(format!(
-                "Staged package \"{}\" is recorded in pending.json but its directory is gone",
-                install.name
-            ));
-        }
         // Replacing means removing first: a rename onto an existing directory
         // fails on every platform, and a merge would leave files from the old
         // version that the new one no longer ships.
@@ -324,6 +328,37 @@ mod tests {
         let mut staged_escape = PendingChanges::default();
         staged_escape.staged.push(staged("../elsewhere"));
         assert!(plan_apply(&[], &staged_escape).is_err());
+    }
+
+    #[test]
+    fn an_apply_that_lacks_a_staged_directory_changes_nothing() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "lerevar-apply-missing-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let kept = ["Old Mod", "Replaced"].map(|name| data_dir.join(name).join("a.esp"));
+        for file in &kept {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"x").unwrap();
+        }
+        std::fs::create_dir_all(staged_package_dir(&data_dir, "Replaced")).unwrap();
+        let mut pending = PendingChanges::default();
+        pending.mark_removal("Old Mod");
+        pending.upsert_staged(staged("Replaced"));
+        pending.upsert_staged(staged("Without files"));
+        crate::admin::staging::save_pending(&data_dir, &pending).unwrap();
+
+        let error = match execute_apply("id", "name", &data_dir, &data_dir) {
+            Ok(_) => panic!("there is nothing to install"),
+            Err(error) => error,
+        };
+        assert!(error.contains("Without files"), "{error}");
+        for file in &kept {
+            assert!(file.is_file(), "{} is gone", file.display());
+        }
+        assert_eq!(load_pending(&data_dir).unwrap(), pending);
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 
     #[test]
