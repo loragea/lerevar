@@ -197,8 +197,9 @@ On Windows, three things still go by `Documents\My Games\OpenMW`:
   `openmw.cfg` by then, it stays, and the one from before the game is beside it
   as `openmw.before-lerevar.cfg`.
 - **A server you host,** whatever its version. It reads and logs there.
-- **A `tes3mp-client.cfg` of your own,** if you have made one there. It has a say
-  over the chat window, but not over which server you join.
+- **A `tes3mp-client.cfg` of your own,** if you have made one there. Any TES3MP
+  reads it and could follow it to another server, so Lerevar asks you to rename it
+  before it starts the game.
 
 Lerevar's window does not close while the game runs, because it takes the
 server's graphics settings out of yours when the game ends.

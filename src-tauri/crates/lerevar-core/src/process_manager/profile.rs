@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-use crate::instance_setup::{
-    instance_tes3mp_dir, openmw_runtime_version, read_tes3mp_client_settings,
-};
+use crate::instance_setup::{instance_tes3mp_dir, openmw_runtime_version};
 use crate::openmw_ini_importer::{copy_file, resolve_openmw_global_paths, OpenMwPaths};
 use crate::runtime::TargetPlatform;
 
@@ -122,31 +120,23 @@ impl ClientProfile {
             command.args(folder_options(&dir));
         }
         // Whatever OpenMW is told, TES3MP looks for a file of its own in the default folder.
-        // It must not send the player to the server of a TES3MP they installed themselves.
         if self.platform == TargetPlatform::Linux {
             command
                 .env("XDG_CONFIG_HOME", self.dir.join("config"))
                 .env("XDG_DATA_HOME", self.dir.join("data"));
-        } else if self.players_own.dir.join(TES3MP_CLIENT_CFG).is_file() {
-            command.args(connect_options(&self.instance_root)?);
+            return Ok(());
         }
-        Ok(())
+        // Elsewhere that folder is fixed. The file can name another server, and TES3MP copies
+        // it into `settings.cfg` as it quits, where it is an error at every later start.
+        let players_file = self.players_own.dir.join(TES3MP_CLIENT_CFG);
+        match players_file.exists() {
+            true => Err(format!(
+                "TES3MP would also read {}, which can send you to another server and keep the game from starting again. Rename or move that file, then launch again.",
+                players_file.display()
+            )),
+            false => Ok(()),
+        }
     }
-}
-
-/// The server to join, as options, which TES3MP goes by before any file. Left out where they
-/// are not needed: other programs can see them, the password too.
-fn connect_options(instance_root: &Path) -> Result<Vec<String>, String> {
-    let server = read_tes3mp_client_settings(&instance_tes3mp_dir(instance_root))?;
-    let mut options = vec![format!(
-        "--connect={}:{}",
-        server.destination_address, server.port
-    )];
-    // Without one, TES3MP has a password that stands for none.
-    if !server.password.is_empty() {
-        options.push(format!("--password={}", server.password));
-    }
-    Ok(options)
 }
 
 /// `replace=config` leaves out the folder that the build would otherwise go on to read, the
@@ -313,11 +303,6 @@ mod tests {
         let tes3mp = instance_tes3mp_dir(&instance);
         fs::create_dir_all(tes3mp.join("resources")).unwrap();
         fs::write(tes3mp.join("resources/version"), openmw).unwrap();
-        fs::write(
-            tes3mp.join("tes3mp-client-default.cfg"),
-            "[General]\ndestinationAddress = play.example\nport = 25570\npassword = sesame\n",
-        )
-        .unwrap();
         let players_own = OpenMwPaths::in_dir(dir.join("My Games/OpenMW"));
         (dir, instance, players_own)
     }
@@ -367,28 +352,27 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// TES3MP on Windows reads the player's own `tes3mp-client.cfg`, which may name a server.
     #[test]
     fn a_players_own_tes3mp_does_not_choose_the_server() {
-        for openmw in ["0.47.0", "0.51.0"] {
-            let (dir, instance, players_own) = scratch("own-server", openmw);
-            let options = || {
-                let mut command = Command::new("tes3mp");
-                ClientProfile::on(TargetPlatform::Windows, &instance, players_own.clone())
-                    .and_then(|profile| profile.direct(&mut command, &instance.join("tes3mp")))
-                    .unwrap();
-                let options = command.get_args().map(|arg| arg.to_str().unwrap());
-                options.map(String::from).collect::<Vec<_>>()
-            };
-            let connect = ["--connect=play.example:25570", "--password=sesame"];
-            assert!(!options().iter().any(|o| connect.contains(&o.as_str())));
+        let (dir, instance, players_own) = scratch("own-server", "0.51.0");
+        let direct = |platform| {
+            ClientProfile::on(platform, &instance, players_own.clone())
+                .and_then(|profile| profile.direct(&mut Command::new("tes3mp"), &instance))
+        };
+        fs::create_dir_all(&players_own.dir).unwrap();
+        assert_eq!(direct(TargetPlatform::Windows), Ok(()));
 
-            fs::create_dir_all(&players_own.dir).unwrap();
-            fs::write(players_own.dir.join(TES3MP_CLIENT_CFG), "").unwrap();
-            assert!(options().ends_with(&connect.map(String::from)), "{openmw}");
+        let file = players_own.dir.join(TES3MP_CLIENT_CFG);
+        fs::write(&file, "").unwrap();
+        let refusal = direct(TargetPlatform::Windows).unwrap_err();
+        assert!(refusal.contains(file.to_str().unwrap()), "{refusal}");
+        assert_eq!(
+            direct(TargetPlatform::Linux),
+            Ok(()),
+            "it is not read there"
+        );
 
-            let _ = fs::remove_dir_all(&dir);
-        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
