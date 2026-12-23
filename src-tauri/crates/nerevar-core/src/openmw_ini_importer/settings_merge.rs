@@ -36,10 +36,16 @@ pub fn merge_settings_overlay(base: &str, overlay: &str) -> String {
     render_settings_cfg(&base_sections)
 }
 
+/// The player's settings after a session: their own from before it, with what they changed
+/// in the game, and without the overlay's.
+///
+/// With `keep_later_changes`, some time may have passed since. Only what still has the
+/// overlay's value is then undone, and a setting with any other value is the player's.
 pub fn merge_user_session_changes(
     before_launch: &str,
     after_session: &str,
     overlay: &str,
+    keep_later_changes: bool,
 ) -> String {
     let mut restored = parse_settings_cfg(before_launch);
     let session = parse_settings_cfg(after_session);
@@ -49,11 +55,10 @@ pub fn merge_user_session_changes(
         let target = restored.entry(section.clone()).or_default();
         let managed_section = managed.get(&section);
         for (key, value) in entries {
-            let managed_key = managed_section
-                .and_then(|keys| keys.get(&key))
-                .is_some();
-            if managed_key {
-                continue;
+            if let Some(managed_value) = managed_section.and_then(|keys| keys.get(&key)) {
+                if !keep_later_changes || *managed_value == value {
+                    continue;
+                }
             }
             target.insert(key, value);
         }
@@ -189,7 +194,7 @@ mod tests {
         let overlay = "[Shaders] force shaders = true\n";
         let session = merge_settings_overlay(before, overlay);
         assert!(session.contains("force shaders = true"));
-        let restored = merge_user_session_changes(before, &session, overlay);
+        let restored = merge_user_session_changes(before, &session, overlay, false);
         assert!(restored.contains("force shaders = false"), "{restored}");
         assert!(!restored.contains("true"), "{restored}");
     }
@@ -199,7 +204,7 @@ mod tests {
         let before = "[GUI]\nsubtitles = false\n\n[Shaders]\nforce shaders = false\n";
         let after = "[GUI]\nsubtitles = true\n\n[Shaders]\nforce shaders = true\n";
         let overlay = "[Shaders]\nforce shaders = true\n";
-        let merged = merge_user_session_changes(before, after, overlay);
+        let merged = merge_user_session_changes(before, after, overlay, false);
         assert!(merged.contains("subtitles = true"));
         assert!(merged.contains("force shaders = false"));
     }

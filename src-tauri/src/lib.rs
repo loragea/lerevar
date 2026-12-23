@@ -491,7 +491,9 @@ pub fn run() {
                     label,
                     event: WindowEvent::CloseRequested { api, .. },
                     ..
-                } if client_is_running(&manager) => {
+                } if manager.has_global_openmw_session() => {
+                    // The game writes its settings when it quits, and someone has to
+                    // put the player's own back after that.
                     api.prevent_close();
                     if let Some(window) = app_handle.get_webview_window(&label) {
                         let _ = window.unminimize();
@@ -505,13 +507,4 @@ pub fn run() {
                 _ => {}
             }
         });
-}
-
-/// Nerevar's window stays open while the game runs: the game writes its settings when it
-/// quits, and someone has to put the player's own back after that.
-fn client_is_running(manager: &ProcessManager) -> bool {
-    matches!(
-        manager.running_instance_for_role(process_manager::ProcessRole::Client),
-        Ok(Some(_))
-    )
 }

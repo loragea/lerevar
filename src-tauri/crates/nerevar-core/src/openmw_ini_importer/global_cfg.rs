@@ -58,20 +58,27 @@ pub struct GlobalOpenMwLaunchSession {
 }
 
 /// What a launch changed, and so what has to be put back. `None` for a file that is not
-/// changed.
+/// changed, or is back already.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SessionRecord {
-    openmw: Option<OpenMwRestoreStrategy>,
-    settings: Option<OpenMwRestoreStrategy>,
-    settings_overlay: Option<String>,
+    openmw: Option<Original>,
+    settings: Option<SettingsRecord>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SettingsRecord {
+    original: Original,
+    /// The instance's settings, which are not to stay in the player's file.
+    overlay: String,
+}
+
+/// The player's own file from before the launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum OpenMwRestoreStrategy {
-    /// Restore `openmw.cfg` from `openmw.backup.cfg`.
-    FromBackup,
-    /// No pre-launch config or backup existed; remove the composed `openmw.cfg` we wrote.
-    RemoveActive,
+enum Original {
+    /// Copied to the backup beside it.
+    BackedUp,
+    /// They had none.
+    None,
 }
 
 /// Resolve the directory where OpenMW/TES3MP reads its per-user configuration,
@@ -133,18 +140,6 @@ fn setup_scaffold_at(
             "Morrowind.esm not found in {}",
             morrowind_data_files.display()
         ));
-    }
-
-    // While TES3MP runs, the active file is Nerevar's own and the backup holds
-    // the player's: copying one over the other would lose theirs for good.
-    if paths.active.is_file() && !is_composed_cfg(&paths.active) {
-        fs::copy(&paths.active, &paths.backup).map_err(|e| {
-            format!(
-                "Failed to back up {} to {}: {e}",
-                paths.active.display(),
-                paths.backup.display()
-            )
-        })?;
     }
 
     let ini = match resolve_morrowind_ini(morrowind_data_files) {
@@ -216,18 +211,20 @@ fn begin_launch_at(
     finish_interrupted_session(&paths, &mut file)?;
 
     let composed = compose_active_openmw_cfg(&read(&paths.nerevar)?, &read(launch_cfg_path)?);
-    let settings_overlay = launch_settings_path
+    let overlay = launch_settings_path
         .filter(|path| path.is_file())
         .map(read)
         .transpose()?;
 
     let record = SessionRecord {
         openmw: Some(back_up(&paths.active, &paths.backup)?),
-        settings: match &settings_overlay {
-            Some(_) => Some(back_up(&paths.settings_active, &paths.settings_backup)?),
+        settings: match overlay {
+            Some(overlay) => Some(SettingsRecord {
+                original: back_up(&paths.settings_active, &paths.settings_backup)?,
+                overlay,
+            }),
             None => None,
         },
-        settings_overlay,
     };
     write_record(&mut file, Some(&record))?;
 
@@ -245,31 +242,33 @@ fn begin_launch_at(
 
 fn swap_in(session: &GlobalOpenMwLaunchSession, composed: &str) -> Result<(), String> {
     let paths = &session.paths;
-    write(&paths.active, composed)?;
-    if let Some(overlay) = &session.record.settings_overlay {
-        let base = if paths.settings_active.is_file() {
-            read(&paths.settings_active)?
-        } else {
-            String::new()
+    replace_file(&paths.active, composed.as_bytes())?;
+    if let Some(settings) = &session.record.settings {
+        let own = match settings.original {
+            Original::BackedUp => read(&paths.settings_backup)?,
+            Original::None => String::new(),
         };
-        write(&paths.settings_active, &merge_settings_overlay(&base, overlay))?;
+        let merged = merge_settings_overlay(&own, &settings.overlay);
+        replace_file(&paths.settings_active, merged.as_bytes())?;
     }
     Ok(())
 }
 
 /// Puts the player's own files back at the end of a session.
 ///
-/// The game writes `settings.cfg` once more when it quits. While it still runs
-/// (`game_is_gone` false, when Nerevar itself has to go first) that file therefore stays on
-/// record, for the next start of Nerevar to put back.
+/// The game writes `settings.cfg` once more when it quits. Unless `game_is_gone`, that
+/// file therefore stays on record, and every start of Nerevar looks at it again until a
+/// session has ended properly.
 pub fn restore_global_openmw_launch(
     mut session: GlobalOpenMwLaunchSession,
     game_is_gone: bool,
 ) -> Result<(), String> {
-    put_back(&session.paths, &session.record)?;
-    session.record.openmw = None;
-    let pending = !game_is_gone && session.record.settings.is_some();
-    write_record(&mut session.file, pending.then_some(&session.record))
+    put_back(
+        &session.paths,
+        &session.record,
+        &mut session.file,
+        game_is_gone,
+    )
 }
 
 /// Puts back what a session left swapped because its Nerevar died before the end: killed,
@@ -292,22 +291,27 @@ fn finish_interrupted_session(paths: &OpenMwGlobalPaths, file: &mut File) -> Res
     let mut contents = String::new();
     file.read_to_string(&mut contents)
         .map_err(|e| format!("Failed to read {}: {e}", paths.session.display()))?;
-    let record = match serde_json::from_str::<SessionRecord>(&contents) {
-        Ok(record) => record,
-        // Left by a version of Nerevar that kept no record.
-        Err(_) if is_composed_cfg(&paths.active) => SessionRecord {
-            openmw: Some(OpenMwRestoreStrategy::FromBackup),
-            settings: None,
-            settings_overlay: None,
-        },
-        Err(_) => return Ok(()),
-    };
-    log::warn!(
-        "The last TES3MP session was cut short; putting the player's own files back in {}",
-        paths.dir.display()
-    );
-    put_back(paths, &record)?;
-    write_record(file, None)
+    if let Ok(record) = serde_json::from_str::<SessionRecord>(&contents) {
+        if record.openmw.is_some() {
+            log::warn!(
+                "The last TES3MP session was cut short; putting the player's own files back in {}",
+                paths.dir.display()
+            );
+        }
+        // Nobody can say here whether the game went with its Nerevar.
+        return put_back(paths, &record, file, false);
+    }
+
+    // A Nerevar from before the record died during a session. When the backup is ours too,
+    // it has already been lost, and what is there is all the player has.
+    if is_composed_cfg(&paths.active) && paths.backup.is_file() && !is_composed_cfg(&paths.backup) {
+        log::warn!("Putting back the player's own files from an earlier session");
+        copy_file(&paths.backup, &paths.active)?;
+        if paths.settings_backup.is_file() {
+            copy_file(&paths.settings_backup, &paths.settings_active)?;
+        }
+    }
+    Ok(())
 }
 
 /// The session file, locked; `None` when a running session holds it.
@@ -348,147 +352,112 @@ fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))
 }
 
-fn write(path: &Path, contents: &str) -> Result<(), String> {
-    fs::write(path, contents).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+/// Replaces `path` in one step and has it on the disk before returning, so that no crash
+/// leaves half a file, or a record of a file that is not there yet.
+fn replace_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    // A player who keeps this file elsewhere behind a link keeps the link.
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let temporary = target.with_extension("nerevar-tmp");
+    let write = || -> std::io::Result<()> {
+        let mut file = File::create(&temporary)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, &target)?;
+        #[cfg(unix)]
+        if let Some(dir) = target.parent() {
+            File::open(dir)?.sync_all()?;
+        }
+        Ok(())
+    };
+    write().map_err(|e| {
+        let _ = fs::remove_file(&temporary);
+        format!("Failed to write {}: {e}", path.display())
+    })
 }
 
-/// Copies the player's file aside, if they have one, and says how to put it back.
-fn back_up(active: &Path, backup: &Path) -> Result<OpenMwRestoreStrategy, String> {
-    let restore = resolve_restore_strategy(active.is_file(), backup.is_file());
-    if active.is_file() {
-        fs::copy(active, backup).map_err(|e| {
-            format!(
-                "Failed to back up {} to {}: {e}",
-                active.display(),
-                backup.display()
-            )
-        })?;
-    }
-    Ok(restore)
+fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
+    let contents =
+        fs::read(from).map_err(|e| format!("Failed to read {}: {e}", from.display()))?;
+    replace_file(to, &contents)
 }
 
-fn put_back(paths: &OpenMwGlobalPaths, record: &SessionRecord) -> Result<(), String> {
-    if let Some(strategy) = record.openmw {
-        apply_openmw_restore(paths, strategy)?;
-    }
-    if let Some(strategy) = record.settings {
-        apply_settings_restore(paths, strategy, record.settings_overlay.as_deref())?;
-    }
-    Ok(())
+fn remove_file(path: &Path) -> Result<(), String> {
+    fs::remove_file(path).map_err(|e| format!("Failed to remove {}: {e}", path.display()))
 }
 
-fn resolve_restore_strategy(had_active_cfg: bool, had_backup: bool) -> OpenMwRestoreStrategy {
-    if had_active_cfg || had_backup {
-        OpenMwRestoreStrategy::FromBackup
+/// Copies the player's file aside, if they have one.
+fn back_up(active: &Path, backup: &Path) -> Result<Original, String> {
+    if !active.is_file() {
+        return Ok(Original::None);
+    }
+    copy_file(active, backup)?;
+    Ok(Original::BackedUp)
+}
+
+fn put_back(
+    paths: &OpenMwGlobalPaths,
+    record: &SessionRecord,
+    file: &mut File,
+    game_is_gone: bool,
+) -> Result<(), String> {
+    // One that fails does not keep the other from the player. The record then stays, and
+    // doing either again changes nothing.
+    let settings = match &record.settings {
+        Some(settings) => put_settings_back(paths, settings, game_is_gone),
+        None => Ok(()),
+    };
+    let openmw = match record.openmw {
+        Some(original) => put_openmw_cfg_back(paths, original),
+        None => Ok(()),
+    };
+    settings.and(openmw)?;
+
+    let pending = SessionRecord {
+        openmw: None,
+        settings: record.settings.clone(),
+    };
+    let still_pending = !game_is_gone && pending.settings.is_some();
+    write_record(file, still_pending.then_some(&pending))
+}
+
+fn put_openmw_cfg_back(paths: &OpenMwGlobalPaths, original: Original) -> Result<(), String> {
+    // The game never writes this file. One that is not ours, the player made since.
+    if !is_composed_cfg(&paths.active) {
+        return Ok(());
+    }
+    match original {
+        Original::BackedUp if paths.backup.is_file() => copy_file(&paths.backup, &paths.active),
+        _ => remove_file(&paths.active),
+    }
+}
+
+fn put_settings_back(
+    paths: &OpenMwGlobalPaths,
+    record: &SettingsRecord,
+    game_is_gone: bool,
+) -> Result<(), String> {
+    let own = match record.original {
+        Original::BackedUp if paths.settings_backup.is_file() => read(&paths.settings_backup)?,
+        _ => String::new(),
+    };
+    let after = if paths.settings_active.is_file() {
+        read(&paths.settings_active)?
+    } else if game_is_gone {
+        String::new()
     } else {
-        OpenMwRestoreStrategy::RemoveActive
+        // Removed since by the player.
+        return Ok(());
+    };
+
+    let restored = merge_user_session_changes(&own, &after, &record.overlay, !game_is_gone);
+    if record.original == Original::None && restored == merge_settings_overlay("", "") {
+        return match paths.settings_active.is_file() {
+            true => remove_file(&paths.settings_active),
+            false => Ok(()),
+        };
     }
-}
-
-fn apply_openmw_restore(
-    paths: &OpenMwGlobalPaths,
-    strategy: OpenMwRestoreStrategy,
-) -> Result<(), String> {
-    match strategy {
-        OpenMwRestoreStrategy::FromBackup => {
-            if paths.backup.is_file() {
-                fs::copy(&paths.backup, &paths.active).map_err(|e| {
-                    format!(
-                        "Failed to restore {} from {}: {e}",
-                        paths.active.display(),
-                        paths.backup.display()
-                    )
-                })?;
-                return Ok(());
-            }
-
-            if paths.active.is_file() {
-                fs::remove_file(&paths.active).map_err(|e| {
-                    format!(
-                        "Failed to remove swapped OpenMW config at {}: {e}",
-                        paths.active.display()
-                    )
-                })?;
-            }
-        }
-        OpenMwRestoreStrategy::RemoveActive => {
-            if paths.active.is_file() {
-                fs::remove_file(&paths.active).map_err(|e| {
-                    format!(
-                        "Failed to remove swapped OpenMW config at {}: {e}",
-                        paths.active.display()
-                    )
-                })?;
-            }
-        }
-    }
-
-    Ok(())
-}
-
-fn apply_settings_restore(
-    paths: &OpenMwGlobalPaths,
-    strategy: OpenMwRestoreStrategy,
-    overlay: Option<&str>,
-) -> Result<(), String> {
-    match strategy {
-        OpenMwRestoreStrategy::FromBackup => {
-            if paths.settings_backup.is_file() {
-                let backup = fs::read_to_string(&paths.settings_backup).map_err(|e| {
-                    format!(
-                        "Failed to read {}: {e}",
-                        paths.settings_backup.display()
-                    )
-                })?;
-                let restored = if let (Some(overlay_contents), true) =
-                    (overlay, paths.settings_active.is_file())
-                {
-                    let active = fs::read_to_string(&paths.settings_active).map_err(|e| {
-                        format!(
-                            "Failed to read {}: {e}",
-                            paths.settings_active.display()
-                        )
-                    })?;
-                    merge_user_session_changes(
-                        &backup,
-                        &active,
-                        overlay_contents,
-                    )
-                } else {
-                    backup
-                };
-                fs::write(&paths.settings_active, restored).map_err(|e| {
-                    format!(
-                        "Failed to restore {} from {}: {e}",
-                        paths.settings_active.display(),
-                        paths.settings_backup.display()
-                    )
-                })?;
-                return Ok(());
-            }
-
-            if paths.settings_active.is_file() {
-                fs::remove_file(&paths.settings_active).map_err(|e| {
-                    format!(
-                        "Failed to remove swapped OpenMW settings at {}: {e}",
-                        paths.settings_active.display()
-                    )
-                })?;
-            }
-        }
-        OpenMwRestoreStrategy::RemoveActive => {
-            if paths.settings_active.is_file() {
-                fs::remove_file(&paths.settings_active).map_err(|e| {
-                    format!(
-                        "Failed to remove swapped OpenMW settings at {}: {e}",
-                        paths.settings_active.display()
-                    )
-                })?;
-            }
-        }
-    }
-
-    Ok(())
+    replace_file(&paths.settings_active, restored.as_bytes())
 }
 
 pub fn read_nerevar_base_data_path() -> Option<String> {
@@ -661,89 +630,9 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn restore_strategy_prefers_backup_when_available() {
-        assert_eq!(
-            resolve_restore_strategy(false, true),
-            OpenMwRestoreStrategy::FromBackup
-        );
-        assert_eq!(
-            resolve_restore_strategy(true, false),
-            OpenMwRestoreStrategy::FromBackup
-        );
-        assert_eq!(
-            resolve_restore_strategy(false, false),
-            OpenMwRestoreStrategy::RemoveActive
-        );
-    }
-
-    #[test]
-    fn restore_removes_composed_cfg_when_no_prior_config() {
-        let dir = std::env::temp_dir().join(format!("nerevar-openmw-restore-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-
-        let paths = OpenMwGlobalPaths::in_dir(dir.clone());
-        fs::write(&paths.active, "content=Better Bodies.esp\n").unwrap();
-
-        apply_openmw_restore(&paths, OpenMwRestoreStrategy::RemoveActive).unwrap();
-        assert!(!paths.active.exists());
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn restore_copies_backup_when_present() {
-        let dir =
-            std::env::temp_dir().join(format!("nerevar-openmw-restore-backup-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-
-        let paths = OpenMwGlobalPaths::in_dir(dir.clone());
-        fs::write(&paths.backup, "encoding=win1252\n").unwrap();
-        fs::write(&paths.active, "content=Better Bodies.esp\n").unwrap();
-
-        apply_openmw_restore(&paths, OpenMwRestoreStrategy::FromBackup).unwrap();
-        assert_eq!(
-            fs::read_to_string(&paths.active).unwrap(),
-            "encoding=win1252\n"
-        );
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// Choosing another Morrowind folder while TES3MP runs: the active file is
-    /// then Nerevar's, and the player's own lives only in the backup.
-    #[test]
-    fn setup_backs_up_the_players_cfg_but_never_a_composed_one() {
-        let dir = std::env::temp_dir().join(format!("nerevar-setup-backup-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let data_files = dir.join("Data Files");
-        fs::create_dir_all(&data_files).unwrap();
-        fs::write(data_files.join("Morrowind.esm"), b"TES3").unwrap();
-        let paths = OpenMwGlobalPaths::in_dir(dir.clone());
-
-        fs::write(&paths.active, "content=The player's own.esp\n").unwrap();
-        setup_scaffold_at(&paths, &data_files).unwrap();
-        assert_eq!(
-            fs::read_to_string(&paths.backup).unwrap(),
-            "content=The player's own.esp\n"
-        );
-
-        let composed = compose_active_openmw_cfg("encoding=win1252\n", "content=Mod.esp\n");
-        fs::write(&paths.active, composed).unwrap();
-        setup_scaffold_at(&paths, &data_files).unwrap();
-        assert_eq!(
-            fs::read_to_string(&paths.backup).unwrap(),
-            "content=The player's own.esp\n",
-            "a running client's config must not replace the player's backup"
-        );
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
     const PLAYERS_CFG: &str = "content=The player's own.esp\n";
-    const PLAYERS_SETTINGS: &str = "[Shaders]\nforce shaders = false\n";
+    const PLAYERS_SETTINGS: &str = "[Camera]\nviewing distance = 3000\n";
+    const HOSTS_SETTINGS: &str = "[Camera]\nviewing distance = 7168\n";
 
     /// A player's OpenMW folder with their own two files, and an instance ready to launch.
     fn player_and_instance(name: &str) -> (OpenMwGlobalPaths, PathBuf, PathBuf) {
@@ -757,24 +646,88 @@ mod tests {
         let cfg = dir.join("launch.cfg");
         fs::write(&cfg, "content=The host's.esp\n").unwrap();
         let settings = dir.join("launch.settings.cfg");
-        fs::write(&settings, "[Shaders]\nforce shaders = true\n").unwrap();
+        fs::write(&settings, HOSTS_SETTINGS).unwrap();
         (paths, cfg, settings)
     }
 
-    fn assert_the_players_own(paths: &OpenMwGlobalPaths) {
-        assert_eq!(fs::read_to_string(&paths.active).unwrap(), PLAYERS_CFG);
-        let settings = fs::read_to_string(&paths.settings_active).unwrap();
-        assert!(settings.contains("force shaders = false"), "{settings}");
+    /// Launches and lets the session go without its end, as a Nerevar that dies does: the
+    /// files stay as they are, and the system releases the lock.
+    fn launch_and_die(paths: &OpenMwGlobalPaths, cfg: &Path, settings: &Path) {
+        drop(begin_launch_at(paths.clone(), cfg, Some(settings)).unwrap());
+        assert!(is_composed_cfg(&paths.active));
+        assert!(text(&paths.settings_active).contains("= 7168"));
     }
 
-    /// A session that is dropped stands for a Nerevar that died: the files stay as they
-    /// are, and the system lets go of the lock.
+    fn text(path: &Path) -> String {
+        fs::read_to_string(path).unwrap()
+    }
+
+    fn assert_the_players_own(paths: &OpenMwGlobalPaths) {
+        assert_eq!(text(&paths.active), PLAYERS_CFG);
+        let settings = text(&paths.settings_active);
+        assert!(settings.contains("viewing distance = 3000"), "{settings}");
+        assert!(!settings.contains("7168"), "{settings}");
+    }
+
+    #[test]
+    fn a_session_ends_with_the_players_own_files_and_what_they_changed_in_the_game() {
+        let (paths, cfg, settings) = player_and_instance("session");
+        let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
+        let in_the_game = text(&paths.settings_active) + "\n[GUI]\nsubtitles = true\n";
+        fs::write(&paths.settings_active, in_the_game).unwrap();
+
+        restore_global_openmw_launch(session, true).unwrap();
+        assert_the_players_own(&paths);
+        assert!(text(&paths.settings_active).contains("subtitles = true"));
+        assert_eq!(text(&paths.session), "", "nothing is left on record");
+
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    #[test]
+    fn a_player_with_neither_file_keeps_only_what_they_changed_in_the_game() {
+        let (paths, cfg, settings) = player_and_instance("session-no-files");
+        for changed_in_the_game in ["", "\n[GUI]\nsubtitles = true\n"] {
+            let _ = fs::remove_file(&paths.active);
+            let _ = fs::remove_file(&paths.settings_active);
+            // From some earlier session, and not to come back.
+            fs::write(&paths.backup, "content=Old.esp\n").unwrap();
+            fs::write(&paths.settings_backup, PLAYERS_SETTINGS).unwrap();
+
+            let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
+            let in_the_game = text(&paths.settings_active) + changed_in_the_game;
+            fs::write(&paths.settings_active, in_the_game).unwrap();
+            restore_global_openmw_launch(session, true).unwrap();
+
+            assert!(!paths.active.exists());
+            if changed_in_the_game.is_empty() {
+                assert!(!paths.settings_active.exists());
+            } else {
+                let after = text(&paths.settings_active);
+                assert!(after.contains("subtitles = true"), "{after}");
+                assert!(!after.contains("viewing distance"), "{after}");
+            }
+        }
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    #[test]
+    fn a_launch_that_fails_halfway_leaves_the_players_files() {
+        let (paths, cfg, settings) = player_and_instance("half-launch");
+        fs::remove_file(&paths.settings_active).unwrap();
+        fs::create_dir_all(paths.settings_active.join("in the way")).unwrap();
+
+        assert!(begin_launch_at(paths.clone(), &cfg, Some(&settings)).is_err());
+        assert_eq!(text(&paths.active), PLAYERS_CFG);
+        assert_eq!(text(&paths.session), "");
+
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
     #[test]
     fn a_launch_after_an_interrupted_one_keeps_the_players_files() {
         let (paths, cfg, settings) = player_and_instance("interrupted-launch");
-
-        drop(begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap());
-        assert!(is_composed_cfg(&paths.active));
+        launch_and_die(&paths, &cfg, &settings);
 
         let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
         restore_global_openmw_launch(session, true).unwrap();
@@ -786,18 +739,49 @@ mod tests {
     #[test]
     fn an_interrupted_session_is_put_right_at_the_next_start() {
         let (paths, cfg, settings) = player_and_instance("interrupted-start");
-        drop(begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap());
+        launch_and_die(&paths, &cfg, &settings);
 
         restore_interrupted_launch_at(&paths).unwrap();
         assert_the_players_own(&paths);
 
-        // Once only: from here on the files are the player's to change.
-        fs::write(&paths.active, "content=Changed since.esp\n").unwrap();
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    /// Nerevar is gone, started again or not, and the game writes its settings when it
+    /// quits. Until a session ends properly each start has to look again.
+    #[test]
+    fn settings_the_game_writes_after_its_nerevar_left_are_put_right() {
+        let (paths, cfg, settings) = player_and_instance("game-outlives");
+
+        let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
+        let in_the_game = text(&paths.settings_active);
+        restore_global_openmw_launch(session, false).unwrap();
+        assert_the_players_own(&paths);
+        fs::write(&paths.settings_active, &in_the_game).unwrap();
         restore_interrupted_launch_at(&paths).unwrap();
-        assert_eq!(
-            fs::read_to_string(&paths.active).unwrap(),
-            "content=Changed since.esp\n"
-        );
+        assert_the_players_own(&paths);
+
+        launch_and_die(&paths, &cfg, &settings);
+        restore_interrupted_launch_at(&paths).unwrap();
+        fs::write(&paths.settings_active, &in_the_game).unwrap();
+        restore_interrupted_launch_at(&paths).unwrap();
+        assert_the_players_own(&paths);
+
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    #[test]
+    fn what_the_player_changes_after_an_interrupted_session_is_kept() {
+        let (paths, cfg, settings) = player_and_instance("changed-since");
+        launch_and_die(&paths, &cfg, &settings);
+
+        fs::write(&paths.active, "content=Changed since.esp\n").unwrap();
+        fs::write(&paths.settings_active, "[Camera]\nviewing distance = 5000\n").unwrap();
+        for _ in 0..2 {
+            restore_interrupted_launch_at(&paths).unwrap();
+            assert_eq!(text(&paths.active), "content=Changed since.esp\n");
+            assert!(text(&paths.settings_active).contains("viewing distance = 5000"));
+        }
 
         let _ = fs::remove_dir_all(&paths.dir);
     }
@@ -806,30 +790,69 @@ mod tests {
     fn a_running_session_is_left_alone() {
         let (paths, cfg, settings) = player_and_instance("running-session");
         let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
-        let swapped = fs::read_to_string(&paths.active).unwrap();
+        let swapped = text(&paths.active);
 
         assert!(begin_launch_at(paths.clone(), &cfg, Some(&settings)).is_err());
         restore_interrupted_launch_at(&paths).unwrap();
-        assert_eq!(fs::read_to_string(&paths.active).unwrap(), swapped);
+        assert_eq!(text(&paths.active), swapped);
 
         restore_global_openmw_launch(session, true).unwrap();
         assert_the_players_own(&paths);
         let _ = fs::remove_dir_all(&paths.dir);
     }
 
-    /// Nerevar goes first, and the game writes its settings when it quits.
+    /// Versions before the record left nothing but the swapped files and their backups.
     #[test]
-    fn settings_a_game_wrote_after_nerevar_left_are_put_right_at_the_next_start() {
-        let (paths, cfg, settings) = player_and_instance("game-outlives");
-        let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
-        let in_the_game = fs::read_to_string(&paths.settings_active).unwrap();
-
-        restore_global_openmw_launch(session, false).unwrap();
-        assert_the_players_own(&paths);
-        fs::write(&paths.settings_active, in_the_game).unwrap();
-
+    fn a_session_an_older_nerevar_left_is_put_right_when_its_backup_is_the_players() {
+        let (paths, cfg, settings) = player_and_instance("older-session");
+        launch_and_die(&paths, &cfg, &settings);
+        fs::remove_file(&paths.session).unwrap();
         restore_interrupted_launch_at(&paths).unwrap();
         assert_the_players_own(&paths);
+
+        // That version launched twice: the backup is Nerevar's too, and what is in place
+        // is all the player has.
+        launch_and_die(&paths, &cfg, &settings);
+        fs::remove_file(&paths.session).unwrap();
+        fs::copy(&paths.active, &paths.backup).unwrap();
+        let edited = text(&paths.active) + "content=Added since.esp\n";
+        fs::write(&paths.active, &edited).unwrap();
+        restore_interrupted_launch_at(&paths).unwrap();
+        assert_eq!(text(&paths.active), edited);
+
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    /// The backup belongs to the session: while TES3MP runs it is the only copy of the
+    /// player's own file.
+    #[test]
+    fn choosing_a_game_folder_leaves_the_players_files_alone() {
+        let (paths, cfg, settings) = player_and_instance("setup-in-session");
+        let data_files = paths.dir.join("Data Files");
+        fs::create_dir_all(&data_files).unwrap();
+        fs::write(data_files.join("Morrowind.esm"), b"TES3").unwrap();
+
+        let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
+        setup_scaffold_at(&paths, &data_files).unwrap();
+        restore_global_openmw_launch(session, true).unwrap();
+        assert_the_players_own(&paths);
+
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_kept_behind_a_link_stays_behind_it() {
+        let (paths, cfg, settings) = player_and_instance("linked-config");
+        let kept = paths.dir.join("elsewhere.cfg");
+        fs::rename(&paths.active, &kept).unwrap();
+        std::os::unix::fs::symlink(&kept, &paths.active).unwrap();
+
+        let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
+        restore_global_openmw_launch(session, true).unwrap();
+        assert!(paths.active.is_symlink());
+        assert_eq!(text(&kept), PLAYERS_CFG);
+
         let _ = fs::remove_dir_all(&paths.dir);
     }
 

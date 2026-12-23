@@ -53,10 +53,18 @@ impl ProcessManager {
         self.restore_global_openmw_session(true);
     }
 
-    /// The same when Nerevar itself is about to go, whether the client is gone or not.
+    /// The same when Nerevar itself has to go first. A session that is still stored is one
+    /// whose client has not been seen to end.
     pub fn restore_global_openmw_session_on_exit(&self) {
-        let client = self.running_instance_for_role(ProcessRole::Client);
-        self.restore_global_openmw_session(!matches!(client, Ok(Some(_))));
+        self.restore_global_openmw_session(false);
+    }
+
+    /// Whether the player's OpenMW files are swapped for an instance's: from just before the
+    /// client starts until it is gone.
+    pub fn has_global_openmw_session(&self) -> bool {
+        self.global_openmw_session
+            .lock()
+            .is_ok_and(|guard| guard.is_some())
     }
 
     fn restore_global_openmw_session(&self, client_is_gone: bool) {
