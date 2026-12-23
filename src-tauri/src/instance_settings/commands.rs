@@ -7,7 +7,7 @@ use crate::instance_data::{find_instance_by_id, resolve_package_data_dir};
 use crate::AppState;
 
 // `apply_instance_settings_to_disk`, `normalize_instance_settings`, `setting_definitions`,
-// and `load_instance_settings` all moved into nerevar-core's `instance_settings` alongside
+// and `load_instance_settings` all moved into lerevar-core's `instance_settings` alongside
 // the rest of the module in the mid-layer split (step 6) — `apply_instance_settings_to_disk`
 // specifically because `instance_data::manifest::build_manifest` (core-side) calls it
 // directly. Reached here through the app crate's `instance_settings::*` re-export shim.
@@ -27,8 +27,10 @@ pub fn get_instance_settings(
     instance_id: String,
 ) -> Result<InstanceSettings, String> {
     let instance = {
-        let guard = state.lock().map_err(|_| "App state lock poisoned".to_string())?;
-        find_instance_by_id(&guard.nerevar_config, &instance_id)
+        let guard = state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?;
+        find_instance_by_id(&guard.lerevar_config, &instance_id)
             .ok_or_else(|| format!("Instance not found: {instance_id}"))?
             .clone()
     };
@@ -43,8 +45,10 @@ pub fn save_instance_settings_command(
     settings: InstanceSettings,
 ) -> Result<InstanceSettings, String> {
     let instance = {
-        let guard = state.lock().map_err(|_| "App state lock poisoned".to_string())?;
-        find_instance_by_id(&guard.nerevar_config, &instance_id)
+        let guard = state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?;
+        find_instance_by_id(&guard.lerevar_config, &instance_id)
             .ok_or_else(|| format!("Instance not found: {instance_id}"))?
             .clone()
     };

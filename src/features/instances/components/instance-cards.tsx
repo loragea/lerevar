@@ -287,7 +287,7 @@ export function DashboardSettingsCard({ className }: { className?: string }) {
     <DashboardGoldCard
       href="/settings"
       icon={Settings}
-      label="Nerevar Settings"
+      label="Lerevar Settings"
       className={className}
     />
   );

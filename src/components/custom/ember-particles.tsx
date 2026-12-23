@@ -18,7 +18,7 @@ export function EmberParticles({ className }: { className?: string }) {
   return (
     <Particles
       key={resolved}
-      id={`nerevar-ember-${resolved}`}
+      id={`lerevar-ember-${resolved}`}
       className={cn("pointer-events-none fixed inset-0 size-full ", className)}
       options={options}
     />

@@ -77,7 +77,7 @@ export function DeleteInstanceSection({
           <AlertDialogDescription asChild>
             <div className="space-y-3 text-left text-sm leading-relaxed text-muted-foreground">
               <p>
-                This removes <strong>{instance.name}</strong> from Nerevar. The
+                This removes <strong>{instance.name}</strong> from Lerevar. The
                 instance will no longer appear in your lists or settings.
               </p>
               <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2">
@@ -109,7 +109,7 @@ export function DeleteInstanceSection({
               </div>
               {!deleteDataDirectory ? (
                 <p>
-                  With the box unchecked, only the Nerevar entry is removed.
+                  With the box unchecked, only the Lerevar entry is removed.
                   Files on disk are left in place.
                 </p>
               ) : null}

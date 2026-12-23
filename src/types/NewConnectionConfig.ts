@@ -3,7 +3,7 @@ import type { RuntimeSource } from "./RuntimeSource";
 
 export type NewConnectionConfig = { runtime: RuntimeSource, connectionName: string, connectionDescription: string, 
 /**
- * The Nerevar data directory the instance is created under. The
+ * The Lerevar data directory the instance is created under. The
  * instance's own directories are derived from this and the connection
  * name by `instance_setup::instance_paths`, on the backend, because
  * only it knows the platform's path separator.

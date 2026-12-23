@@ -113,7 +113,7 @@ export function RuntimeSourceField({
     value.kind === "githubRelease" ? normalizeRepo(value.repo) : null;
   const repoIsUsable = normalizedRepo !== null;
   // A repository the player has not trusted is refused by the backend, so the
-  // form must not let the create start: Nerevar downloads and runs executables
+  // form must not let the create start: Lerevar downloads and runs executables
   // from here, and only the player's own trust list may widen where from.
   const repoIsUntrusted =
     normalizedRepo !== null && !isRepoTrusted(trustedRepos, normalizedRepo);
@@ -199,7 +199,7 @@ export function RuntimeSourceField({
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                 <span>
                   {normalizedRepo} is not one of your trusted runtime sources.
-                  Nerevar will not download from it unless you add it under
+                  Lerevar will not download from it unless you add it under
                   Settings.
                 </span>
               </p>

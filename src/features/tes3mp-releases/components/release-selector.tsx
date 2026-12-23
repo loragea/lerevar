@@ -55,7 +55,7 @@ function UnsupportedBadge({ className }: { className?: string }) {
  * duplicating it here would be a second copy to keep in step.
  *
  * The recommended/unsupported badges only appear for the official
- * repository. They say which release *Nerevar* was validated against; a
+ * repository. They say which release *Lerevar* was validated against; a
  * fork's own releases are not ours to grade, and marking every one of them
  * "Unsupported" would be noise, not information.
  */

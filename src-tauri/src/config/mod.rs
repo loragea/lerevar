@@ -2,10 +2,10 @@
 //! "Architecture"): the plain config logic (load/persist,
 //! add/update instance, `build_instance_config`/`build_synced_instance_config`,
 //! ...) moved into
-//! `nerevar_core::config::nerevar_config`, re-exported below so every
+//! `lerevar_core::config::lerevar_config`, re-exported below so every
 //! existing `crate::config::x` path in untouched files keeps resolving.
 //!
-//! What stays here: `nerevar_config_file_path`, since only the app crate can
+//! What stays here: `lerevar_config_file_path`, since only the app crate can
 //! call `tauri::generate_context!()` to get the app identifier (core takes
 //! it as a plain `&str` parameter instead); and the dead/commented
 //! config-file-watcher block, left behind rather than dragged into core with
@@ -16,9 +16,9 @@
 // (`connection/instance_edit.rs`) moved into core in this same step (top-layer split,
 // step 7), so nothing in this crate reaches it through this path anymore — same reasoning
 // as the dropped `sync_paths`/`openmw_ini_importer` shims in `lib.rs`.
-pub use nerevar_core::config::nerevar_config::{
+pub use lerevar_core::config::lerevar_config::{
     add_instance, complete_onboarding, generate_default_global_openmw_config,
-    list_trusted_runtime_repos, load_or_create_nerevar_config, set_root_path, set_sync_port,
+    list_trusted_runtime_repos, load_or_create_lerevar_config, set_root_path, set_sync_port,
     trust_runtime_repo, untrust_runtime_repo, update_synced_instance,
     validate_global_openmw_config,
 };
@@ -27,9 +27,9 @@ pub use nerevar_core::config::nerevar_config::{
 /// `PathResolver::app_data_dir`). Resolves the app identifier via
 /// `tauri::generate_context!()` (only possible app-side) and delegates the
 /// actual path-building to core.
-pub fn nerevar_config_file_path() -> std::path::PathBuf {
+pub fn lerevar_config_file_path() -> std::path::PathBuf {
     let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
-    nerevar_core::config::nerevar_config_file_path(&context.config().identifier)
+    lerevar_core::config::lerevar_config_file_path(&context.config().identifier)
 }
 
 // DISABLED CONFIG WATCHER FOR NOW AS EVEN INTERNAL CHANGES TRIGGER IT AND WILL
@@ -48,7 +48,7 @@ pub fn nerevar_config_file_path() -> std::path::PathBuf {
 //             .state::<Mutex<AppState>>()
 //             .lock()
 //             .expect("config state poisoned")
-//             .nerevar_config_path
+//             .lerevar_config_path
 //             .clone();
 //
 //         let _ = tauri::async_runtime::spawn_blocking(move || {
@@ -62,13 +62,13 @@ pub fn nerevar_config_file_path() -> std::path::PathBuf {
 //                         return;
 //                     }
 //
-//                     let Ok(config) = nerevar_core::config::nerevar_config::load_or_create_nerevar_config_at(&watch_path) else {
+//                     let Ok(config) = lerevar_core::config::lerevar_config::load_or_create_lerevar_config_at(&watch_path) else {
 //                         return;
 //                     };
 //
 //                     let state = app.state::<Mutex<AppState>>();
 //                     if let Ok(mut app_state) = state.lock() {
-//                         app_state.nerevar_config = config.clone();
+//                         app_state.lerevar_config = config.clone();
 //                     }
 //
 //                     let _ = app.emit("on_config_change", config);

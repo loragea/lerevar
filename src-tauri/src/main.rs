@@ -3,5 +3,5 @@
 
 #[tokio::main]
 async fn main() {
-    nerevar_rs_lib::run();
+    lerevar_lib::run();
 }

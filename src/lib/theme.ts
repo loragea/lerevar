@@ -1,6 +1,6 @@
 export type Theme = "light" | "dark" | "system";
 
-const STORAGE_KEY = "nerevar-theme";
+const STORAGE_KEY = "lerevar-theme";
 
 export function getStoredTheme(): Theme {
   const stored = localStorage.getItem(STORAGE_KEY);

@@ -1,4 +1,4 @@
-import { NerevarHeader } from "@/components/custom/nerevar-header";
+import { LerevarHeader } from "@/components/custom/lerevar-header";
 import {
   CardContent,
   CardDescription,
@@ -22,7 +22,7 @@ const CHOICES: {
     icon: Play,
     title: "I'm joining a friend's server",
     description:
-      "Paste the address they gave you. Nerevar finds your Morrowind, downloads the server's mods, and keeps them up to date.",
+      "Paste the address they gave you. Lerevar finds your Morrowind, downloads the server's mods, and keeps them up to date.",
   },
   {
     id: "host",
@@ -36,7 +36,7 @@ const CHOICES: {
 /**
  * The first onboarding screen. Everything after it differs between the two
  * paths — the joining path asks for almost nothing, the hosting path is the
- * setup Nerevar has always had — so the choice is made before any of it.
+ * setup Lerevar has always had — so the choice is made before any of it.
  */
 export function OnboardingPathChoice({
   onChoose,
@@ -45,7 +45,7 @@ export function OnboardingPathChoice({
 }) {
   return (
     <div className="flex h-full w-full flex-col items-center justify-center px-4 py-10">
-      <NerevarHeader title="NEREVAR" subtitle="Setup" />
+      <LerevarHeader title="LEREVAR" subtitle="Setup" />
 
       <div className="mt-8 w-full max-w-lg">
         <OnboardingStepCard>
@@ -54,7 +54,7 @@ export function OnboardingPathChoice({
               How will you play?
             </CardTitle>
             <CardDescription className="font-serif text-base font-light tracking-[0.05em] leading-relaxed text-foreground/75">
-              You can do both later — this only decides what Nerevar sets up
+              You can do both later — this only decides what Lerevar sets up
               now.
             </CardDescription>
           </CardHeader>

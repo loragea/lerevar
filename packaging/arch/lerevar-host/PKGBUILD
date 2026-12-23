@@ -1,0 +1,63 @@
+# Maintainer: Victor Persson <persson.victor.42@gmail.com>
+#
+# The headless TES3MP host daemon and the command-line Lerevar client, built
+# from the release tarball of a tag on https://github.com/loragea/nerevar-rs.
+# Neither binary depends on Tauri, so this needs no Node toolchain — which is
+# the point on a server.
+#
+# Same contents as the .deb packaging/build-host-deb.sh produces: the two
+# binaries under /usr/bin, a systemd unit that ships disabled, /etc/lerevar
+# for the config, and the operator guide.
+#
+# Bumping this: change pkgver, then `updpkgsums`.
+
+pkgname=lerevar-host
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Headless TES3MP host daemon and command-line Lerevar client"
+arch=('x86_64')
+url="https://github.com/loragea/nerevar-rs"
+license=('GPL-3.0-only')
+depends=('glibc' 'gcc-libs')
+makedepends=('rust' 'cargo')
+backup=()
+install="$pkgname.install"
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+	cd "nerevar-rs-$pkgver/src-tauri"
+	cargo build --release --locked -p lerevar-host -p lerevar-cli
+}
+
+check() {
+	cd "nerevar-rs-$pkgver/src-tauri"
+	cargo test --release --locked -p lerevar-host -p lerevar-cli
+}
+
+package() {
+	cd "nerevar-rs-$pkgver"
+
+	install -Dm755 src-tauri/target/release/lerevar-host \
+		"$pkgdir/usr/bin/lerevar-host"
+	install -Dm755 src-tauri/target/release/lerevar-cli \
+		"$pkgdir/usr/bin/lerevar-cli"
+
+	# The checked-in unit is the from-source example and points at
+	# /usr/local/bin; the package owns /usr/bin. Same rewrite the .deb and
+	# the rpm spec do.
+	sed 's,/usr/local/bin/lerevar-host,/usr/bin/lerevar-host,g' \
+		packaging/systemd/lerevar-host.service \
+		>"$srcdir/lerevar-host.service"
+	install -Dm644 "$srcdir/lerevar-host.service" \
+		"$pkgdir/usr/lib/systemd/system/lerevar-host.service"
+
+	# The daemon looks here when no --config is given and no per-user config
+	# exists. It never creates the file, so the package ships the directory
+	# and nothing in it.
+	install -dm750 "$pkgdir/etc/lerevar"
+
+	install -Dm644 docs/headless-hosting.md \
+		"$pkgdir/usr/share/doc/$pkgname/headless-hosting.md"
+	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

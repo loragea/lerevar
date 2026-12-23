@@ -27,12 +27,8 @@ pub fn install_mo2_export_plugin(plugins_directory: Option<String>) -> Result<St
     }
 
     let destination = plugins_dir.join(MO2_PLUGIN_FILENAME);
-    std::fs::write(&destination, MO2_PLUGIN_SOURCE).map_err(|error| {
-        format!(
-            "Failed to write {}: {error}",
-            destination.to_string_lossy()
-        )
-    })?;
+    std::fs::write(&destination, MO2_PLUGIN_SOURCE)
+        .map_err(|error| format!("Failed to write {}: {error}", destination.to_string_lossy()))?;
 
     Ok(destination.to_string_lossy().into_owned())
 }

@@ -11,7 +11,7 @@ import {
 
 import { motion, useReducedMotion } from "motion/react";
 
-import { NerevarBackgroundShell } from "@/components/custom/nerevar-background-shell";
+import { LerevarBackgroundShell } from "@/components/custom/lerevar-background-shell";
 
 import { ThemeSwitcher } from "@/components/custom/theme-switcher";
 
@@ -156,7 +156,7 @@ function HeroSection() {
       )}
 
       <h1 className="font-display text-4xl font-bold tracking-[0.12em] text-gradient-gold md:text-5xl">
-        NEREVAR
+        LEREVAR
       </h1>
 
       <p className="mt-2 font-display text-xs tracking-[0.35em] text-foreground/70 uppercase">
@@ -171,7 +171,7 @@ function HeroSection() {
 function App() {
   return (
     <TooltipProvider>
-      <NerevarBackgroundShell>
+      <LerevarBackgroundShell>
         <header className="flex items-center justify-between border-b border-border/60 px-6 py-4">
           <div className="flex items-center gap-3">
             <div className="flex size-8 items-center justify-center rounded bg-primary font-display text-sm font-bold text-primary-foreground">
@@ -179,7 +179,7 @@ function App() {
             </div>
 
             <span className="font-display text-xs tracking-[0.3em] text-accent uppercase">
-              Nerevar
+              Lerevar
             </span>
           </div>
 
@@ -213,7 +213,7 @@ function App() {
             {INSTANCES.length} instances configured
           </p>
         </main>
-      </NerevarBackgroundShell>
+      </LerevarBackgroundShell>
     </TooltipProvider>
   );
 }

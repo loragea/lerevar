@@ -52,7 +52,7 @@ import type {
   LoadOrder,
   LoadOrderEntry,
   Mo2ModlistImportResult,
-  NerevarManifest,
+  LerevarManifest,
 } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -254,7 +254,7 @@ export function InstanceDataManager({
         kind: "hostManifest",
         detail: "Saving load order and hashing mod files…",
         task: (operationId) =>
-          invoke<NerevarManifest>("save_and_host_instance", {
+          invoke<LerevarManifest>("save_and_host_instance", {
             instanceId,
             loadOrder: normalized,
             operationId,

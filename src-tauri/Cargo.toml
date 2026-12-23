@@ -1,12 +1,12 @@
 [workspace]
-members = ["crates/nerevar-core", "crates/nerevar-cli", "crates/nerevar-host"]
+members = ["crates/lerevar-core", "crates/lerevar-cli", "crates/lerevar-host"]
 
 [workspace.package]
 version = "0.2.0"
 edition = "2021"
 
 [package]
-name = "nerevar"
+name = "lerevar"
 version.workspace = true
 description = "Morrowind Multiplayer without the mod-list headaches."
 authors = ["Victor Persson <persson.victor.42@gmail.com>"]
@@ -18,14 +18,14 @@ edition.workspace = true
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "nerevar_rs_lib"
+name = "lerevar_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-nerevar-core = { path = "crates/nerevar-core" }
+lerevar-core = { path = "crates/lerevar-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }

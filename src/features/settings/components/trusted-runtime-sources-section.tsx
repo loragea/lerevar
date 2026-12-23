@@ -11,7 +11,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 /**
- * The trusted runtime sources: which GitHub repositories Nerevar may download
+ * The trusted runtime sources: which GitHub repositories Lerevar may download
  * a TES3MP build from.
  *
  * A server tells its players which *version* to run and never which
@@ -68,7 +68,7 @@ export function TrustedRuntimeSourcesSection() {
         <ShieldCheck className="size-4 shrink-0 text-accent/70" />
       </div>
       <p className="font-serif text-sm leading-relaxed text-foreground/70">
-        The GitHub repositories Nerevar may download a TES3MP build from. A
+        The GitHub repositories Lerevar may download a TES3MP build from. A
         server can ask its players for a particular TES3MP version, but never
         for a repository: only this list decides where a build comes from.
       </p>
@@ -113,7 +113,7 @@ export function TrustedRuntimeSourcesSection() {
         <p className="flex items-start gap-2 font-serif text-sm leading-relaxed text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
-            Nerevar downloads and runs executables from a trusted source. Add a
+            Lerevar downloads and runs executables from a trusted source. Add a
             repository only if you trust whoever publishes its releases with
             your machine.
           </span>

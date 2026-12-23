@@ -43,7 +43,7 @@ export const newInstanceDefaultValues: NewInstanceFormValues = {
   instanceDescription: "",
   instanceRootPath: "",
   instanceDataDir: "",
-  serverHostName: "A Nerevar Server",
+  serverHostName: "A Lerevar Server",
   maxPlayers: 64,
   serverPort: 25565,
   password: "",

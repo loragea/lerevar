@@ -49,7 +49,7 @@ jobs:
       # frontend typecheck below reads them, so the Rust job runs first and
       # the frontend job re-runs the tests rather than sharing state.
       # --workspace is mandatory: src-tauri is both the workspace root and the
-      # `nerevar` package, so a bare command skips nerevar-core and the two
+      # `lerevar` package, so a bare command skips lerevar-core and the two
       # headless crates entirely.
       - run: cargo check --workspace
         working-directory: src-tauri

@@ -5,11 +5,10 @@ use tauri::{AppHandle, State};
 
 use crate::instance_data::{
     build_manifest, delete_package, find_instance_by_id, import_mo2_modlist_from_csv,
-    load_load_order, load_manifest, resolve_load_order, resolve_package_data_dir,
-    save_load_order, scan_and_merge_load_order, validate_manifest_against_disk,
-    write_ephemeral_openmw_cfg, BackgroundOperationPhase, LoadOrder,
-    ManifestValidationResult, Mo2ModlistImportResult, NerevarManifest, ProgressEmitter,
-    ResolvedOpenMwConfig,
+    load_load_order, load_manifest, resolve_load_order, resolve_package_data_dir, save_load_order,
+    scan_and_merge_load_order, validate_manifest_against_disk, write_ephemeral_openmw_cfg,
+    BackgroundOperationPhase, LerevarManifest, LoadOrder, ManifestValidationResult,
+    Mo2ModlistImportResult, ProgressEmitter, ResolvedOpenMwConfig,
 };
 use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use crate::reporter::{EventSink, TauriEventSink};
@@ -20,8 +19,10 @@ fn resolve_instance(
     state: &State<'_, Mutex<AppState>>,
     instance_id: &str,
 ) -> Result<crate::data::InstanceConfig, String> {
-    let guard = state.lock().map_err(|_| "App state lock poisoned".to_string())?;
-    find_instance_by_id(&guard.nerevar_config, instance_id)
+    let guard = state
+        .lock()
+        .map_err(|_| "App state lock poisoned".to_string())?;
+    find_instance_by_id(&guard.lerevar_config, instance_id)
         .ok_or_else(|| format!("Instance not found: {instance_id}"))
         .cloned()
 }
@@ -220,7 +221,7 @@ pub async fn write_instance_launch_cfg(
         if let Some(emitter) = progress.as_mut() {
             emitter.emit(
                 BackgroundOperationPhase::WritingLaunchCfg,
-                "Writing nerevar-launch.cfg",
+                "Writing lerevar-launch.cfg",
                 0,
                 1,
                 None,
@@ -238,7 +239,7 @@ pub async fn write_instance_launch_cfg(
 pub fn build_instance_manifest(
     state: State<'_, Mutex<AppState>>,
     instance_id: String,
-) -> Result<NerevarManifest, String> {
+) -> Result<LerevarManifest, String> {
     let (id, name, instance_root, data_dir) = resolve_instance_data_dir(&state, &instance_id)?;
     let load_order = load_load_order(&data_dir)?;
     let mut no_progress = None;
@@ -271,7 +272,7 @@ pub async fn save_and_host_instance(
     instance_id: String,
     load_order: LoadOrder,
     operation_id: Option<String>,
-) -> Result<NerevarManifest, String> {
+) -> Result<LerevarManifest, String> {
     let (id, name, instance_root, data_dir) = resolve_instance_data_dir(&state, &instance_id)?;
     let data_dir_for_host = data_dir.clone();
     let instance_root_for_host = instance_root.clone();
@@ -332,7 +333,7 @@ pub async fn set_hosting_instance(
     manifest_cache: State<'_, SharedHostingManifestCache>,
     instance_id: String,
     operation_id: Option<String>,
-) -> Result<NerevarManifest, String> {
+) -> Result<LerevarManifest, String> {
     let (id, name, instance_root, data_dir) = resolve_instance_data_dir(&state, &instance_id)?;
     let data_dir_for_host = data_dir.clone();
     let instance_root_for_host = instance_root.clone();

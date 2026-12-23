@@ -3,8 +3,8 @@ import { hostAddressSchema } from "@/features/instances/schemas/host-address-sch
 
 /**
  * `isSynced` selects what the host field means. On a synced instance it is the
- * address of the Nerevar sync host, validated against the same rules
- * `nerevar-core` resolves it with. On an owned instance it is the TES3MP
+ * address of the Lerevar sync host, validated against the same rules
+ * `lerevar-core` resolves it with. On an owned instance it is the TES3MP
  * server's advertised name, which is free text — spaces included — so it keeps
  * the lenient field it always had.
  */

@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 
 /**
- * The GitHub repositories Nerevar is allowed to download a TES3MP runtime
+ * The GitHub repositories Lerevar is allowed to download a TES3MP runtime
  * from: the built-in list plus whatever this player added under Settings.
  *
  * Read from the backend rather than from `config.trustedRuntimeRepos`,

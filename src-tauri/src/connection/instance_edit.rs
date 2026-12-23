@@ -6,18 +6,18 @@ use crate::data::{InstanceConnectionSettings, InstanceEditPayload};
 use crate::reporter::{EventSink, TauriEventSink};
 use crate::sync_host::SharedSyncHost;
 use crate::AppState;
-use nerevar_core::runtime::RuntimeHint;
+use lerevar_core::runtime::RuntimeHint;
 
 /// Command residue after the Tauri/core split (see AGENTS.md,
 /// "Architecture"): logic moved into
-/// `nerevar_core::connection::instance_edit`. This residue just unwraps
+/// `lerevar_core::connection::instance_edit`. This residue just unwraps
 /// Tauri's `State` into `state.inner()` and delegates.
 #[tauri::command]
 pub fn get_instance_connection_settings(
     state: State<'_, Mutex<AppState>>,
     instance_id: String,
 ) -> Result<InstanceConnectionSettings, String> {
-    nerevar_core::connection::instance_edit::get_instance_connection_settings(
+    lerevar_core::connection::instance_edit::get_instance_connection_settings(
         state.inner(),
         instance_id,
     )
@@ -32,7 +32,7 @@ pub fn update_instance(
     edit: InstanceEditPayload,
 ) -> Result<InstanceConnectionSettings, String> {
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
-    nerevar_core::connection::instance_edit::update_instance(state.inner(), sink, edit)
+    lerevar_core::connection::instance_edit::update_instance(state.inner(), sink, edit)
 }
 
 /// Same split again: the host operator's "suggest this runtime to players"
@@ -46,7 +46,7 @@ pub fn set_instance_runtime_hint(
     hint: Option<RuntimeHint>,
 ) -> Result<Option<RuntimeHint>, String> {
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
-    nerevar_core::connection::instance_edit::set_instance_runtime_hint(
+    lerevar_core::connection::instance_edit::set_instance_runtime_hint(
         state.inner(),
         sync_host.inner(),
         sink,

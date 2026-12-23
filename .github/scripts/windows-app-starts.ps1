@@ -1,11 +1,11 @@
-# Installs the freshly built Nerevar the way a player does, starts it, and fails unless
+# Installs the freshly built Lerevar the way a player does, starts it, and fails unless
 # its window comes up, draws something and is still answering 20 seconds later.
 param([string]$Screenshot = "app.png")
 $ErrorActionPreference = "Stop"
 
 $setup = Get-ChildItem "src-tauri/target/debug/bundle/nsis/*-setup.exe"
 Start-Process $setup.FullName -ArgumentList "/S" -Wait
-$exe = "$env:LOCALAPPDATA\Nerevar\nerevar.exe"
+$exe = "$env:LOCALAPPDATA\Lerevar\lerevar.exe"
 if (-not (Test-Path $exe)) {
     throw "The installer left no $exe"
 }
