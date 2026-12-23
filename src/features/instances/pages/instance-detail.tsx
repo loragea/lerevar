@@ -230,10 +230,8 @@ function ClientPlayControls({
       {versionBlocked ? (
         <>
           <p className="font-serif text-sm text-destructive">
-            {runtimeMismatch?.message}
-            {runtimeMismatch?.offersUpdate
-              ? " Update the runtime above before playing."
-              : null}
+            Your TES3MP is not the one this server runs. The box above says what
+            to do.
           </p>
           <Button
             variant="outline"
