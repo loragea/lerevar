@@ -343,7 +343,9 @@ Installers and binaries are produced under `src-tauri/target/release/bundle/` (e
 
 ## License
 
-Nerevar is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for the full text.
+Nerevar was created by [Kyle Austad](https://github.com/kyaustad/nerevar-rs). This is a modified version, developed separately since July 2026 from version 0.1.10 of the original. Its faults are not the original author's to answer for.
+
+Both are licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for the full text.
 
 TES3MP, OpenMW, and Morrowind are separate projects with their own licenses and terms. Nerevar integrates with them but is not affiliated with or endorsed by their respective authors or rights holders.
 

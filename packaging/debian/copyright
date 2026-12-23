@@ -1,9 +1,12 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: nerevar-rs
 Source: https://github.com/loragea/nerevar-rs
+Comment: A modified version, developed separately since July 2026, of Nerevar
+ 0.1.10 by Kyle Austad, https://github.com/kyaustad/nerevar-rs
 
 Files: *
-Copyright: Nerevar contributors
+Copyright: 2026 Kyle Austad
+           2026 Nerevar contributors
 License: GPL-3.0
 
 License: GPL-3.0
