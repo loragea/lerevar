@@ -146,6 +146,8 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   in its manifest or summary may start a program on a player's computer or
   name a path outside the instance. A web address from a host is shown in full
   and opens only when the player clicks it.
+- **Never write into a synced mod file.** It may be a hard link that another joined
+  server has too (`sync_client/shared_files.rs`). Put a new file in its place.
 - **Every instance has its own settings folder,** `<instance>/profile`, shared with
   no other instance and no OpenMW installed outside Lerevar
   (`process_manager/profile.rs`). On Windows two things cannot be told to use it:

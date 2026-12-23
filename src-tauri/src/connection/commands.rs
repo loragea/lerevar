@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, State};
@@ -18,10 +18,10 @@ use crate::process_manager::{
 };
 use crate::reporter::{emit_event, EventSink, TauriEventSink};
 use crate::sync_client::{
-    check_game_files_for_host, game_host, player_game_folder, refresh_instance_host,
-    resolve_reachable_address, run_instance_sync, sync_if_needed, touch_last_synced,
-    write_synced_client_connection, GameFilesProblem, ResolvedAddress, SyncCoordinator,
-    SyncOutcome,
+    check_game_files_for_host, game_host, other_joined_servers, player_game_folder,
+    refresh_instance_host, resolve_reachable_address, run_instance_sync, sync_if_needed,
+    touch_last_synced, write_synced_client_connection, GameFilesProblem, ResolvedAddress,
+    SyncCoordinator, SyncOutcome,
 };
 use crate::sync_host::commands::password_to_host;
 use crate::sync_host::{set_hosting_sync_password, SharedSyncHost};
@@ -203,7 +203,7 @@ pub async fn sync_instance_from_remote(
     coordinator: State<'_, Arc<SyncCoordinator>>,
     instance_id: String,
 ) -> Result<SyncOutcome, String> {
-    let (mut instance, trusted) = resolve_instance_and_trust(&state, &instance_id)?;
+    let (mut instance, trusted, other_servers) = resolve_instance_for_sync(&state, &instance_id)?;
 
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
     refresh_stored_host(&state, &*sink, &mut instance).await?;
@@ -213,6 +213,7 @@ pub async fn sync_instance_from_remote(
         &instance,
         &trusted,
         player_game_folder().as_deref(),
+        &other_servers,
     )
     .await?;
 
@@ -243,12 +244,20 @@ async fn refresh_stored_host(
     Ok(())
 }
 
-/// The instance a command was pointed at, plus the trust list that decides
-/// where its runtime may come from — both read under one lock.
-fn resolve_instance_and_trust(
+/// What a sync needs from the config, read under one lock: the instance, the
+/// trust list that decides where its runtime may come from, and the folders of
+/// the other servers it may share files with.
+fn resolve_instance_for_sync(
     state: &State<'_, Mutex<AppState>>,
     instance_id: &str,
-) -> Result<(crate::data::InstanceConfig, TrustedRuntimeRepos), String> {
+) -> Result<
+    (
+        crate::data::InstanceConfig,
+        TrustedRuntimeRepos,
+        Vec<PathBuf>,
+    ),
+    String,
+> {
     let guard = state
         .lock()
         .map_err(|_| "App state lock poisoned".to_string())?;
@@ -258,6 +267,7 @@ fn resolve_instance_and_trust(
     Ok((
         instance,
         TrustedRuntimeRepos::from_config(&guard.lerevar_config),
+        other_joined_servers(&guard.lerevar_config, instance_id),
     ))
 }
 
@@ -330,7 +340,7 @@ pub async fn launch_instance_client(
     instance_id: String,
     allow_runtime_mismatch: Option<bool>,
 ) -> Result<(), String> {
-    let (mut instance, trusted) = resolve_instance_and_trust(&state, &instance_id)?;
+    let (mut instance, trusted, other_servers) = resolve_instance_for_sync(&state, &instance_id)?;
 
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
 
@@ -343,6 +353,7 @@ pub async fn launch_instance_client(
             false,
             &trusted,
             player_game_folder().as_deref(),
+            &other_servers,
         )
         .await?;
 

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -24,6 +24,7 @@ use super::fetch::{fetch_full_manifest, fetch_manifest_summary};
 use super::game_files::{check_instance_game_files, instance_game_folder, GameFilesProblemEvent};
 use super::metadata::{apply_manifest_metadata, write_synced_client_connection};
 use super::progress::emit_sync_progress;
+use super::shared_files::take_from_other_servers;
 use super::sync_state::{instance_sync_status, load_sync_state, sync_is_complete};
 use super::types::{InstanceSyncStatus, SyncOutcome, SyncPhase, SyncProgressEvent};
 
@@ -33,8 +34,18 @@ pub async fn run_instance_sync(
     instance: &InstanceConfig,
     trusted: &TrustedRuntimeRepos,
     game_folder: Option<&Path>,
+    other_servers: &[PathBuf],
 ) -> Result<SyncOutcome, String> {
-    sync_if_needed(sink, coordinator, instance, false, trusted, game_folder).await
+    sync_if_needed(
+        sink,
+        coordinator,
+        instance,
+        false,
+        trusted,
+        game_folder,
+        other_servers,
+    )
+    .await
 }
 
 /// When `force` is true, re-downloads every file. Otherwise resumes using sync-state checksums.
@@ -49,6 +60,9 @@ pub async fn run_instance_sync(
 /// When the files in it are not the ones the host's list needs, the sync stops
 /// before it downloads anything and says so, as a `game-files-problem` event
 /// and in the outcome.
+///
+/// `other_servers` are the data folders to take files from that they already
+/// have (`other_joined_servers`). `force` takes none and downloads everything.
 pub async fn sync_if_needed(
     sink: Arc<dyn EventSink>,
     coordinator: Arc<SyncCoordinator>,
@@ -56,6 +70,7 @@ pub async fn sync_if_needed(
     force: bool,
     trusted: &TrustedRuntimeRepos,
     game_folder: Option<&Path>,
+    other_servers: &[PathBuf],
 ) -> Result<SyncOutcome, String> {
     let host = instance
         .remote_host
@@ -82,6 +97,7 @@ pub async fn sync_if_needed(
         force,
         trusted,
         instance_game_folder(game_folder, &data_dir).as_deref(),
+        other_servers,
     )
     .await;
 
@@ -106,6 +122,7 @@ async fn sync_if_needed_inner(
     force: bool,
     trusted: &TrustedRuntimeRepos,
     game_folder: Option<&Path>,
+    other_servers: &[PathBuf],
 ) -> Result<SyncOutcome, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled".to_string());
@@ -246,6 +263,32 @@ async fn sync_if_needed_inner(
     );
 
     persist_manifest(data_dir, &remote)?;
+
+    if !force && !other_servers.is_empty() {
+        emit_sync_progress(
+            &*sink,
+            instance_id,
+            SyncPhase::VerifyingExisting,
+            "Looking for files your other servers have",
+            0,
+            remote.total_download_bytes.max(1),
+            0,
+            0,
+            None,
+        );
+        let (others, data_dir, manifest, cancel) = (
+            other_servers.to_vec(),
+            data_dir.to_path_buf(),
+            remote.clone(),
+            cancel.clone(),
+        );
+        let taken = tokio::task::spawn_blocking(move || {
+            take_from_other_servers(&others, &data_dir, &manifest, &cancel)
+        })
+        .await
+        .map_err(|e| format!("Looking through the other servers failed: {e}"))?;
+        log::info!("{taken} files are shared with other servers");
+    }
 
     let download_result = download_manifest_files(
         sink.clone(),

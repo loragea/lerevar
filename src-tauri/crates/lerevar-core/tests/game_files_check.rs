@@ -145,6 +145,7 @@ impl Fixture {
             false,
             &TrustedRuntimeRepos::builtin_only(),
             Some(&self.game_folder()),
+            &[],
         )
         .await
         .unwrap();

@@ -7,6 +7,7 @@ pub mod host_address;
 pub mod metadata;
 pub mod progress;
 pub mod resolve;
+pub mod shared_files;
 pub mod sync;
 pub mod sync_state;
 pub mod types;
@@ -23,5 +24,6 @@ pub use metadata::{apply_manifest_metadata, write_synced_client_connection};
 pub use resolve::{
     refresh_instance_host, resolve_reachable_address, resolve_reachable_host, ResolvedAddress,
 };
+pub use shared_files::other_joined_servers;
 pub use sync::{check_instance_runtime, run_instance_sync, sync_if_needed, touch_last_synced};
 pub use types::*;

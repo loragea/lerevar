@@ -75,9 +75,9 @@ use lerevar_core::process_manager::{launch_tes3mp_client, ProcessManager, Proces
 use lerevar_core::reporter::{emit_event, EventSink};
 use lerevar_core::runtime::{self, RuntimeMismatch, TargetPlatform, TrustedRuntimeRepos};
 use lerevar_core::sync_client::{
-    check_game_files_for_host, check_instance_runtime, instance_game_folder, player_game_folder,
-    refresh_instance_host, sync_if_needed, touch_last_synced, write_synced_client_connection,
-    GameFilesProblem, GameFilesProblemEvent, SyncCoordinator,
+    check_game_files_for_host, check_instance_runtime, instance_game_folder, other_joined_servers,
+    player_game_folder, refresh_instance_host, sync_if_needed, touch_last_synced,
+    write_synced_client_connection, GameFilesProblem, GameFilesProblemEvent, SyncCoordinator,
 };
 
 use crate::cli::SyncArgs;
@@ -347,6 +347,7 @@ pub async fn run(args: SyncArgs) -> Result<i32, String> {
         args.force,
         &trusted,
         game_folder.as_deref(),
+        &other_joined_servers(&config, &instance.id),
     )
     .await?;
     print_event(
