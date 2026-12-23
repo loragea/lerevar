@@ -1,9 +1,10 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use reqwest::Client;
+use reqwest::{Client, Response};
 use sha2::{Digest, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt;
@@ -25,6 +26,8 @@ use super::types::SyncPhase;
 const MAX_CONCURRENT_DOWNLOADS: usize = 16;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const CANCELLED: &str = "Sync cancelled";
 
 fn sync_download_client() -> Result<Client, String> {
     Client::builder()
@@ -202,6 +205,65 @@ fn collect_download_jobs(
     Ok(jobs)
 }
 
+/// Waits for the network until the sync is cancelled. A host that has stopped
+/// answering must not hold a cancel up.
+async fn unless_cancelled<T>(
+    cancel: &AtomicBool,
+    network: impl Future<Output = T>,
+) -> Result<T, String> {
+    tokio::pin!(network);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.to_string());
+        }
+        tokio::select! {
+            result = &mut network => return Ok(result),
+            () = tokio::time::sleep(CANCEL_POLL_INTERVAL) => {}
+        }
+    }
+}
+
+/// Writes the body to `file` and checks it against the manifest.
+async fn receive_file(
+    response: &mut Response,
+    file: &mut File,
+    entry: &ManifestFileEntry,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let mut hasher = Sha256::new();
+    let mut downloaded = 0u64;
+
+    while let Some(chunk) = unless_cancelled(cancel, response.chunk())
+        .await?
+        .map_err(|e| format!("Failed to read {}: {e}", entry.path))?
+    {
+        hasher.update(&chunk);
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("Failed to write {}: {e}", entry.path))?;
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+    }
+
+    if downloaded != entry.size {
+        return Err(format!(
+            "Incomplete download for {} (expected {} bytes, got {downloaded})",
+            entry.path, entry.size
+        ));
+    }
+
+    let checksum = format!("sha256:{}", hex_encode(hasher.finalize()));
+    if checksum != entry.checksum {
+        return Err(format!(
+            "Checksum mismatch for {} (expected {}, got {checksum})",
+            entry.path, entry.checksum
+        ));
+    }
+    Ok(())
+}
+
+/// Downloads one file, and returns only when nothing it started still touches
+/// the disk. A write or a create left running would land in the file the next
+/// run downloads to the same place, after that run has checked it.
 async fn download_one_file(
     client: &Client,
     sync_password: Option<&str>,
@@ -209,19 +271,15 @@ async fn download_one_file(
     state: &SharedSyncState,
     cancel: &AtomicBool,
 ) -> Result<u64, String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Sync cancelled".to_string());
-    }
-
+    let entry = &job.file_entry;
     let mut request = client.get(&job.url).header("User-Agent", crate::USER_AGENT);
     if let Some(password) = sync_password.filter(|value| !value.is_empty()) {
         request = request.header(SYNC_PASSWORD_HEADER, password);
     }
 
-    let mut response = request
-        .send()
-        .await
-        .map_err(|e| format!("Failed to download {}: {e}", job.file_entry.path))?;
+    let mut response = unless_cancelled(cancel, request.send())
+        .await?
+        .map_err(|e| format!("Failed to download {}: {e}", entry.path))?;
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err("Sync password required or incorrect".to_string());
@@ -229,7 +287,9 @@ async fn download_one_file(
 
     if !response.status().is_success() {
         let status = response.status();
-        let body = response.text().await.unwrap_or_default();
+        let body = unless_cancelled(cancel, response.text())
+            .await?
+            .unwrap_or_default();
         let detail = if body.is_empty() {
             String::new()
         } else {
@@ -237,7 +297,7 @@ async fn download_one_file(
         };
         return Err(format!(
             "Failed to download {} (HTTP {status}){detail}",
-            job.file_entry.path,
+            entry.path,
         ));
     }
 
@@ -252,55 +312,24 @@ async fn download_one_file(
         .await
         .map_err(|e| format!("Failed to create {}: {e}", temp_path.display()))?;
 
-    let mut hasher = Sha256::new();
-    let mut downloaded = 0u64;
-
-    while let Some(chunk) = response
-        .chunk()
+    let received = receive_file(&mut response, &mut file, entry, cancel).await;
+    let flushed = file
+        .flush()
         .await
-        .map_err(|e| format!("Failed to read {}: {e}", job.file_entry.path))?
-    {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = fs::remove_file(&temp_path).await;
-            return Err("Sync cancelled".to_string());
-        }
-
-        hasher.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Failed to write {}: {e}", temp_path.display()))?;
-        downloaded = downloaded.saturating_add(chunk.len() as u64);
-    }
-
-    file.flush()
-        .await
-        .map_err(|e| format!("Failed to flush {}: {e}", temp_path.display()))?;
+        .map_err(|e| format!("Failed to flush {}: {e}", temp_path.display()));
     drop(file);
-
-    if downloaded != job.file_entry.size {
+    if let Err(err) = received.and(flushed) {
         let _ = fs::remove_file(&temp_path).await;
-        return Err(format!(
-            "Incomplete download for {} (expected {} bytes, got {})",
-            job.file_entry.path, job.file_entry.size, downloaded
-        ));
-    }
-
-    let checksum = format!("sha256:{}", hex_encode(hasher.finalize()));
-    if checksum != job.file_entry.checksum {
-        let _ = fs::remove_file(&temp_path).await;
-        return Err(format!(
-            "Checksum mismatch for {} (expected {}, got {})",
-            job.file_entry.path, job.file_entry.checksum, checksum
-        ));
+        return Err(err);
     }
 
     fs::rename(&temp_path, &job.dest)
         .await
         .map_err(|e| format!("Failed to finalize {}: {e}", job.dest.to_string_lossy()))?;
 
-    state.mark_verified(&job.package_id, &job.file_entry, &checksum)?;
+    state.mark_verified(&job.package_id, entry, &entry.checksum)?;
 
-    Ok(downloaded)
+    Ok(entry.size)
 }
 
 pub async fn download_manifest_files(
@@ -441,32 +470,14 @@ pub async fn download_manifest_files(
         );
     }
 
+    // Every worker is waited for, also after a cancel or an error, so that
+    // nothing of this run is still at work when the next one starts.
     let mut first_error: Option<String> = None;
-
     while let Some(result) = workers.join_next().await {
-        match result {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) if err == "Sync cancelled" => {
-                workers.abort_all();
-                let _ = state.flush();
-                return Ok(DownloadOutcome::Cancelled {
-                    bytes_done: bytes_done.load(Ordering::Relaxed),
-                    bytes_total,
-                });
-            }
-            Ok(Err(err)) => {
-                if first_error.is_none() {
-                    cancel.store(true, Ordering::Relaxed);
-                    first_error = Some(err);
-                }
-                workers.abort_all();
-            }
-            Err(err) => {
-                if first_error.is_none() {
-                    cancel.store(true, Ordering::Relaxed);
-                    first_error = Some(format!("Download worker failed: {err}"));
-                }
-                workers.abort_all();
+        let result = result.unwrap_or_else(|err| Err(format!("Download worker failed: {err}")));
+        if let Err(err) = result {
+            if !cancel.swap(true, Ordering::Relaxed) {
+                first_error = Some(err);
             }
         }
     }
@@ -527,7 +538,7 @@ fn spawn_download_worker(
     workers.spawn(async move {
         loop {
             if cancel.load(Ordering::Relaxed) {
-                return Err("Sync cancelled".to_string());
+                return Err(CANCELLED.to_string());
             }
 
             let Some(job) = queue.pop() else {
