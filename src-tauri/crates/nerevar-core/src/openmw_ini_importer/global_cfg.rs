@@ -910,25 +910,38 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn files_that_cannot_be_read_are_neither_lost_nor_in_the_way_for_good() {
-        let (paths, cfg, settings) = player_and_instance("unreadable");
+    fn settings_that_are_not_text_stop_a_launch_only_until_they_are_repaired() {
+        let (paths, cfg, settings) = player_and_instance("not-text");
         let not_utf8 = b"[General]\nname = \xf6\n";
         fs::write(&paths.settings_active, not_utf8).unwrap();
         assert!(begin_launch_at(paths.clone(), &cfg, Some(&settings)).is_err());
         assert_eq!(text(&paths.active), PLAYERS_CFG);
         assert_eq!(fs::read(&paths.settings_active).unwrap(), not_utf8);
-        fs::write(&paths.settings_active, PLAYERS_SETTINGS).unwrap();
-        launch_and_die(&paths, &cfg, &settings);
 
-        // A folder stands in for a file that is there and cannot be read just now.
-        let composed = text(&paths.active);
-        fs::remove_file(&paths.active).unwrap();
-        fs::create_dir(&paths.active).unwrap();
-        assert!(restore_interrupted_launch_at(&paths).is_err());
-        fs::remove_dir(&paths.active).unwrap();
-        fs::write(&paths.active, composed).unwrap();
-        restore_interrupted_launch_at(&paths).unwrap();
+        fs::write(&paths.settings_active, PLAYERS_SETTINGS).unwrap();
+        let session = begin_launch_at(paths.clone(), &cfg, Some(&settings)).unwrap();
+        restore_global_openmw_launch(session).unwrap();
         assert_the_players_own(&paths);
+
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_that_cannot_be_read_just_now_is_not_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let (paths, cfg, settings) = player_and_instance("unreadable");
+        launch_and_die(&paths, &cfg, &settings);
+        fs::write(&paths.active, "content=Changed since.esp\n").unwrap();
+        let readable = |mode| fs::set_permissions(&paths.active, fs::Permissions::from_mode(mode));
+
+        readable(0o000).unwrap();
+        assert!(restore_interrupted_launch_at(&paths).is_err());
+        readable(0o644).unwrap();
+        assert_eq!(text(&paths.active), "content=Changed since.esp\n");
+        restore_interrupted_launch_at(&paths).unwrap();
+        assert_eq!(text(&paths.active), "content=Changed since.esp\n");
+        assert_eq!(text(&paths.earlier), PLAYERS_CFG);
 
         let _ = fs::remove_dir_all(&paths.dir);
     }
