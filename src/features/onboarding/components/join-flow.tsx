@@ -749,13 +749,12 @@ function JoinConnectStep({
                 >
                   {suggestion
                     ? suggestion.notice
-                    : "This server does not say which TES3MP build it runs. Pick the release to install."}
+                    : summary?.tes3mpDownloadPage
+                      ? "This server suggests no release of TES3MP. Its owner links to a page instead."
+                      : "This server suggests no release of TES3MP. Pick the one to install."}
                 </p>
                 {summary?.tes3mpDownloadPage ? (
-                  <DownloadPageLink
-                    page={summary.tes3mpDownloadPage}
-                    besidePicker
-                  />
+                  <DownloadPageLink page={summary.tes3mpDownloadPage} />
                 ) : null}
                 <RuntimeSourceField
                   value={runtime}

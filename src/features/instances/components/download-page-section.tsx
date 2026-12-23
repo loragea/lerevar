@@ -54,9 +54,7 @@ export function DownloadPageSection({
           type="button"
           variant="outline"
           className="h-10 flex-1 font-display tracking-[0.15em] uppercase"
-          disabled={
-            saving || draft.trim().length === 0 || draft.trim() === stored
-          }
+          disabled={saving || draft.trim().length === 0}
           onClick={() => void write(draft, "Download page saved")}
         >
           {saving ? (

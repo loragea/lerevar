@@ -111,7 +111,7 @@ fn an_owner_sets_changes_and_removes_the_page() {
     assert!(refused.contains("follows its host"), "{refused}");
 }
 
-/// A config written by hand can hold anything. What is unusable is not told to
+/// A config written by hand can name something unusable. It is not told to
 /// players, and does not take the rest with it.
 #[test]
 fn unusable_advice_in_a_config_is_left_out() {

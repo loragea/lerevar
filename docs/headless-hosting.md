@@ -318,7 +318,8 @@ Lerevar has not checked it, and open it in their browser themselves. Lerevar
 downloads nothing from it. Players see no link when you set none.
 
 The address has to start with `https://`, may hold no user name or password,
-and can be at most 300 characters long. `--check` prints it, or says why it is ignored:
+and can be at most 300 characters long. The daemon reads it when it starts, so
+restart it after a change. `--check` prints it, or says why it is ignored:
 
 ```
   download page:  points players to https://github.com/owner/name/releases

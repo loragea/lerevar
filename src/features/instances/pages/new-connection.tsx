@@ -137,6 +137,13 @@ export function NewConnectionPage() {
     return { summary, problem };
   };
 
+  /** Another address is another server: what the last one said is not its. */
+  const forgetHost = () => {
+    setPreview(null);
+    setHostSuggestion(null);
+    setGameFilesProblem(null);
+  };
+
   const testConnection = async () => {
     const values = form.getValues();
     const parsed = newConnectionSchema.safeParse(values);
@@ -274,10 +281,7 @@ export function NewConnectionPage() {
                       </p>
                     ) : null}
                     {preview?.tes3mpDownloadPage ? (
-                      <DownloadPageLink
-                        page={preview.tes3mpDownloadPage}
-                        besidePicker
-                      />
+                      <DownloadPageLink page={preview.tes3mpDownloadPage} />
                     ) : null}
                     {fieldState.error ? (
                       <FieldError errors={[fieldState.error]} />
@@ -323,7 +327,7 @@ export function NewConnectionPage() {
                 <Input
                   id="remoteHost"
                   disabled={busy}
-                  {...form.register("remoteHost")}
+                  {...form.register("remoteHost", { onChange: forgetHost })}
                 />
                 <p className="font-serif text-sm text-foreground/60">
                   {HOST_ADDRESS_HELP}
@@ -340,7 +344,10 @@ export function NewConnectionPage() {
                   id="remoteSyncPort"
                   type="number"
                   disabled={busy}
-                  {...form.register("remoteSyncPort", { valueAsNumber: true })}
+                  {...form.register("remoteSyncPort", {
+                    valueAsNumber: true,
+                    onChange: forgetHost,
+                  })}
                 />
                 {form.formState.errors.remoteSyncPort ? (
                   <FieldError errors={[form.formState.errors.remoteSyncPort]} />

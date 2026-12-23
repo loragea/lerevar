@@ -279,18 +279,6 @@ pub fn mismatch_action(
     }
 }
 
-/// The mismatch in words, with the page the host's owner links to when there is
-/// one: a terminal has no button to put it behind.
-pub fn mismatch_text(mismatch: &RuntimeMismatch) -> String {
-    match &mismatch.download_page {
-        Some(page) => format!(
-            "{} The owner's page, which Lerevar has not checked: {page}",
-            mismatch.message
-        ),
-        None => mismatch.message.clone(),
-    }
-}
-
 #[cfg(unix)]
 async fn wait_for_shutdown_signal() {
     use tokio::signal::unix::{signal, SignalKind};
@@ -404,10 +392,10 @@ pub async fn run(args: SyncArgs) -> Result<i32, String> {
             } else {
                 ""
             };
-            eprintln!("lerevar-cli sync: {}{remedy}", mismatch_text(mismatch));
+            eprintln!("lerevar-cli sync: {}{remedy}", mismatch.message);
             return Ok(1);
         }
-        log::warn!("{}", mismatch_text(mismatch));
+        log::warn!("{}", mismatch.message);
     }
 
     // What `launch_instance_client` does for a remote instance once the sync
