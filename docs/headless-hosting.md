@@ -799,7 +799,21 @@ mw.example.org {
 ```
 
 Caddy needs no body-size directive unless you add one; if you do, give
-`request_body max_size` room for your largest package.
+`request_body max_size` room for your largest package. If you turn on its access
+log, leave the password out of it, since Caddy logs the request headers:
+
+```caddy
+    log {
+        output file /var/log/caddy/lerevar.log
+        format filter {
+            wrap json
+            fields {
+                request>headers>X-Lerevar-Sync-Password delete
+            }
+        }
+    }
+```
+
 Only the *sync* traffic goes through the proxy. TES3MP itself is UDP straight to
 the game port, so that port stays open on the host and the game connection is
 made to the proxy's hostname, not its URL — Lerevar derives that for you when
