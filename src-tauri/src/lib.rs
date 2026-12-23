@@ -375,6 +375,11 @@ pub fn run() {
             app.manage(manifest_cache.clone());
             app.manage(Arc::new(SyncCoordinator::new()));
             app.manage(Arc::new(ProcessManager::new()));
+            if let Err(err) =
+                nerevar_core::openmw_ini_importer::restore_interrupted_openmw_launch()
+            {
+                log::error!("Could not put back the OpenMW config of the last session: {err}");
+            }
 
             let server_ctx = nerevar_server::state::ServerContext::new(sync_host, manifest_cache);
             let startup_config = app

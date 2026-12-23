@@ -48,14 +48,27 @@ impl ProcessManager {
         Ok(())
     }
 
+    /// Puts the player's own OpenMW files back, once the client is gone.
     pub fn restore_global_openmw_session_if_any(&self) {
+        self.restore_global_openmw_session(true);
+    }
+
+    /// The same when Nerevar itself is about to go, whether the client is gone or not.
+    pub fn restore_global_openmw_session_on_exit(&self) {
+        let client = self.running_instance_for_role(ProcessRole::Client);
+        self.restore_global_openmw_session(!matches!(client, Ok(Some(_))));
+    }
+
+    fn restore_global_openmw_session(&self, client_is_gone: bool) {
         let session = self
             .global_openmw_session
             .lock()
             .ok()
             .and_then(|mut guard| guard.take());
         if let Some(session) = session {
-            if let Err(err) = crate::openmw_ini_importer::restore_global_openmw_launch(session) {
+            if let Err(err) =
+                crate::openmw_ini_importer::restore_global_openmw_launch(session, client_is_gone)
+            {
                 log::error!(
                     "Failed to restore global OpenMW config after TES3MP launch: {err}"
                 );

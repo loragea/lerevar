@@ -9,7 +9,7 @@ mod settings_merge;
 pub use global_cfg::{
     begin_global_openmw_launch, read_first_global_data_path, read_nerevar_base_data_path,
     resolve_global_openmw_cfg_path, resolve_openmw_global_paths, restore_global_openmw_launch,
-    setup_nerevar_openmw_scaffold, validate_nerevar_openmw_scaffold, GlobalOpenMwLaunchSession,
+    restore_interrupted_openmw_launch, setup_nerevar_openmw_scaffold, validate_nerevar_openmw_scaffold, GlobalOpenMwLaunchSession,
     OpenMwGlobalPaths, OPENMW_BACKUP_CFG, OPENMW_NEREVAR_CFG,
 };
 pub use content_files::{
