@@ -211,9 +211,8 @@ function JoinMorrowindStep({ onNext }: { onNext: () => void }) {
           Your Morrowind
         </CardTitle>
         <CardDescription className="font-serif text-base font-light tracking-[0.05em] leading-relaxed text-foreground/75">
-          Lerevar needs the game you already own. Your own OpenMW setup stays
-          untouched — Lerevar keeps its own copy of the configuration and puts
-          yours back after you play.
+          Lerevar needs the game you already own. It only reads it, and every
+          server you join gets settings of its own.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 px-6 py-5">
@@ -428,7 +427,7 @@ const JOIN_GUIDE_POINTS = [
   {
     icon: ShieldCheck,
     title: "Your own game is left alone",
-    body: "Your Morrowind and your OpenMW configuration are never modified — Lerevar puts its own configuration in place while you play and restores yours afterwards.",
+    body: "Your Morrowind is never modified, and every server has its own settings. An OpenMW or TES3MP you installed yourself keeps yours.",
   },
 ];
 

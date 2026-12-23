@@ -182,19 +182,15 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
           Locate Morrowind Installation
         </CardTitle>
         <CardDescription className="font-serif text-base font-light tracking-[0.05em] leading-relaxed text-foreground/75">
-          Lerevar keeps your personal{" "}
+          From your copy of the game Lerevar makes{" "}
+          <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
+            openmw.lerevar.cfg
+          </code>
+          , the base config used when launching TES3MP through Lerevar. An{" "}
           <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
             openmw.cfg
           </code>{" "}
-          untouched. We back it up to{" "}
-          <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
-            openmw.backup.cfg
-          </code>{" "}
-          and create{" "}
-          <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
-            openmw.lerevar.cfg
-          </code>{" "}
-          as the base config used when launching TES3MP through Lerevar. A{" "}
+          of your own stays as it is. A{" "}
           <code className="font-mono text-sm text-accent bg-secondary/70 p-1 whitespace-nowrap">
             Morrowind.ini
           </code>{" "}
@@ -217,8 +213,7 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
                 />
               </motion.div>
               <p className="text-sm text-accent max-w-xs text-center">
-                Lerevar OpenMW scaffold is ready. Your existing global config was preserved in{" "}
-                <code className="font-mono text-xs">openmw.backup.cfg</code> if one existed.
+                Lerevar OpenMW scaffold is ready.
               </p>
             </div>
           </div>

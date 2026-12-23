@@ -166,7 +166,7 @@ export function ProcessStatusProvider({
 
     const unlistenCloseHeld = listen("close-held", () => {
       toast.info(
-        "TES3MP is still running. Lerevar puts your own Morrowind settings back when you leave the game, so it stays open until then. You can minimize it. If the game hangs, stop it from the server's page.",
+        "TES3MP is still running. Lerevar puts your settings in order when you leave the game, so it stays open until then. You can minimize it. If the game hangs, stop it from the server's page.",
         { id: "close-held", duration: 10_000 },
       );
     });
