@@ -800,12 +800,15 @@ mw.example.org {
 ```
 
 Caddy needs no body-size directive unless you add one; if you do, give
-`request_body max_size` room for your largest package. If you turn on its access
-log, leave the password out of it, since Caddy logs the request headers:
+`request_body max_size` room for your largest package.
+
+Caddy writes the request headers to its log, the password among them, whenever the
+daemon does not answer, and for every request if you turn on the access log. This, at
+the top of the Caddyfile, leaves it out of both:
 
 ```caddy
+{
     log {
-        output file /var/log/caddy/lerevar.log
         format filter {
             wrap json
             fields {
@@ -813,7 +816,11 @@ log, leave the password out of it, since Caddy logs the request headers:
             }
         }
     }
+}
 ```
+
+For an access log, add a plain `log` to the site. One with settings of its own needs
+the same `format`.
 
 Only the *sync* traffic goes through the proxy. TES3MP itself is UDP straight to
 the game port, so that port stays open on the host and the game connection is
