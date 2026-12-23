@@ -204,6 +204,8 @@ pub fn launch_tes3mp_client(
         }
     };
 
+    manager.client_started(child.id());
+
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 

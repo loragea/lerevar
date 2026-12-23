@@ -502,7 +502,7 @@ pub fn run() {
                     let _ = app_handle.emit("close-held", ());
                 }
                 RunEvent::Exit | RunEvent::ExitRequested { .. } => {
-                    manager.restore_global_openmw_session_on_exit();
+                    manager.restore_global_openmw_session_if_any();
                 }
                 _ => {}
             }

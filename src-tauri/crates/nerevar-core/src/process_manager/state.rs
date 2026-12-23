@@ -48,15 +48,28 @@ impl ProcessManager {
         Ok(())
     }
 
-    /// Puts the player's own OpenMW files back, once the client is gone.
-    pub fn restore_global_openmw_session_if_any(&self) {
-        self.restore_global_openmw_session(true);
+    /// Puts the client on record with the stored session, for a Nerevar that comes after this
+    /// one while the client still runs.
+    pub fn client_started(&self, pid: u32) {
+        let Ok(mut guard) = self.global_openmw_session.lock() else {
+            return;
+        };
+        if let Some(Err(err)) = guard.as_mut().map(|session| session.game_started(pid)) {
+            log::error!("Could not put the TES3MP client on record: {err}");
+        }
     }
 
-    /// The same when Nerevar itself has to go first. A session that is still stored is one
-    /// whose client has not been seen to end.
-    pub fn restore_global_openmw_session_on_exit(&self) {
-        self.restore_global_openmw_session(false);
+    /// Puts the player's own OpenMW files back, unless the client still runs. They then stay
+    /// on record for the next start of Nerevar.
+    pub fn restore_global_openmw_session_if_any(&self) {
+        restore_openmw_session(self.take_global_openmw_session());
+    }
+
+    fn take_global_openmw_session(&self) -> Option<GlobalOpenMwLaunchSession> {
+        self.global_openmw_session
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
     }
 
     /// Whether the player's OpenMW files are swapped for an instance's: from just before the
@@ -65,23 +78,6 @@ impl ProcessManager {
         self.global_openmw_session
             .lock()
             .is_ok_and(|guard| guard.is_some())
-    }
-
-    fn restore_global_openmw_session(&self, client_is_gone: bool) {
-        let session = self
-            .global_openmw_session
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take());
-        if let Some(session) = session {
-            if let Err(err) =
-                crate::openmw_ini_importer::restore_global_openmw_launch(session, client_is_gone)
-            {
-                log::error!(
-                    "Failed to restore global OpenMW config after TES3MP launch: {err}"
-                );
-            }
-        }
     }
 
     pub fn key(instance_id: &str, role: ProcessRole) -> String {
@@ -152,7 +148,7 @@ impl ProcessManager {
             .map_err(|_| "Process manager lock poisoned".to_string())?;
 
         if let Some(existing) = guard.remove(&key) {
-            stop_child_in_background(existing.child, None);
+            stop_child_in_background(existing.child, None, None);
         }
 
         guard.insert(
@@ -187,11 +183,13 @@ impl ProcessManager {
 
         let instance_id = instance_id.to_string();
         let role_str = role.as_str().to_string();
-        if role == ProcessRole::Client {
-            self.restore_global_openmw_session_if_any();
-        }
+        let session = match role {
+            ProcessRole::Client => self.take_global_openmw_session(),
+            ProcessRole::Server => None,
+        };
         stop_child_in_background(
             child_arc,
+            session,
             sink.map(|sink| (sink, instance_id, role_str)),
         );
         Ok(true)
@@ -225,11 +223,11 @@ impl ProcessManager {
             return Ok(false);
         };
 
+        let exit_code = kill_and_reap(&child_arc);
         if role == ProcessRole::Client {
             self.restore_global_openmw_session_if_any();
         }
-
-        let Some(exit_code) = kill_and_reap(&child_arc) else {
+        let Some(exit_code) = exit_code else {
             // Already gone (raced with natural exit); the exit watcher
             // emitted its own process-status, nothing more to report.
             return Ok(true);
@@ -352,6 +350,15 @@ impl ProcessManager {
     }
 }
 
+fn restore_openmw_session(session: Option<GlobalOpenMwLaunchSession>) {
+    let Some(session) = session else {
+        return;
+    };
+    if let Err(err) = crate::openmw_ini_importer::restore_global_openmw_launch(session) {
+        log::error!("Failed to restore global OpenMW config after TES3MP launch: {err}");
+    }
+}
+
 /// Best-effort SIGKILL to the whole process group `pid` leads (spawn.rs sets
 /// `process_group(0)` on every TES3MP child, so `pid` is also its pgid).
 /// Reaches the real ELF binary a wrapper script (tes3mp/tes3mp-server) ran
@@ -408,12 +415,16 @@ fn kill_and_reap(child_arc: &Arc<Mutex<Option<Child>>>) -> Option<Option<i32>> {
 
 /// Kill and reap a child on a background thread so Tauri commands never block on `wait()`.
 /// Only this path (or the watch thread after natural exit) may call `wait()`.
+/// The player's files go back after it, as the game may write them until it is gone.
 fn stop_child_in_background(
     child_arc: Arc<Mutex<Option<Child>>>,
+    session: Option<GlobalOpenMwLaunchSession>,
     status_emit: Option<(Arc<dyn EventSink>, String, String)>,
 ) {
     thread::spawn(move || {
-        let Some(exit_code) = kill_and_reap(&child_arc) else {
+        let exit_code = kill_and_reap(&child_arc);
+        restore_openmw_session(session);
+        let Some(exit_code) = exit_code else {
             return;
         };
 
