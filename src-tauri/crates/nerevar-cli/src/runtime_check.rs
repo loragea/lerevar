@@ -77,6 +77,23 @@ mod tests {
         fs::write(dir.join("tes3mp.x86_64"), b"stub").unwrap();
     }
 
+    /// [`run`], again for as long as the fake wrapper is "busy". That is an artefact of
+    /// tests that write a script and start it while a sibling test forks; see
+    /// `probe_until_not_busy` in nerevar-core's `runtime::health`.
+    #[cfg(unix)]
+    fn run_until_not_busy(dir: &Path) -> (i32, String) {
+        for _ in 0..50 {
+            let mut out = Vec::new();
+            let code = run(dir, &mut out);
+            let text = String::from_utf8(out).unwrap();
+            if !text.contains("Text file busy") {
+                return (code, text);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the fake wrapper at {} stayed busy", dir.display());
+    }
+
     /// A directory that is not a runtime at all is "nothing to check", not a
     /// failure: exiting non-zero there would make the command useless in a
     /// script that runs it opportunistically.
@@ -94,9 +111,8 @@ mod tests {
     fn a_healthy_runtime_exits_zero_and_prints_its_version() {
         let dir = scratch("healthy");
         fake_runtime(&dir.0, "#!/bin/sh\necho 'OpenMW version 0.47.0'\n");
-        let mut out = Vec::new();
-        assert_eq!(run(&dir.0, &mut out), 0);
-        let text = String::from_utf8(out).unwrap();
+        let (code, text) = run_until_not_busy(&dir.0);
+        assert_eq!(code, 0);
         assert!(text.contains("check passed"), "{text}");
         assert!(text.contains("0.47.0"), "{text}");
     }
@@ -109,9 +125,8 @@ mod tests {
             &dir.0,
             "#!/bin/sh\necho '\tlibopenal.so.1 => not found' >&2\nexit 127\n",
         );
-        let mut out = Vec::new();
-        assert_eq!(run(&dir.0, &mut out), 1);
-        let text = String::from_utf8(out).unwrap();
+        let (code, text) = run_until_not_busy(&dir.0);
+        assert_eq!(code, 1);
         assert!(text.contains("TES3MP cannot start"), "{text}");
         assert!(text.contains("libopenal.so.1"), "{text}");
         assert!(text.contains("libopenal1"), "{text}");

@@ -66,7 +66,7 @@ use nerevar_core::runtime::{
 };
 use std::sync::{Arc, Mutex};
 use tauri::State;
-use tauri::{Manager, RunEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tokio::sync::watch;
 
 #[tauri::command]
@@ -375,6 +375,11 @@ pub fn run() {
             app.manage(manifest_cache.clone());
             app.manage(Arc::new(SyncCoordinator::new()));
             app.manage(Arc::new(ProcessManager::new()));
+            if let Err(err) =
+                nerevar_core::openmw_ini_importer::restore_interrupted_openmw_launch()
+            {
+                log::error!("Could not put back the OpenMW config of the last session: {err}");
+            }
 
             let server_ctx = nerevar_server::state::ServerContext::new(sync_host, manifest_cache);
             let startup_config = app
@@ -478,10 +483,28 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app_handle, event| {
-            if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
-                if let Some(manager) = app_handle.try_state::<Arc<ProcessManager>>() {
+            let Some(manager) = app_handle.try_state::<Arc<ProcessManager>>() else {
+                return;
+            };
+            match event {
+                RunEvent::WindowEvent {
+                    label,
+                    event: WindowEvent::CloseRequested { api, .. },
+                    ..
+                } if manager.has_global_openmw_session() => {
+                    // The game writes its settings when it quits, and someone has to
+                    // put the player's own back after that.
+                    api.prevent_close();
+                    if let Some(window) = app_handle.get_webview_window(&label) {
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                    }
+                    let _ = app_handle.emit("close-held", ());
+                }
+                RunEvent::Exit | RunEvent::ExitRequested { .. } => {
                     manager.restore_global_openmw_session_if_any();
                 }
+                _ => {}
             }
         });
 }
