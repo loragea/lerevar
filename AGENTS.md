@@ -19,8 +19,9 @@ Tauri 2 application, three parts:
     `sync_auth.rs`), co-admin identity for the headless host (`admin/`: the
     `admins.json` token store and the role→capability table behind the
     server's `/admin` routes), the co-admin's side of those routes
-    (`admin_client/`: the HTTP client, and the load-order edits a co-admin
-    makes), the embedded HTTP server (`lerevar_server/`),
+    (`admin_client/`: the HTTP client, `server.rs` for what a co-admin sees and
+    changes, `saved_hosts.rs` for the tokens the app remembers — which never go
+    to the web view, a log or an event — and `upload.rs`), the embedded HTTP server (`lerevar_server/`),
     process management (`process_manager/`), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
     build comes from — a release of any GitHub repository over the releases
@@ -45,7 +46,8 @@ Tauri 2 application, three parts:
   - `lerevar` (package root, `src-tauri/`) — the Tauri shell: command
     handlers, app/window wiring, GUI-only glue that must stay off of core
     (`file_actions.rs` for native file dialogs, `mo2_plugin.rs`,
-    `app_update.rs` for self-update, `TauriEventSink`).
+    `app_update.rs` for self-update, `co_admin.rs` for the co-admin page in
+    `src/features/co-admin/`, `TauriEventSink`).
   - `crates/lerevar-host` (`lerevar-host`) — headless daemon: hosts one owned
     instance (manifest rebuild, sync server, TES3MP dedicated server) with no
     GUI, for dedicated Linux servers. Depends on `lerevar-core` plus

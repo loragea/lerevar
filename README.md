@@ -130,6 +130,21 @@ example systemd unit ships in
 Setting up an instance by hand (layout, config file, load order, mod updates,
 ports) is covered in **[docs/headless-hosting.md](docs/headless-hosting.md)**.
 
+### Co-admins
+
+The owner of such a server can let others change its mods. Each of them gets a
+token, and does the rest in the app:
+
+1. Open the server under **Synced instances** and follow **Change the server's mods** at the bottom of its page. Someone who has not joined finds **Change its mods from here** under the list of synced instances, and types the server's address.
+2. Look at the address the token will be sent to, and paste the token. Lerevar remembers it on this computer.
+3. Upload mod archives, turn packages and plugins on and off, move them, or remove them. All of this waits on the host, and players notice nothing yet. The page lists what would change.
+4. **Apply for all players**, or throw the changes away. Players get the new mods at their next sync.
+5. **Restart the game server** when the players are ready for it, since it throws everyone out. Until then it runs with the old mod list.
+
+Several co-admins can work at the same time. The page also sets the link to where
+the server's TES3MP can be downloaded. How to make a token, and how to do the
+same from a terminal, is in [docs/headless-hosting.md](docs/headless-hosting.md#co-admins).
+
 ---
 
 ## For players joining a server
@@ -201,6 +216,7 @@ The dashboard is the home screen after setup:
 - **Synced instances** — saved connections to remote hosts: sync, validate, and launch client.
 - **Settings** — Lerevar-wide options such as sync port.
 - **MO2 plugin** — workflow for exporting a Mod Organizer 2 mod list into Lerevar.
+- **Co-admin** — the servers whose mods you can change with a [co-admin](#co-admins) token. Shown once you have saved one.
 
 Each instance keeps its own TES3MP copy, data directory, OpenMW launch configuration, and settings, so different servers never overwrite each other and an OpenMW or TES3MP you installed yourself is left alone (with [one exception on Windows](docs/installing.md#what-lerevar-does-not-install)). When you create an instance you choose where that TES3MP build comes from — a GitHub release Lerevar downloads for you (the official TES3MP repository, or a custom one such as a fork that publishes its own builds), a folder you already have unpacked, or a release archive on disk. Lerevar copies or extracts it into the instance either way; nothing is run from the original location.
 

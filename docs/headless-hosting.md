@@ -439,8 +439,10 @@ stay up looking healthy while nobody can play).
 
 ## Co-admins
 
-A co-admin is somebody you let change the host's mod list over HTTP without
-giving them a shell. They authenticate with a **named bearer token**, separate
+A co-admin is somebody you let change the host's mod list without giving them a
+shell. They do it [in the desktop app](#in-the-desktop-app), with
+[`lerevar-cli`](#the-lerevar-cli-command), or with plain HTTP requests. They
+authenticate with a **named bearer token**, separate
 from the sync password players use — so `admin list` and the daemon's log say
 *who* did something, and revoking one person does not change anyone else's
 credentials.
@@ -469,6 +471,33 @@ instance will not wipe it. The daemon re-reads it on every admin request, so
 restart, no signal. These commands exit `0` on success and `1` on failure
 (unknown instance, duplicate name, unknown role), like every other non-daemon
 path.
+
+### In the desktop app
+
+This is all a co-admin needs, on Windows and on Linux. Give them the token over a
+private channel, and the host's address if they have not joined the server.
+
+- **They have joined:** on the server's page in the app, at the bottom, *Change
+  the server's mods*. The address is filled in.
+- **They have not:** *Synced instances*, *Change its mods from here*, *Add a
+  server*.
+
+The app shows the full address the token will be sent to, and warns when it is
+`http://`, before it asks for the token. It keeps the token once the host has
+accepted it, in `co-admin-hosts.json` beside the app's `config.json`, readable
+only by that user on Linux. After that the token goes to that address and nowhere
+else: a redirect is reported and not followed.
+
+The page does everything described below: it shows whether the game server runs
+and with which mod list, uploads archives, edits the load order, applies or
+throws away what is staged, restarts the game server and sets the TES3MP
+download page. Two things to know:
+
+- A package that is marked for removal comes back only by throwing away
+  everything that is staged.
+- The page works with a host older than itself. Such a host cannot refuse a
+  change that is based on an outdated state, so the app looks once more right
+  before it sends one.
 
 ### Using a token
 
@@ -620,7 +649,8 @@ of an owner writes too. `--check` prints the link, or says why it is ignored:
 
 ### The lerevar-cli command
 
-`lerevar-cli admin` is the same routes with the `curl` removed. It ships from
+`lerevar-cli admin` is the same routes with the `curl` removed. It is
+for scripts and for machines without a desktop. It ships from
 this repo (`cargo build --release -p lerevar-cli`), needs no Node or Tauri
 toolchain, and runs on the co-admin's own machine — the host does not have to
 have it. The `--host` address is the one the desktop app's connection form
