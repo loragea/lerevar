@@ -8,6 +8,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { ChooseRuntimeSection } from "@/features/instances/components/choose-runtime-section";
 import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { SyncProgressPanel } from "@/features/instances/components/sync-progress-panel";
 import { InstanceEditSection } from "@/features/instances/components/instance-edit-section";
@@ -16,6 +17,7 @@ import { RuntimeHintSection } from "@/features/instances/components/runtime-hint
 import { RuntimeMismatchNotice } from "@/features/instances/components/runtime-mismatch-notice";
 import { DeleteInstanceSection } from "@/features/instances/components/delete-instance-section";
 import { useConfig } from "@/features/config/context/config-context-provider";
+import { useBackgroundOperation } from "@/features/instances/context/background-operation-context";
 import { useInstanceProcess } from "@/features/instances/hooks/use-instance-process";
 import { useInstanceSync } from "@/features/instances/hooks/use-instance-sync";
 import { formatSyncAddress } from "@/features/instances/schemas/host-address-schema";
@@ -237,7 +239,7 @@ function ClientPlayControls({
             variant="outline"
             size="sm"
             className="h-10 w-full text-base"
-            disabled={!client.canLaunch}
+            disabled={!client.canLaunch || syncBusy}
             onClick={() => void client.launch(true)}
           >
             <Play data-icon="inline-start" />
@@ -473,7 +475,8 @@ function SyncedInstanceSyncPanel({
 function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
   const sync = useInstanceSync(instance.id);
   const client = useInstanceProcess(instance.id, "client", true);
-  const syncBusy = sync.syncing || client.launching;
+  const replacingRuntime = useBackgroundOperation().isRunning("updateRuntime");
+  const syncBusy = sync.syncing || client.launching || replacingRuntime;
 
   return (
     <InstanceDetailShell
@@ -497,7 +500,7 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
           instanceId={instance.id}
           instanceName={instance.name}
           mismatch={sync.runtimeMismatch}
-          disabled={syncBusy}
+          disabled={syncBusy || client.running}
           onUpdated={sync.setRuntimeMismatch}
         />
       ) : null}
@@ -509,6 +512,20 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
         runtimeMismatch={sync.runtimeMismatch}
         description="Checks the host for mod updates, syncs if needed, then connects to the TES3MP server."
       />
+
+      <Separator className="bg-border/60" />
+
+      <DetailSection
+        title="TES3MP"
+        description="The copy of TES3MP you play on this server with. Choosing another keeps the server's mods and your settings."
+      >
+        <ChooseRuntimeSection
+          instance={instance}
+          mismatch={sync.runtimeMismatch}
+          disabled={syncBusy || client.running}
+          onChosen={sync.setRuntimeMismatch}
+        />
+      </DetailSection>
 
       <Separator className="bg-border/60" />
 
