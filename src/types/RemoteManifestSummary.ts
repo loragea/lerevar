@@ -15,4 +15,10 @@ runtimeHint?: RuntimeHint | null,
  * install does not say, when the host is older than the field, and when
  * what it sent is not a commit hash.
  */
-tes3mpBuild?: string | null, };
+tes3mpBuild?: string | null, 
+/**
+ * The page the host's owner points players to for that TES3MP. `None`
+ * when they named none, when the host is older than the field, and when
+ * what it sent is not the address of a page.
+ */
+tes3mpDownloadPage?: string | null, };

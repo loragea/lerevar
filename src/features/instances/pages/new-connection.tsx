@@ -3,6 +3,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { DownloadPageLink } from "@/features/instances/components/download-page-link";
 import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { SyncProgressPanel } from "@/features/instances/components/sync-progress-panel";
 import { useInstanceSync } from "@/features/instances/hooks/use-instance-sync";
@@ -271,6 +272,12 @@ export function NewConnectionPage() {
                       >
                         {hostSuggestion.notice}
                       </p>
+                    ) : null}
+                    {preview?.tes3mpDownloadPage ? (
+                      <DownloadPageLink
+                        page={preview.tes3mpDownloadPage}
+                        besidePicker
+                      />
                     ) : null}
                     {fieldState.error ? (
                       <FieldError errors={[fieldState.error]} />

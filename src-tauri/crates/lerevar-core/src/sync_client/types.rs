@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::instance_data::ManifestValidationResult;
-use crate::runtime::{BuildHash, RuntimeHint, RuntimeMismatch};
+use crate::runtime::{BuildHash, DownloadPage, RuntimeHint, RuntimeMismatch};
 
 use super::game_files::GameFilesProblem;
 
@@ -135,6 +135,16 @@ pub struct RemoteManifestSummary {
     )]
     #[ts(as = "Option<String>")]
     pub tes3mp_build: Option<BuildHash>,
+    /// The page the host's owner points players to for that TES3MP. `None`
+    /// when they named none, when the host is older than the field, and when
+    /// what it sent is not the address of a page.
+    #[serde(
+        default,
+        deserialize_with = "crate::runtime::download_page::deserialize_received",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(as = "Option<String>")]
+    pub tes3mp_download_page: Option<DownloadPage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -280,6 +290,30 @@ mod tests {
 
         let back: RemoteManifestSummary = serde_json::from_value(json).expect("deserialize");
         assert_eq!(back.runtime_hint, summary.runtime_hint);
+    }
+
+    /// The host may be hijacked, and the address ends up behind a button.
+    #[test]
+    fn only_the_address_of_a_page_is_taken_from_a_host() {
+        let received = |page: serde_json::Value| {
+            let mut summary: serde_json::Value =
+                serde_json::from_str(SUMMARY_WITHOUT_HINT).unwrap();
+            summary["tes3mpDownloadPage"] = page;
+            serde_json::from_value::<RemoteManifestSummary>(summary)
+                .expect("a bad page must not cost the player the sync")
+                .tes3mp_download_page
+        };
+
+        let page = received("https://example.org/tes3mp".into()).expect("a page");
+        assert_eq!(page.as_str(), "https://example.org/tes3mp");
+        for bad in [
+            "file:///home/player/evil.exe".into(),
+            "http://example.org/tes3mp".into(),
+            serde_json::json!({ "url": "https://example.org/tes3mp" }),
+            serde_json::Value::Null,
+        ] {
+            assert_eq!(received(bad), None);
+        }
     }
 
     /// A summary with no suggestion carries no key, so a host that advertises

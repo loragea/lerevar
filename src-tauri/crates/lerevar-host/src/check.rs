@@ -7,7 +7,7 @@ use lerevar_core::instance_data::{
 };
 use lerevar_core::instance_setup::{instance_tes3mp_dir, password_to_host_with};
 use lerevar_core::runtime::{
-    inspect, normalize_runtime_hint, server_build, RuntimeHint, RuntimeSource,
+    inspect, normalize_runtime_hint, server_build, DownloadPage, RuntimeHint, RuntimeSource,
 };
 
 use crate::config::ResolvedConfig;
@@ -91,6 +91,15 @@ pub fn run_check(
         // `normalize_runtime_hint` only ever returns a `GithubRelease`.
         Some(Ok(_)) => unreachable!("a normalized hint is always a github release"),
         Some(Err(err)) => println!("  runtime hint:   IGNORED ({err})"),
+        None => {}
+    }
+    match instance
+        .tes3mp_download_page
+        .as_deref()
+        .map(DownloadPage::parse)
+    {
+        Some(Ok(page)) => println!("  download page:  points players to {page}"),
+        Some(Err(err)) => println!("  download page:  IGNORED ({err})"),
         None => {}
     }
 

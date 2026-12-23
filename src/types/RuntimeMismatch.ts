@@ -44,6 +44,11 @@ hintRepo: string,
  */
 hintRepoTrusted: boolean, 
 /**
+ * The page the host's owner points to for their TES3MP, for the player to
+ * open if they choose. Lerevar has not checked what is there.
+ */
+downloadPage?: string | null, 
+/**
  * The whole thing in one sentence, so the app, the CLI and the daemon
  * say the same words.
  */

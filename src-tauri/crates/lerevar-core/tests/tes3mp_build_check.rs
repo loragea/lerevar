@@ -10,12 +10,13 @@ use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merg
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
-use lerevar_core::runtime::{RuntimeSource, TrustedRuntimeRepos};
+use lerevar_core::runtime::{DownloadPage, RuntimeSource, TrustedRuntimeRepos};
 use lerevar_core::sync_client::{sync_if_needed, SyncCoordinator, SyncOutcome};
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 
 const OFFICIAL: &str = "68954091c54d0596037c4fb54d2812313b7582a1";
 const FORK: &str = "f5d26f9ddc8c091b113cfcd9142959c1c7c8a92d";
+const PAGE: &str = "https://example.org/tes3mp";
 
 fn write(path: &Path, contents: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -62,6 +63,7 @@ async fn start_host(instance_root: &Path) -> u16 {
         host.hosting_instance_id = Some("host".to_string());
         host.hosting_data_dir = Some(data_dir);
         host.hosting_instance_root = Some(instance_root.to_path_buf());
+        host.hosting_runtime_advice.download_page = DownloadPage::parse(PAGE).ok();
     }
     let ctx = ServerContext::new(sync_host, new_shared_hosting_manifest_cache());
     let listener = try_bind(0).await.unwrap();
@@ -115,6 +117,7 @@ async fn a_client_learns_of_another_build_at_every_sync() {
             path: "/opt/tes3mp".to_string(),
         }),
         runtime_hint: None,
+        tes3mp_download_page: None,
         remote_host: Some("127.0.0.1".to_string()),
         remote_sync_port: Some(port),
         last_synced_at: None,
@@ -127,6 +130,8 @@ async fn a_client_learns_of_another_build_at_every_sync() {
     assert!(outcome.validation.valid, "the mods still sync");
     assert!(outcome.blocks_launch());
     assert_eq!(reported, 1);
+    let mismatch = outcome.runtime_mismatch.unwrap();
+    assert_eq!(mismatch.download_page, DownloadPage::parse(PAGE).ok());
 
     install(&client_root, OFFICIAL);
     let (outcome, reported) = sync(&instance).await;

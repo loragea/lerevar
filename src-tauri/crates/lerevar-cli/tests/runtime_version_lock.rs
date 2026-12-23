@@ -6,9 +6,10 @@
 //! needed for it — which is the point of the policy being a function rather
 //! than a branch buried in the run loop.
 
-use lerevar_cli::sync::{mismatch_action, MismatchAction};
+use lerevar_cli::sync::{mismatch_action, mismatch_text, MismatchAction};
 use lerevar_core::runtime::{
-    runtime_mismatch, BuildHash, Builds, RuntimeMismatch, RuntimeSource, TrustedRuntimeRepos,
+    runtime_mismatch, BuildHash, Builds, DownloadPage, RuntimeMismatch, RuntimeSource,
+    TrustedRuntimeRepos,
 };
 
 fn github(tag: &str) -> RuntimeSource {
@@ -114,10 +115,12 @@ fn another_build_with_no_update_is_refused_even_with_install_runtime() {
         &Builds {
             host: BuildHash::parse("f5d26f9ddc"),
             installed: BuildHash::parse("68954091c5"),
+            download_page: DownloadPage::parse("https://example.org/tes3mp").ok(),
         },
         &TrustedRuntimeRepos::builtin_only(),
     )
     .expect("two builds that differ");
+    assert!(mismatch_text(&mismatch).contains("https://example.org/tes3mp"));
 
     for (install_runtime, launch, expected) in [
         (true, true, MismatchAction::RefuseLaunch),

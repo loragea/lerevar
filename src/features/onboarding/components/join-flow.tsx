@@ -9,6 +9,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useConfig } from "@/features/config/context/config-context-provider";
+import { DownloadPageLink } from "@/features/instances/components/download-page-link";
 import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { RuntimeSourceField } from "@/features/instances/components/runtime-source-field";
 import { useBackgroundOperation } from "@/features/instances/context/background-operation-context";
@@ -750,6 +751,12 @@ function JoinConnectStep({
                     ? suggestion.notice
                     : "This server does not say which TES3MP build it runs. Pick the release to install."}
                 </p>
+                {summary?.tes3mpDownloadPage ? (
+                  <DownloadPageLink
+                    page={summary.tes3mpDownloadPage}
+                    besidePicker
+                  />
+                ) : null}
                 <RuntimeSourceField
                   value={runtime}
                   onValueChange={setRuntime}

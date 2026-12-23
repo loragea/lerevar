@@ -11,6 +11,7 @@ import { Separator } from "@/components/ui/separator";
 import { GameFilesNotice } from "@/features/instances/components/game-files-notice";
 import { SyncProgressPanel } from "@/features/instances/components/sync-progress-panel";
 import { InstanceEditSection } from "@/features/instances/components/instance-edit-section";
+import { DownloadPageSection } from "@/features/instances/components/download-page-section";
 import { RuntimeHintSection } from "@/features/instances/components/runtime-hint-section";
 import { RuntimeMismatchNotice } from "@/features/instances/components/runtime-mismatch-notice";
 import { DeleteInstanceSection } from "@/features/instances/components/delete-instance-section";
@@ -357,6 +358,15 @@ function OwnedInstanceDetail({ instance }: { instance: InstanceConfig }) {
         description="Advertised to anyone who connects, so they do not have to find the right TES3MP build themselves."
       >
         <RuntimeHintSection instance={instance} />
+      </DetailSection>
+
+      <Separator className="bg-border/60" />
+
+      <DetailSection
+        title="Link to your TES3MP"
+        description="Optional: the web page where your server's TES3MP can be downloaded. A player who does not have the same build sees the link and opens it themselves. Lerevar downloads nothing from it."
+      >
+        <DownloadPageSection instance={instance} />
       </DetailSection>
 
       <Separator className="bg-border/60" />
