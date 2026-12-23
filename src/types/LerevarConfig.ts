@@ -24,4 +24,11 @@ morrowindDataFiles?: string | null,
  * before the field existed, and omitted again when empty, so an older
  * build reads a config this one wrote unchanged.
  */
-trustedRuntimeRepos?: Array<string>, };
+trustedRuntimeRepos?: Array<string>, 
+/**
+ * Whether this installation may create and host servers that anyone can
+ * join. Off unless its owner turns it on, and only on this computer: no
+ * `/admin` route reaches it. Omitted when off, so that a config written
+ * before the setting existed asks for passwords too.
+ */
+allowServersWithoutPassword?: boolean, };

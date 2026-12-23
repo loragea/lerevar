@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { hostAddressSchema } from "@/features/instances/schemas/host-address-schema";
+import { serverPasswordSchema } from "@/features/instances/schemas/server-password-schema";
 
 /**
  * `isSynced` selects what the host field means. On a synced instance it is the
@@ -8,7 +9,10 @@ import { hostAddressSchema } from "@/features/instances/schemas/host-address-sch
  * server's advertised name, which is free text — spaces included — so it keeps
  * the lenient field it always had.
  */
-export const instanceEditSchema = (isSynced: boolean) =>
+export const instanceEditSchema = (
+  isSynced: boolean,
+  serverPasswordRequired: boolean,
+) =>
   z.object({
     name: z
       .string()
@@ -30,7 +34,7 @@ export const instanceEditSchema = (isSynced: boolean) =>
       .int("Port must be a whole number")
       .min(1, "Port must be at least 1")
       .max(65535, "Port must be at most 65535"),
-    password: z.string(),
+    password: serverPasswordSchema(!isSynced && serverPasswordRequired),
   });
 
 export type InstanceEditFormValues = z.infer<

@@ -6,7 +6,7 @@ use crate::data::{InstanceConnectionSettings, InstanceEditPayload};
 use crate::instance_data::find_instance_by_id;
 use crate::instance_setup::{
     instance_tes3mp_dir, read_tes3mp_client_settings, read_tes3mp_server_settings,
-    update_server_connection_settings, write_owned_client_connection,
+    require_server_password, update_server_connection_settings, write_owned_client_connection,
     write_tes3mp_client_connection,
 };
 use crate::reporter::{emit_event, EventSink};
@@ -80,9 +80,13 @@ pub fn update_instance(
         let guard = state
             .lock()
             .map_err(|_| "App state lock poisoned".to_string())?;
-        find_instance_by_id(&guard.lerevar_config, &edit.id)
+        let instance = find_instance_by_id(&guard.lerevar_config, &edit.id)
             .ok_or_else(|| format!("Instance not found: {}", edit.id))?
-            .clone()
+            .clone();
+        if instance.remote_host.is_none() {
+            require_server_password(&guard.lerevar_config, &edit.password)?;
+        }
+        instance
     };
 
     let tes3mp_dir = instance_tes3mp_dir(Path::new(&instance.path));

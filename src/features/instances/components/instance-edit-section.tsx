@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useConfig } from "@/features/config/context/config-context-provider";
 import { HOST_ADDRESS_HELP } from "@/features/instances/schemas/host-address-schema";
 import {
   instanceEditSchema,
@@ -28,9 +29,12 @@ export function InstanceEditSection({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  const passwordRequired = !useConfig()?.allowServersWithoutPassword;
+
   const resolver = useMemo(
-    () => standardSchemaResolver(instanceEditSchema(isSynced)),
-    [isSynced],
+    () =>
+      standardSchemaResolver(instanceEditSchema(isSynced, passwordRequired)),
+    [isSynced, passwordRequired],
   );
 
   const form = useForm<InstanceEditFormValues>({
@@ -90,7 +94,9 @@ export function InstanceEditSection({
         port: values.port,
         password: values.password,
       };
-      await invoke<InstanceConnectionSettings>("update_instance", { edit: payload });
+      await invoke<InstanceConnectionSettings>("update_instance", {
+        edit: payload,
+      });
       toast.success("Instance settings saved");
     } catch (error) {
       toast.error(String(error));
@@ -188,7 +194,9 @@ export function InstanceEditSection({
         <p className="font-serif text-sm text-foreground/60">
           {isSynced
             ? "Used for Lerevar sync and TES3MP client connection. Leave blank if the host has no password."
-            : "Written to tes3mp-server-default.cfg. Leave blank for no password."}
+            : passwordRequired
+              ? "What players enter to join. Every server needs one, unless you turn that off in Lerevar settings."
+              : "What players enter to join. Leave blank to let anyone join."}
         </p>
         {form.formState.errors.password ? (
           <FieldError errors={[form.formState.errors.password]} />

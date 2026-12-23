@@ -23,6 +23,7 @@ use crate::sync_client::{
     touch_last_synced, write_synced_client_connection, GameFilesProblem, ResolvedAddress,
     SyncCoordinator, SyncOutcome,
 };
+use crate::sync_host::commands::password_to_host;
 use crate::AppState;
 use lerevar_core::config::lerevar_config::{
     build_synced_instance_config, persist_synced_instance_to_config,
@@ -415,6 +416,7 @@ pub fn launch_instance_server(
     process_manager
         .inner()
         .ensure_can_launch(&instance_id, ProcessRole::Server)?;
+    password_to_host(&state, Path::new(&instance.path))?;
 
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
     let data_dir = resolve_package_data_dir(&instance);

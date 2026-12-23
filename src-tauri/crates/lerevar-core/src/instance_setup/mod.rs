@@ -1,6 +1,7 @@
 mod instance_paths;
 mod required_data_files;
 mod server_cfg;
+mod server_password;
 
 pub use instance_paths::{
     ensure_instance_path_available, instance_folder_name, instance_paths, unique_instance_name,
@@ -23,3 +24,4 @@ pub use server_cfg::{
     Tes3mpServerSettings, INSTANCE_TES3MP_DIR,
 };
 pub(crate) use server_cfg::{find_client_defaults_cfg, find_server_defaults_cfg};
+pub use server_password::{password_to_host_with, require_server_password};

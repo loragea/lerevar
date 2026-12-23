@@ -231,6 +231,14 @@ async fn set_sync_port(state: State<'_, Mutex<AppState>>, port: i32) -> Result<(
 }
 
 #[tauri::command]
+fn set_allow_servers_without_password(
+    state: State<'_, Mutex<AppState>>,
+    allow: bool,
+) -> Result<(), String> {
+    config::set_allow_servers_without_password(state.inner(), allow)
+}
+
+#[tauri::command]
 async fn add_instance(
     state: State<'_, Mutex<AppState>>,
     new_instance: NewInstanceConfig,
@@ -433,6 +441,7 @@ pub fn run() {
             open_directory,
             set_root_path,
             set_sync_port,
+            set_allow_servers_without_password,
             add_instance,
             validate_global_openmw_config,
             generate_default_global_openmw_config,

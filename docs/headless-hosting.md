@@ -131,8 +131,11 @@ value, so one behind the password becomes part of it.
 
 The `[General] password` value is what Lerevar clients must send to sync
 (`X-Lerevar-Sync-Password`), and it is what the game client asks for on connect.
-An empty password means anyone who can reach the sync port can download the mod
-list.
+
+The daemon does not start without a password, since anyone who finds an open
+server can join it and download its mods. To host one all the same, put
+`"allowServersWithoutPassword": true` in the Lerevar config. Only the owner of the
+machine can: co-admins have no way to change it.
 
 ### 3. Mod packages
 
@@ -797,7 +800,6 @@ mw.example.org {
 
 Caddy needs no body-size directive unless you add one; if you do, give
 `request_body max_size` room for your largest package.
-
 Only the *sync* traffic goes through the proxy. TES3MP itself is UDP straight to
 the game port, so that port stays open on the host and the game connection is
 made to the proxy's hostname, not its URL — Lerevar derives that for you when

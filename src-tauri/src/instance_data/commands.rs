@@ -10,8 +10,8 @@ use crate::instance_data::{
     BackgroundOperationPhase, LerevarManifest, LoadOrder, ManifestValidationResult,
     Mo2ModlistImportResult, ProgressEmitter, ResolvedOpenMwConfig,
 };
-use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use crate::reporter::{EventSink, TauriEventSink};
+use crate::sync_host::commands::password_to_host;
 use crate::sync_host::{activate_hosting, SharedHostingManifestCache, SharedSyncHost};
 use crate::AppState;
 
@@ -303,9 +303,7 @@ pub async fn save_and_host_instance(
     .await
     .map_err(|error| format!("Host task failed: {error}"))??;
 
-    let sync_password = read_tes3mp_server_settings(&instance_tes3mp_dir(&instance_root_for_host))
-        .map(|settings| settings.password)
-        .unwrap_or_default();
+    let sync_password = password_to_host(&state, &instance_root_for_host)?;
 
     // Re-read rather than captured before the rebuild: the operator may have
     // changed the suggestion while the manifest was being built.
@@ -354,9 +352,7 @@ pub async fn set_hosting_instance(
     .await
     .map_err(|error| format!("Host task failed: {error}"))??;
 
-    let sync_password = read_tes3mp_server_settings(&instance_tes3mp_dir(&instance_root_for_host))
-        .map(|settings| settings.password)
-        .unwrap_or_default();
+    let sync_password = password_to_host(&state, &instance_root_for_host)?;
 
     // Re-read rather than captured before the rebuild: the operator may have
     // changed the suggestion while the manifest was being built.

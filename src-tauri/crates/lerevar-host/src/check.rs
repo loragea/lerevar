@@ -5,7 +5,7 @@ use lerevar_core::instance_data::{
     load_load_order, load_manifest, load_order_path, manifest_path, resolve_load_order,
     resolve_package_data_dir,
 };
-use lerevar_core::instance_setup::instance_tes3mp_dir;
+use lerevar_core::instance_setup::{instance_tes3mp_dir, password_to_host_with};
 use lerevar_core::runtime::{
     inspect, normalize_runtime_hint, server_build, RuntimeHint, RuntimeSource,
 };
@@ -92,6 +92,15 @@ pub fn run_check(
         None => {}
     }
 
+    let password = server_password(resolved, instance_root);
+    match &password {
+        Ok(password) if password.is_empty() => {
+            println!("  password:       none, so anyone who finds this server can join")
+        }
+        Ok(_) => println!("  password:       set"),
+        Err(error) => println!("  ERROR: {error}"),
+    }
+
     let root_ok = instance_root.is_dir();
     let data_ok = data_dir.is_dir();
 
@@ -157,9 +166,21 @@ pub fn run_check(
         println!("  ERROR: no load order to build a manifest from");
     }
 
-    let ok = root_ok && data_ok && has_load_order && tls_ok;
+    let ok = root_ok && data_ok && has_load_order && tls_ok && password.is_ok();
     println!("  result:         {}", if ok { "OK" } else { "FAILED" });
     ok
+}
+
+/// The password this instance is hosted with. An error says what the owner of a
+/// host without the app can do about a missing one.
+pub fn server_password(resolved: &ResolvedConfig, instance_root: &Path) -> Result<String, String> {
+    password_to_host_with(&resolved.config, instance_root).map_err(|error| {
+        format!(
+            "{error} It is `password` under [General] in tes3mp-server-default.cfg. To host \
+             without one, put \"allowServersWithoutPassword\": true in {}.",
+            resolved.path.display()
+        )
+    })
 }
 
 /// Which build players will be told this host runs.
@@ -211,13 +232,14 @@ mod tests {
 
     /// A hostable instance on disk plus the config that points at it — the
     /// minimum `run_check` needs to reach a verdict, so that the only thing
-    /// varying between the assertions below is TLS.
+    /// varying between a test's assertions is what the test changes.
     fn hostable_fixture(label: &str) -> (Scratch, ResolvedConfig) {
         let dir = scratch(label);
         let instance_root = dir.0.join("instance");
         let data_dir = instance_root.join("data");
         std::fs::create_dir_all(data_dir.join("ModA")).unwrap();
         std::fs::write(data_dir.join("ModA/plugin.esp"), b"payload").unwrap();
+        write_server_cfg(&instance_root, "secret");
 
         let mut no_progress: Option<ProgressEmitter> = None;
         scan_and_merge_load_order(&data_dir, &mut no_progress).expect("scan");
@@ -251,6 +273,35 @@ mod tests {
         let resolved =
             crate::config::resolve_and_load_config(Some(&config_path)).expect("config loads");
         (dir, resolved)
+    }
+
+    fn write_server_cfg(instance_root: &Path, password: &str) {
+        let tes3mp_dir = instance_tes3mp_dir(instance_root);
+        std::fs::create_dir_all(&tes3mp_dir).unwrap();
+        std::fs::write(
+            tes3mp_dir.join("tes3mp-server-default.cfg"),
+            format!("[General]\nport = 25565\npassword = {password}\n"),
+        )
+        .unwrap();
+    }
+
+    /// `ExecStartPre` runs the check, so a unit with an open server fails with a
+    /// line that says what to change, in which file.
+    #[test]
+    fn check_refuses_an_open_server_unless_the_config_allows_it() {
+        let (dir, mut resolved) = hostable_fixture("check-password");
+        write_server_cfg(&dir.0.join("instance"), "");
+        let instance = resolved.config.owned_instances.as_ref().unwrap()[0].clone();
+
+        assert!(!run_check(&resolved, &instance, 25567, None));
+        let error = server_password(&resolved, Path::new(&instance.path)).unwrap_err();
+        assert!(
+            error.contains(&resolved.path.display().to_string()),
+            "{error}"
+        );
+
+        resolved.config.allow_servers_without_password = true;
+        assert!(run_check(&resolved, &instance, 25567, None));
     }
 
     #[test]

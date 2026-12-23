@@ -19,7 +19,7 @@ import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, Loader2, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Controller, useForm, type FieldErrors } from "react-hook-form";
 import { toast } from "sonner";
 import { navigate } from "wouter/use-browser-location";
@@ -124,8 +124,14 @@ export function NewInstancePage() {
   // rather than letting the create fail after the copy.
   const [runtimeBlocked, setRuntimeBlocked] = useState(false);
 
+  const passwordRequired = !config?.allowServersWithoutPassword;
+  const resolver = useMemo(
+    () => standardSchemaResolver(newInstanceSchema(passwordRequired)),
+    [passwordRequired],
+  );
+
   const form = useForm<NewInstanceFormValues>({
-    resolver: standardSchemaResolver(newInstanceSchema),
+    resolver,
     defaultValues: {
       ...newInstanceDefaultValues,
       instanceRootPath: buildInstanceRootPath(config?.rootPath ?? "", ""),
@@ -420,7 +426,11 @@ export function NewInstancePage() {
                     id="new-instance-password"
                     label="Server Password"
                     nested
-                    description="This is the password that will be required to connect to your server. If left blank, no password will be required."
+                    description={
+                      passwordRequired
+                        ? "What players enter to join your server. Every server needs one, unless you turn that off in Lerevar settings."
+                        : "What players enter to join your server. If left blank, anyone who finds it can join."
+                    }
                     invalid={fieldState.invalid}
                     error={fieldState.error}
                   >

@@ -16,7 +16,6 @@ use clap::Parser;
 
 use lerevar_core::admin::ServerRestartState;
 use lerevar_core::instance_data::resolve_package_data_dir;
-use lerevar_core::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{PlainHttp, Transport};
 use lerevar_core::process_manager::{launch_tes3mp_server, ProcessManager, ProcessRole};
@@ -103,6 +102,8 @@ async fn run(cli: Cli) -> Result<i32, String> {
         return Ok(if ok { 0 } else { 1 });
     }
 
+    let sync_password = check::server_password(&resolved, &instance_root)?;
+
     // Rebuild the manifest before hosting, exactly like the GUI's
     // set_hosting_instance: activating hosting without this served whatever
     // manifest happened to be on disk — and 404s when nothing ever built one,
@@ -114,14 +115,6 @@ async fn run(cli: Cli) -> Result<i32, String> {
         &data_dir,
         !cli.no_manifest_rebuild,
     )?;
-
-    // Same pattern as the GUI's `save_and_host_instance`: best-effort read,
-    // empty password if the server cfg can't be parsed rather than a hard
-    // failure (sync hosting can still come up; only the TES3MP launch below
-    // needs the cfg to actually be there).
-    let sync_password = read_tes3mp_server_settings(&instance_tes3mp_dir(&instance_root))
-        .map(|settings| settings.password)
-        .unwrap_or_default();
 
     // Clients dial the game port the manifest carries (read from the
     // instance's tes3mp-server-default.cfg). config.json's copy is the GUI's
