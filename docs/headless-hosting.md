@@ -518,8 +518,10 @@ when the daemon supervises the game server — whether TES3MP is running
 RFC 3339, `null` when it is not running). A missing or
 unrecognised token is `401`; a valid token whose role does not grant the route's
 capability is `403`. Both come back as `{"error": "..."}`. Every authenticated
-request is logged with the admin's name, the method, the path, and the response
-status, at `info`, so `journalctl -u lerevar-host` is the audit trail.
+request is logged with the admin's name, the method, the path, the response
+status and, if it failed, the reason, at `info`, so
+`journalctl -u lerevar-host` is the audit trail. A request that has reached the
+host whole is finished and logged even if its caller goes away.
 
 ### Changing the mod list over HTTP
 
@@ -550,7 +552,7 @@ apply*, which `status` reports. A name is one plain path segment: no `/`, no
 128 characters. The body limit on this route only is **4 GiB**; if you front the
 daemon with a reverse proxy, raise its limit for `PUT /admin/packages/*` too.
 Others can go on changing and applying things while an upload is on its way. One
-that is broken off leaves nothing behind.
+that is broken off before all of it has arrived leaves nothing behind.
 
 **Set the load order.** The body is exactly the `load-order.json` document the
 desktop app writes, so the rules are that file's rules; on top of them an entry
@@ -587,8 +589,7 @@ curl -X POST -H "$A" "$H/admin/apply"      # returns the new manifest summary
 curl -X POST -H "$A" "$H/admin/discard"    # clears staging and the pending set
 ```
 
-Apply is serialized: a second one while the first is running is a `409`. An
-apply or a restart that has begun is finished even if its caller goes away.
+Apply is serialized: a second one while the first is running is a `409`.
 Applying with nothing pending is a `200` that still rebuilds — that is how you
 regenerate a manifest after changing files on the host by hand. Players pick
 the new manifest up on their next sync.
