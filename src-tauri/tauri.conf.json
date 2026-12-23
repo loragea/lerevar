@@ -33,7 +33,7 @@
       "icons/icon.ico"
     ],
     "publisher": "Victor Persson",
-    "homepage": "https://github.com/loragea/nerevar-rs",
+    "homepage": "https://github.com/loragea/lerevar",
     "license": "GPL-3.0-only",
     "licenseFile": "../LICENSE",
     "copyright": "Copyright (c) Lerevar contributors. Licensed under the GNU GPL v3.0.",

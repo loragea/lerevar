@@ -17,8 +17,8 @@ Release:        1%{?dist}
 Summary:        Headless TES3MP host daemon and command-line Lerevar client
 
 License:        GPL-3.0-only
-URL:            https://github.com/loragea/nerevar-rs
-Source0:        %{url}/archive/v%{version}/nerevar-rs-%{version}.tar.gz
+URL:            https://github.com/loragea/lerevar
+Source0:        %{url}/archive/v%{version}/lerevar-%{version}.tar.gz
 
 BuildRequires:  cargo
 BuildRequires:  rust
@@ -42,7 +42,7 @@ drives a headless host's /admin routes as a co-admin over a bearer token.
 This package contains no Morrowind or TES3MP game data.
 
 %prep
-%autosetup -n nerevar-rs-%{version}
+%autosetup -n lerevar-%{version}
 
 %build
 cd src-tauri
