@@ -395,17 +395,18 @@ fn start(
     let server = &ctx.game_server;
     server.still_wanted()?;
 
+    let password = || {
+        password_to_host_with(ctx.open_servers_allowed, root).map_err(|error| {
+            StartError::Refused(format!("{error} Only the host's owner can change this."))
+        })
+    };
     // Before the stop, so that a refusal leaves a running server up.
-    let password = password_to_host_with(ctx.open_servers_allowed, root).map_err(|error| {
-        StartError::Refused(format!("{error} Only the host's owner can change this."))
-    })?;
+    password()?;
     let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(root))?;
     let manifest = load_manifest(data_dir)?;
 
     manager.stop_blocking(Some(ctx.sink.clone()), id, ProcessRole::Server)?;
     server.state().launched = None;
-    // The new process asks for the password in the cfg now, so the sync port does too.
-    set_hosting_sync_password(&ctx.sync_host, id, password)?;
     wait_for_game_port(server, &settings)?;
     server.still_wanted()?;
     let (told, port) = (manifest.tes3mp_server_port, settings.port);
@@ -418,6 +419,9 @@ fn start(
 
     // An apply that ends after this finds the server up and sets it again.
     ctx.tes3mp_plugin_list_stale.store(false, Ordering::Relaxed);
+    // Once more, as the owner may have changed it during the wait: TES3MP reads
+    // the cfg when it is launched, and the sync port has to ask for the same.
+    set_hosting_sync_password(&ctx.sync_host, id, password()?)?;
     let (sink, manager) = (ctx.sink.clone(), Arc::clone(manager));
     let required = &manifest.required_data_files;
     if required.is_empty() {

@@ -524,3 +524,38 @@ async fn the_game_requires_what_players_are_told() {
     host.restart().await.unwrap();
     assert!(!required().contains(checksum), "{}", required());
 }
+
+/// The owner edits the cfg while a restart waits for the game port.
+#[tokio::test]
+async fn the_password_is_the_one_from_the_moment_of_the_launch() {
+    let host = Host::new(
+        "late-password",
+        Pauses {
+            port: NEVER,
+            ..pauses()
+        },
+    );
+    host.keep_running();
+    host.until_up(1).await;
+    let restarted_with = |password: &'static str| {
+        let host = &host;
+        async move {
+            let port = host.take_the_port();
+            let ctx = host.ctx.clone();
+            let asked = tokio::task::spawn_blocking(move || restart(&ctx));
+            until("the old server is gone", || host.servers_alive() == 0).await;
+            host.set_password(password);
+            drop(port);
+            asked.await.unwrap()
+        }
+    };
+
+    restarted_with("marlin").await.unwrap();
+    assert_eq!(host.sync_password().as_deref(), Some("marlin"));
+    host.until_up(2).await;
+
+    let refused = restarted_with("").await.unwrap_err();
+    assert!(matches!(refused, StartError::Refused(_)), "{refused:?}");
+    assert!(host.why_down().contains("needs a password"));
+    assert_eq!((host.starts(), host.servers_alive()), (2, 0));
+}
