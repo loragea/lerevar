@@ -17,8 +17,9 @@ use lerevar_core::admin_client::server::{
     restart_server, set_download_page, stage_edit, ManagedPackageState, ManagedServer,
 };
 use lerevar_core::admin_client::{
-    AdminClient, AdminProblem, AdminProblemKind, AdminUploads, ADMIN_UPLOAD_EVENT,
+    AdminClient, AdminProblem, AdminProblemKind, AdminUploads, SavedHosts, ADMIN_UPLOAD_EVENT,
 };
+use lerevar_core::data::{InstanceConfig, LerevarConfig};
 use lerevar_core::instance_data::load_load_order;
 use lerevar_core::reporter::{CollectingEventSink, NullEventSink};
 
@@ -464,4 +465,34 @@ async fn an_order_of_plugins_reaches_the_players() {
         .unwrap()
         .content_order
         .is_some());
+}
+
+/// A server may be joined at an address that leads to another one. The token
+/// goes to the other one only, and the joined server is still known by its own.
+#[tokio::test]
+async fn a_joined_server_is_recognised_by_the_address_it_was_joined_at() {
+    let host = CoAdminHost::start(&[]).await;
+    let hosts = SavedHosts::beside(&host.root.join("config.json"));
+    let joined: InstanceConfig = serde_json::from_value(serde_json::json!({
+        "id": "friday", "name": "Friday", "description": "", "path": "", "dataDir": "",
+        "remoteHost": "http://mw.example.org", "remoteSyncPort": 25567,
+    }))
+    .unwrap();
+    let config = LerevarConfig {
+        synced_instances: Some(vec![joined]),
+        ..LerevarConfig::default()
+    };
+
+    let id = hosts
+        .add(&host.address, &host.address, &host.token)
+        .await
+        .unwrap();
+    assert!(hosts.list(&config).unwrap()[0].instance_ids.is_empty());
+    let again = hosts
+        .add(&host.address, "http://mw.example.org", &host.token)
+        .await
+        .unwrap();
+    assert_eq!(again, id);
+    assert_eq!(hosts.list(&config).unwrap()[0].instance_ids, ["friday"]);
+    assert_eq!(hosts.client(&id).unwrap().base_url(), host.address);
 }

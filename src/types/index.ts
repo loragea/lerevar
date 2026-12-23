@@ -73,6 +73,7 @@ export * from "./AdminUploadProgress";
 export * from "./ApplyChanges";
 export * from "./ChosenArchive";
 export * from "./EditedServer";
+export * from "./FoundAddress";
 export * from "./LoadOrderEdit";
 export * from "./ManagedPackage";
 export * from "./ManagedPackageState";

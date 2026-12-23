@@ -30,6 +30,10 @@ struct HostRecord {
     id: String,
     /// As [`AdminAddress::address`].
     address: String,
+    /// Other addresses that led here ([`FoundAddress::looked_for`]). They tell
+    /// which joined servers this host runs, and no token is sent to them.
+    #[serde(default)]
+    also_at: Vec<String>,
     /// What the host last called its server.
     #[serde(default)]
     server_name: Option<String>,
@@ -66,6 +70,18 @@ pub struct AdminAddress {
     pub readable_on_the_way: bool,
 }
 
+/// What [`AdminAddress::find`] came to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FoundAddress {
+    #[serde(flatten)]
+    pub address: AdminAddress,
+    /// The address that was typed, written out. A server that was joined with it
+    /// is still known by it, also if it leads to another one.
+    pub looked_for: String,
+}
+
 impl AdminAddress {
     /// The address that `host`, as somebody types it, stands for.
     pub fn of(host: &str, port: u16) -> Result<Self, String> {
@@ -93,18 +109,18 @@ impl AdminAddress {
     /// only reached over HTTPS becomes that, as when a server is joined, and an
     /// address that sends its visitors to the same host over HTTPS becomes that
     /// too. No token is sent, so its owner sees first where it will go.
-    pub async fn find(host: &str, port: u16) -> Result<Self, AdminProblem> {
+    pub async fn find(host: &str, port: u16) -> Result<FoundAddress, AdminProblem> {
         // Checked first, so that an address that will not do is not contacted.
-        Self::of(host, port).map_err(AdminProblem::local)?;
+        let looked_for = Self::of(host, port).map_err(AdminProblem::local)?.address;
         let unreachable =
             |message: String| AdminProblem::new(AdminProblemKind::Unreachable, message);
         let host = resolve_reachable_host(host, port)
             .await
             .map_err(unreachable)?;
         let found = Self::of(&host, port).map_err(AdminProblem::local)?;
-        Ok(match found.moved_to_https().await {
-            Some(address) => address,
-            None => found,
+        Ok(FoundAddress {
+            address: found.moved_to_https().await.unwrap_or(found),
+            looked_for,
         })
     }
 
@@ -166,7 +182,9 @@ impl SavedHosts {
                 Ok(SavedHost {
                     instance_ids: joined
                         .iter()
-                        .filter(|(_, address)| *address == record.address)
+                        .filter(|(_, address)| {
+                            *address == record.address || record.also_at.contains(address)
+                        })
                         .map(|(instance, _)| instance.id.clone())
                         .collect(),
                     address: AdminAddress::of(&record.address, 0).map_err(AdminProblem::local)?,
@@ -179,10 +197,20 @@ impl SavedHosts {
 
     /// Saves `token` for `address`, once the host there has accepted it. An
     /// address that is saved already keeps its id and gets the new token.
-    pub async fn add(&self, address: &str, token: &str) -> Result<String, AdminProblem> {
-        let address = AdminAddress::of(address, 0)
-            .map_err(AdminProblem::local)?
-            .address;
+    /// `looked_for` is [`FoundAddress::looked_for`].
+    pub async fn add(
+        &self,
+        address: &str,
+        looked_for: &str,
+        token: &str,
+    ) -> Result<String, AdminProblem> {
+        let written_out = |address: &str| {
+            AdminAddress::of(address, 0)
+                .map(|address| address.address)
+                .map_err(AdminProblem::local)
+        };
+        let address = written_out(address)?;
+        let looked_for = written_out(looked_for)?;
         let token = token.trim();
         if token.is_empty()
             || token.len() > MAX_TOKEN_LENGTH
@@ -201,16 +229,20 @@ impl SavedHosts {
         };
 
         self.change(|hosts| {
+            let also = (looked_for != address).then_some(looked_for);
             let known = hosts.iter_mut().find(|host| host.address == address);
             if let Some(host) = known {
                 host.token = token.to_string();
                 host.server_name = server_name;
+                host.also_at
+                    .extend(also.filter(|also| !host.also_at.contains(also)));
                 return host.id.clone();
             }
             let id = uuid::Uuid::new_v4().to_string();
             hosts.push(HostRecord {
                 id: id.clone(),
                 address,
+                also_at: also.into_iter().collect(),
                 server_name,
                 token: token.to_string(),
             });

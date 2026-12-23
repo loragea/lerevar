@@ -8,7 +8,7 @@ use lerevar_core::admin::StagedPackage;
 use lerevar_core::admin_client::load_order::LoadOrderEdit;
 use lerevar_core::admin_client::server::{self, EditedServer, ManagedServer};
 use lerevar_core::admin_client::{
-    AdminAddress, AdminProblem, AdminUploads, ChosenArchive, SavedHost, SavedHosts,
+    AdminAddress, AdminProblem, AdminUploads, ChosenArchive, FoundAddress, SavedHost, SavedHosts,
 };
 use tauri::{AppHandle, State};
 
@@ -37,7 +37,7 @@ pub fn list_co_admin_hosts(
 /// The full address behind what somebody typed, to be shown before they enter
 /// the token that will be sent there.
 #[tauri::command]
-pub async fn find_co_admin_host(host: String, port: u16) -> Answer<AdminAddress> {
+pub async fn find_co_admin_host(host: String, port: u16) -> Answer<FoundAddress> {
     explained(AdminAddress::find(&host, port).await)
 }
 
@@ -47,9 +47,10 @@ pub async fn find_co_admin_host(host: String, port: u16) -> Answer<AdminAddress>
 pub async fn add_co_admin_host(
     hosts: State<'_, SavedHosts>,
     address: String,
+    looked_for: String,
     token: String,
 ) -> Answer<String> {
-    explained(hosts.add(&address, &token).await)
+    explained(hosts.add(&address, &looked_for, &token).await)
 }
 
 #[tauri::command]

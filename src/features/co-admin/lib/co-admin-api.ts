@@ -1,8 +1,8 @@
 import type {
-  AdminAddress,
   AdminProblem,
   ChosenArchive,
   EditedServer,
+  FoundAddress,
   LoadOrderEdit,
   ManagedServer,
   SavedHost,
@@ -18,9 +18,9 @@ import { invoke } from "@tauri-apps/api/core";
 export const coAdminApi = {
   hosts: () => invoke<SavedHost[]>("list_co_admin_hosts"),
   findHost: (host: string, port: number) =>
-    invoke<AdminAddress>("find_co_admin_host", { host, port }),
-  addHost: (address: string, token: string) =>
-    invoke<string>("add_co_admin_host", { address, token }),
+    invoke<FoundAddress>("find_co_admin_host", { host, port }),
+  addHost: ({ address, lookedFor }: FoundAddress, token: string) =>
+    invoke<string>("add_co_admin_host", { address, lookedFor, token }),
   forgetHost: (hostId: string) =>
     invoke<void>("forget_co_admin_host", { hostId }),
   server: (hostId: string) =>

@@ -15,7 +15,7 @@ import {
   HOST_ADDRESS_HELP,
   hostAddressError,
 } from "@/features/instances/schemas/host-address-schema";
-import type { AdminAddress } from "@/types";
+import type { FoundAddress } from "@/types";
 import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "wouter";
@@ -78,7 +78,7 @@ export function AddCoAdminHostPage() {
 function AddHostForm(filledIn: { address: string; port: string }) {
   const [host, setHost] = useState(filledIn.address);
   const [port, setPort] = useState(filledIn.port);
-  const [found, setFound] = useState<AdminAddress | null>(null);
+  const [found, setFound] = useState<FoundAddress | null>(null);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -106,7 +106,7 @@ function AddHostForm(filledIn: { address: string; port: string }) {
     if (filledIn.address) void find(filledIn.address, filledIn.port);
   }, [filledIn.address, filledIn.port, find]);
 
-  const save = async (address: string) => {
+  const save = async (address: FoundAddress) => {
     setBusy(true);
     setProblem(null);
     try {
@@ -120,7 +120,7 @@ function AddHostForm(filledIn: { address: string; port: string }) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void (found ? save(found.address) : find(host, port));
+    void (found ? save(found) : find(host, port));
   };
 
   return (

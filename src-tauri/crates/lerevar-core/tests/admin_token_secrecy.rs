@@ -44,18 +44,28 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
 
     // Wrong tokens first: neither is saved.
     let wrong = "f".repeat(64);
-    let refused = hosts.add(&host.address, &wrong).await.unwrap_err();
+    let refused = hosts
+        .add(&host.address, &host.address, &wrong)
+        .await
+        .unwrap_err();
     assert_eq!(refused.kind, AdminProblemKind::TokenRefused);
     told += &serde_json::to_string(&refused.explained()).unwrap();
     let two_lines = format!("{}\n{}", host.token, host.token);
-    let refused = hosts.add(&host.address, &two_lines).await.unwrap_err();
+    let refused = hosts
+        .add(&host.address, &host.address, &two_lines)
+        .await
+        .unwrap_err();
     told += &serde_json::to_string(&refused.explained()).unwrap();
     let mut config = LerevarConfig::default();
     assert!(hosts.list(&config).unwrap().is_empty());
 
     // As it is copied from a file, with the end of its line.
     let id = hosts
-        .add(&format!("{}/", host.address), &format!("{}\n", host.token))
+        .add(
+            &format!("{}/", host.address),
+            &host.address,
+            &format!("{}\n", host.token),
+        )
         .await
         .unwrap();
     let port = host.address.rsplit(':').next().unwrap().parse().unwrap();
