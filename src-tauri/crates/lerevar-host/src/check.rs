@@ -19,7 +19,9 @@ use crate::tls::TlsSettings;
 /// instance is actually hostable.
 ///
 /// The TES3MP runtime is reported but doesn't by itself fail the check, since
-/// `--sync-only` runs never need it. A missing load order *does* fail: a run
+/// `--sync-only` runs never start it. What does fail is a missing password, which
+/// players sync with too, and so a missing `tes3mp-server-default.cfg`. A missing
+/// load order *does* fail: a run
 /// would refuse to guess a mod list, and a client hitting a manifest-less host
 /// gets 404s rather than an empty-but-valid sync.
 ///
@@ -174,7 +176,8 @@ pub fn run_check(
 /// The password this instance is hosted with. An error says what the owner of a
 /// host without the app can do about a missing one.
 pub fn server_password(resolved: &ResolvedConfig, instance_root: &Path) -> Result<String, String> {
-    password_to_host_with(&resolved.config, instance_root).map_err(|error| {
+    let allow_open = resolved.config.allow_servers_without_password;
+    password_to_host_with(allow_open, instance_root).map_err(|error| {
         format!(
             "{error} It is `password` under [General] in tes3mp-server-default.cfg. To host \
              without one, put \"allowServersWithoutPassword\": true in {}.",

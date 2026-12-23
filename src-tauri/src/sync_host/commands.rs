@@ -27,7 +27,10 @@ pub(crate) fn password_to_host(
     let guard = state
         .lock()
         .map_err(|_| "App state lock poisoned".to_string())?;
-    password_to_host_with(&guard.lerevar_config, instance_root)
+    password_to_host_with(
+        guard.lerevar_config.allow_servers_without_password,
+        instance_root,
+    )
 }
 
 fn build_status(

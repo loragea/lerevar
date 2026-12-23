@@ -94,6 +94,23 @@ pub fn deactivate_hosting(
     Ok(())
 }
 
+/// Makes the sync port ask for the password that the game server of `instance_id`
+/// was just started with, if that is the instance being hosted. Without this it
+/// would keep the one from when hosting began, or none.
+pub fn set_hosting_sync_password(
+    sync_host: &SharedSyncHost,
+    instance_id: &str,
+    password: String,
+) -> Result<(), String> {
+    let mut host = sync_host
+        .lock()
+        .map_err(|_| "Sync host lock poisoned".to_string())?;
+    if host.hosting_instance_id.as_deref() == Some(instance_id) {
+        host.hosting_sync_password = Some(password);
+    }
+    Ok(())
+}
+
 /// Refreshes the advertised runtime hint if `instance_id` is the instance
 /// currently hosting.
 ///
@@ -115,4 +132,21 @@ pub fn set_hosting_runtime_hint(
     }
     host.hosting_runtime_hint = runtime_hint;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_hosted_servers_password_reaches_the_sync_port() {
+        let sync_host = new_shared_sync_host();
+        sync_host.lock().unwrap().hosting_instance_id = Some("hosted".to_string());
+        let password = || sync_host.lock().unwrap().hosting_sync_password.clone();
+
+        set_hosting_sync_password(&sync_host, "another", "theirs".to_string()).unwrap();
+        assert_eq!(password(), None);
+        set_hosting_sync_password(&sync_host, "hosted", "ours".to_string()).unwrap();
+        assert_eq!(password().as_deref(), Some("ours"));
+    }
 }

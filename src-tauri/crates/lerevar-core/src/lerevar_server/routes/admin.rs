@@ -56,10 +56,11 @@ use crate::admin::{
     Capability, ADMIN_APPLY_EVENT, ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT,
 };
 use crate::instance_data::LoadOrder;
+use crate::instance_setup::password_to_host_with;
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::ProcessRole;
 use crate::reporter::emit_event;
-use crate::sync_host::activate_hosting;
+use crate::sync_host::{activate_hosting, set_hosting_sync_password};
 
 use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required, ManifestSummary};
 
@@ -853,6 +854,17 @@ async fn restart(
         Err((status, message)) => return error_response(status, message),
     };
 
+    // Before the stop, so that a refusal leaves the running server up.
+    let password = match password_to_host_with(ctx.open_servers_allowed, &hosted.instance_root) {
+        Ok(password) => password,
+        Err(error) => {
+            return error_response(
+                StatusCode::CONFLICT,
+                format!("Not restarted: {error} Only the host's owner can change this."),
+            )
+        }
+    };
+
     // Blocking: the stop reaps the process group so the game port is free
     // before the relaunch binds it.
     let sink = ctx.sink.clone();
@@ -876,6 +888,11 @@ async fn restart(
         Ok(outcome) => outcome,
         Err(error) => return error.into_response(),
     };
+
+    // The new process asks for the password in the cfg now, so the sync port does too.
+    if let Err(error) = set_hosting_sync_password(&ctx.sync_host, &hosted.instance_id, password) {
+        return error_response(StatusCode::INTERNAL_SERVER_ERROR, error);
+    }
 
     // The new process read the plugin list the last apply wrote, so whatever
     // was stale about the old one is settled.

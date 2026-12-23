@@ -43,6 +43,9 @@ pub struct ServerContext {
     /// `POST /admin/restart`, which is the desktop app and a `--sync-only`
     /// daemon.
     pub server_restart: Arc<ServerRestartState>,
+    /// The owner's `allow_servers_without_password`. A restart reads the server's
+    /// cfg anew and must not start an open server that the owner did not allow.
+    pub open_servers_allowed: bool,
 }
 
 impl ServerContext {
@@ -62,7 +65,13 @@ impl ServerContext {
             admin_write_lock: Arc::new(tokio::sync::Mutex::new(())),
             tes3mp_plugin_list_stale: Arc::new(AtomicBool::new(false)),
             server_restart: Arc::new(ServerRestartState::new()),
+            open_servers_allowed: false,
         }
+    }
+
+    pub fn with_open_servers_allowed(mut self, allowed: bool) -> Self {
+        self.open_servers_allowed = allowed;
+        self
     }
 
     pub fn with_sink(mut self, sink: Arc<dyn EventSink>) -> Self {

@@ -330,6 +330,7 @@ lerevar-host --check
   tes3mp runtime: OpenMW 0.47 at /srv/lerevar/mundus/tes3mp
   tes3mp server:  found (/srv/lerevar/mundus/tes3mp/tes3mp-server)
   tes3mp build:   68954091c54d0596037c4fb54d2812313b7582a1
+  password:       set
   load order:     4 package(s), 4 enabled, 3 plugin(s)
   manifest:       none yet (…/data/.lerevar/manifest.json) — a run rebuilds it
   result:         OK

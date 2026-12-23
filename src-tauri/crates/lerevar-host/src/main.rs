@@ -166,6 +166,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
     let server_ctx = ServerContext::builder(sync_host.clone(), manifest_cache.clone())
         .with_sink(sink.clone())
         .with_process_manager(process_manager.clone())
+        .with_open_servers_allowed(resolved.config.allow_servers_without_password)
         .shared();
 
     // The hint is advertised, not applied: a malformed one costs players a

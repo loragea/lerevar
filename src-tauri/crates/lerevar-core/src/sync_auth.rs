@@ -13,8 +13,8 @@ pub fn sync_password_required(expected: &str) -> bool {
 ///
 /// An empty `expected` means the host set no password and accepts everything,
 /// including a request that sends no header at all — documented behaviour, not
-/// an oversight (`docs/headless-hosting.md`: "An empty password means anyone
-/// who can reach the sync port can download the mod list").
+/// an oversight. Such a host exists only where its owner allowed servers without
+/// a password (`instance_setup::password_to_host_with`).
 ///
 /// When a password *is* set, the comparison is constant-time in the contents
 /// of both strings: it examines every byte of the longer of the two and folds

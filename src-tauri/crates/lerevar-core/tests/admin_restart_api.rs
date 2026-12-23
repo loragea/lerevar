@@ -345,6 +345,23 @@ async fn restart_replaces_the_running_game_server_and_clears_the_stale_flag() {
     assert_eq!(busy.status(), reqwest::StatusCode::CONFLICT);
     drop(held);
 
+    // ---- A server that lost its password is left as it was -----------------------
+    let server_cfg = instance_root.join("tes3mp/tes3mp-server-default.cfg");
+    write(&server_cfg, b"[General]\nport = 25565\npassword =\n");
+    let open = client
+        .post(format!("{base}/admin/restart"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(open.status(), reqwest::StatusCode::CONFLICT);
+    assert!(open.text().await.unwrap().contains("needs a password"));
+    assert_eq!(
+        manager.pid(INSTANCE_ID, ProcessRole::Server).unwrap(),
+        Some(original_pid)
+    );
+    write(&server_cfg, b"[General]\nport = 25565\npassword = marlin\n");
+
     // ---- The restart itself ------------------------------------------------------
     let response = client
         .post(format!("{base}/admin/restart"))
@@ -380,6 +397,16 @@ async fn restart_replaces_the_running_game_server_and_clears_the_stale_flag() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+
+    // ---- The sync port asks for the password the new server has ------------------
+    let sync_as = |password: &str| {
+        client
+            .get(format!("{base}/"))
+            .header("X-Lerevar-Sync-Password", password)
+            .send()
+    };
+    assert_eq!(sync_as("marlin").await.unwrap().status(), 200);
+    assert_eq!(sync_as(SYNC_PASSWORD).await.unwrap().status(), 401);
 
     // ---- Status reflects it ------------------------------------------------------
     let status = get_status(&client, &base, &token).await;

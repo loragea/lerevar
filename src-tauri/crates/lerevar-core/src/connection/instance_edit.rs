@@ -84,7 +84,10 @@ pub fn update_instance(
             .ok_or_else(|| format!("Instance not found: {}", edit.id))?
             .clone();
         if instance.remote_host.is_none() {
-            require_server_password(&guard.lerevar_config, &edit.password)?;
+            require_server_password(
+                guard.lerevar_config.allow_servers_without_password,
+                &edit.password,
+            )?;
         }
         instance
     };

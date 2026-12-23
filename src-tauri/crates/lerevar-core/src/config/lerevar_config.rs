@@ -582,7 +582,10 @@ pub async fn add_instance(
             .event_sink
             .clone()
             .ok_or_else(|| "Event sink not initialized".to_string())?;
-        require_server_password(&guard.lerevar_config, &new_instance.password)?;
+        require_server_password(
+            guard.lerevar_config.allow_servers_without_password,
+            &new_instance.password,
+        )?;
         (
             sink,
             TrustedRuntimeRepos::from_config(&guard.lerevar_config),

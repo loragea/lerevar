@@ -278,6 +278,11 @@ pub async fn save_and_host_instance(
     let instance_root_for_host = instance_root.clone();
     let progress_instance_id = instance_id.clone();
     let app_for_host = app.clone();
+    // Before the rebuild, which can take minutes. The load order is kept all the same.
+    if let Err(error) = password_to_host(&state, &instance_root) {
+        save_load_order(&data_dir, &load_order)?;
+        return Err(error);
+    }
     let manifest = tauri::async_runtime::spawn_blocking(move || {
         let mut progress = progress_emitter(app, &progress_instance_id, operation_id);
         if let Some(emitter) = progress.as_mut() {
@@ -336,6 +341,8 @@ pub async fn set_hosting_instance(
     let data_dir_for_host = data_dir.clone();
     let instance_root_for_host = instance_root.clone();
     let load_order = load_load_order(&data_dir)?;
+    // Before the rebuild, which can take minutes.
+    password_to_host(&state, &instance_root)?;
     let progress_instance_id = instance_id.clone();
     let app_for_host = app.clone();
     let manifest = tauri::async_runtime::spawn_blocking(move || {
