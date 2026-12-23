@@ -636,7 +636,6 @@ function DeletePackageDialog({
           <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
-            className="text-primary-foreground"
             disabled={deleting}
             onClick={(event) => {
               event.preventDefault();
