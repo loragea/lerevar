@@ -6,15 +6,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use lerevar_core::config::lerevar_config::load_lerevar_config_at;
+use lerevar_core::config::lerevar_config::{load_lerevar_config_at, update_synced_instance};
 use lerevar_core::connection::runtime_switch::{switch_instance_runtime, RuntimeChoice};
 use lerevar_core::data::{InstanceConfig, LerevarConfig};
-use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
+use lerevar_core::instance_data::{
+    build_manifest, load_load_order, load_manifest, scan_and_merge_load_order,
+};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{serve, try_bind};
 use lerevar_core::process_manager::{ProcessManager, ProcessRole};
 use lerevar_core::reporter::{EventSink, NullEventSink};
 use lerevar_core::runtime::{RuntimeMismatch, RuntimeSource, TargetPlatform};
+use lerevar_core::sync_client::record_sync;
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 use lerevar_core::AppState;
 use serde_json::json;
@@ -220,6 +223,72 @@ async fn a_server_the_player_hosts_keeps_its_tes3mp() {
     assert!(refused.contains("a server you host"), "{refused}");
     let world = "owned/tes3mp/TES3MP/server/data/world.json";
     assert!(scratch.path(world).is_file());
+}
+
+/// Does something with the instance once, while the new TES3MP is prepared.
+struct Meanwhile<F>(Mutex<Option<F>>);
+
+impl<F: FnOnce() + Send + 'static> EventSink for Meanwhile<F> {
+    fn emit(&self, _event: &'static str, _payload: serde_json::Value) {
+        if let Some(act) = self.0.lock().unwrap().take() {
+            act();
+        }
+    }
+}
+
+fn meanwhile(act: impl FnOnce() + Send + 'static) -> Arc<dyn EventSink> {
+    Arc::new(Meanwhile(Mutex::new(Some(act))))
+}
+
+#[tokio::test]
+async fn what_the_player_changes_during_the_download_stays_changed() {
+    let scratch = Scratch::new("choose-tes3mp-renamed");
+    let port = start_host(&scratch.path("host")).await;
+    let state = Arc::new(players_app(&scratch, port));
+    let games = ProcessManager::new();
+    let other = scratch.path("downloads/other");
+    tes3mp(&other, HOSTS_BUILD);
+
+    let theirs = state.clone();
+    let rename = meanwhile(move || {
+        let config = theirs.lock().unwrap().lerevar_config.clone();
+        let mut instance = config.synced_instances.unwrap().remove(0);
+        instance.name = "Friday evenings".to_string();
+        update_synced_instance(&theirs, instance).unwrap();
+    });
+    let remaining = choose(&state, &games, rename, "joined", &other).await;
+    assert_eq!(remaining, Ok(None));
+    let saved = || load_lerevar_config_at(&scratch.path("config.json")).unwrap();
+    let instance = saved().synced_instances.unwrap().remove(0);
+    assert_eq!(instance.name, "Friday evenings");
+    assert!(instance.runtime.is_some());
+
+    // Nor does a sync that began before it all bring the old ones back.
+    let manifest = load_manifest(&scratch.path("joined/data")).unwrap();
+    let (synced, _) = record_sync(&state, "joined", &manifest).unwrap();
+    assert_eq!(synced.name, "Friday evenings");
+    assert_eq!(synced.runtime, instance.runtime);
+    assert!(saved().synced_instances.unwrap()[0]
+        .last_synced_at
+        .is_some());
+
+    // One the player removes meanwhile gets no TES3MP.
+    let theirs = state.clone();
+    let remove = meanwhile(move || {
+        theirs.lock().unwrap().lerevar_config.synced_instances = None;
+    });
+    let old = scratch.path("downloads/old");
+    tes3mp(&old, OTHER_BUILD);
+    let refused = choose(&state, &games, remove, "joined", &old).await;
+    assert!(refused.unwrap_err().contains("not found"));
+    let version = scratch.path("joined/tes3mp/resources/version");
+    assert!(std::fs::read_to_string(version)
+        .unwrap()
+        .contains(HOSTS_BUILD));
+    assert_eq!(
+        folders(&scratch.path("joined")),
+        ["data", "profile", "tes3mp"]
+    );
 }
 
 /// Starts "the game" as soon as the new TES3MP is being prepared, as a player

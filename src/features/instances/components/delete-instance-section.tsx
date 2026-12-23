@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { useBackgroundOperation } from "@/features/instances/context/background-operation-context";
 import type { InstanceConfig } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
 import { Loader2, Trash2 } from "lucide-react";
@@ -30,6 +31,8 @@ export function DeleteInstanceSection({
   const [open, setOpen] = useState(false);
   const [deleteDataDirectory, setDeleteDataDirectory] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Its folder is being written to.
+  const replacingRuntime = useBackgroundOperation().isRunning("updateRuntime");
 
   const confirmDelete = async () => {
     setDeleting(true);
@@ -63,6 +66,7 @@ export function DeleteInstanceSection({
       <AlertDialogTrigger asChild>
         <Button
           variant="outline"
+          disabled={replacingRuntime}
           className="h-10 w-full border-destructive/40 font-display tracking-[0.15em] text-destructive uppercase hover:border-destructive/60 hover:bg-destructive/5 hover:text-destructive"
         >
           <Trash2 data-icon="inline-start" />

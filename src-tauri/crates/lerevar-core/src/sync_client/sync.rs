@@ -1,14 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 
-use crate::data::InstanceConfig;
+use crate::config::lerevar_config::update_synced_instance;
+use crate::data::{InstanceConfig, LerevarConfig};
 use crate::instance_data::{
-    load_load_order, load_manifest, manifest_path, manifests_differ, resolve_package_data_dir,
-    resolve_synced_load_order, validate_manifest_against_disk, write_instance_launch_cfg,
-    LerevarManifest, ManifestValidationResult, ResolvedOpenMwConfig,
+    find_instance_by_id, load_load_order, load_manifest, manifest_path, manifests_differ,
+    resolve_package_data_dir, resolve_synced_load_order, validate_manifest_against_disk,
+    write_instance_launch_cfg, LerevarManifest, ManifestValidationResult, ResolvedOpenMwConfig,
 };
 use crate::instance_setup::instance_tes3mp_dir;
 use crate::reporter::{emit_event, EventSink};
@@ -16,6 +17,7 @@ use crate::runtime::{
     client_build, runtime_mismatch, Builds, RuntimeMismatch, TrustedRuntimeRepos,
 };
 use crate::sync_paths::refuse_lerevars_own_folders;
+use crate::AppState;
 
 use super::apply::apply_manifest_to_load_order;
 use super::coordinator::SyncCoordinator;
@@ -499,6 +501,28 @@ fn finalize_after_sync(
         &manifest.instance_settings,
     )?;
     Ok(())
+}
+
+/// Puts a finished sync on record and returns the instance as it is now.
+///
+/// It is read again for that. A sync can take an hour, and saving what was read
+/// before it would undo what the player has changed since, such as its TES3MP.
+pub fn record_sync(
+    state: &Mutex<AppState>,
+    instance_id: &str,
+    manifest: &LerevarManifest,
+) -> Result<(InstanceConfig, LerevarConfig), String> {
+    let mut instance = {
+        let guard = state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?;
+        find_instance_by_id(&guard.lerevar_config, instance_id)
+            .ok_or_else(|| format!("Instance not found: {instance_id}"))?
+            .clone()
+    };
+    touch_last_synced(&mut instance, manifest);
+    let config = update_synced_instance(state, instance.clone())?;
+    Ok((instance, config))
 }
 
 pub fn touch_last_synced(instance: &mut InstanceConfig, manifest: &LerevarManifest) {

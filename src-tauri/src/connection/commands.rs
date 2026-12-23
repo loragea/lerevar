@@ -18,10 +18,10 @@ use crate::process_manager::{
 };
 use crate::reporter::{emit_event, EventSink, TauriEventSink};
 use crate::sync_client::{
-    check_game_files_for_host, game_host, other_joined_servers, player_game_folder,
+    check_game_files_for_host, game_host, other_joined_servers, player_game_folder, record_sync,
     refresh_instance_host, resolve_reachable_address, run_instance_sync, sync_if_needed,
-    touch_last_synced, write_synced_client_connection, GameFilesProblem, ResolvedAddress,
-    SyncCoordinator, SyncOutcome,
+    write_synced_client_connection, GameFilesProblem, ResolvedAddress, SyncCoordinator,
+    SyncOutcome,
 };
 use crate::sync_host::commands::password_to_host;
 use crate::sync_host::{set_hosting_sync_password, SharedSyncHost};
@@ -218,11 +218,8 @@ pub async fn sync_instance_from_remote(
     .await?;
 
     if outcome.validation.valid {
-        let data_dir = resolve_package_data_dir(&instance);
-        let manifest = load_manifest(&data_dir)?;
-        let mut updated = instance;
-        touch_last_synced(&mut updated, &manifest);
-        let config = update_synced_instance(state.inner(), updated)?;
+        let manifest = load_manifest(&resolve_package_data_dir(&instance))?;
+        let (_, config) = record_sync(state.inner(), &instance_id, &manifest)?;
         emit_event(&*sink, "on_config_change", &config);
     }
 
@@ -376,18 +373,11 @@ pub async fn launch_instance_client(
             return Err(mismatch.message.clone());
         }
 
-        let data_dir = resolve_package_data_dir(&instance);
-        let manifest = load_manifest(&data_dir)?;
+        let manifest = load_manifest(&resolve_package_data_dir(&instance))?;
+        let (synced, config) = record_sync(state.inner(), &instance_id, &manifest)?;
+        instance = synced;
         write_synced_client_connection(&instance, &manifest)?;
-
-        let mut updated = instance.clone();
-        touch_last_synced(&mut updated, &manifest);
-        if updated.tes3mp_server_port != instance.tes3mp_server_port
-            || updated.last_synced_at != instance.last_synced_at
-        {
-            let config = update_synced_instance(state.inner(), updated)?;
-            emit_event(&*sink, "on_config_change", &config);
-        }
+        emit_event(&*sink, "on_config_change", &config);
     } else {
         let tes3mp_dir = instance_tes3mp_dir(Path::new(&instance.path));
         write_owned_client_connection(&tes3mp_dir)?;
