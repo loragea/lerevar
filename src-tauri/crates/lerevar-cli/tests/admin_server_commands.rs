@@ -19,6 +19,14 @@ fn write(path: &Path, contents: &[u8]) {
     std::fs::write(path, contents).unwrap();
 }
 
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Runs one command and returns what a person would have seen on stdout.
 async fn run(
     client: &AdminClient,
@@ -54,6 +62,7 @@ impl Runner for AtOnce {
 #[tokio::test]
 async fn the_cli_makes_removes_restores_and_purges_servers() {
     let root = std::env::temp_dir().join(format!("lerevar-cli-servers-{}", uuid::Uuid::new_v4()));
+    let _folder = Folder(root.clone());
     let first = root.join("first");
     for name in ["first", "friday"] {
         let tes3mp = root.join(name).join("tes3mp");
@@ -134,6 +143,7 @@ async fn the_cli_makes_removes_restores_and_purges_servers() {
     assert!(text.contains("Friday evenings is removed"), "{text}");
     assert!(text.contains("by ada"), "{text}");
     assert!(text.contains("can be deleted for good from"), "{text}");
+    assert!(text.contains("kept for 30 days"), "{text}");
     let too_early = ask(ServerAction::Purge {
         name: name.clone(),
         yes,
@@ -172,6 +182,11 @@ async fn the_cli_makes_removes_restores_and_purges_servers() {
     let error = ask(add("tuesday")).await.unwrap_err();
     assert!(error.contains("game port"), "{error}");
 
+    let text = ask(remove("monday")).await.unwrap();
+    assert!(text.contains("`server purge` can delete it"), "{text}");
+    assert!(!text.contains("30 days"), "{text}");
+    assert!(text.contains("`server restore monday`"), "{text}");
+
     // A name that would be another address does not leave this machine.
     let error = ask(remove("../status")).await.unwrap_err();
     assert!(!error.contains("host"), "{error}");
@@ -196,5 +211,4 @@ async fn the_cli_makes_removes_restores_and_purges_servers() {
     assert!(error.contains("--server"), "{error}");
 
     server.abort();
-    let _ = std::fs::remove_dir_all(&root);
 }

@@ -94,11 +94,12 @@ pub async fn run(
     let server: AdminServer = parse(&response.body)?;
     render::server(&server, base, out)?;
     if let ServerAction::Remove { name, .. } = action {
-        writeln!(
-            out,
-            "It is kept for {KEPT_DAYS} days at least. `server restore {name}` brings it back."
-        )
-        .map_err(super::write_error)?;
+        // One that was made today may go at once.
+        if !server.deletable {
+            write!(out, "It is kept for {KEPT_DAYS} days at least. ")
+                .map_err(super::write_error)?;
+        }
+        writeln!(out, "`server restore {name}` brings it back.").map_err(super::write_error)?;
     }
     if let ServerAction::Add { name, .. } = action {
         writeln!(
