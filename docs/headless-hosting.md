@@ -461,9 +461,10 @@ status` and the app's co-admin page say since when it is down and why the last s
 failed. TES3MP is run by a script, so a crash shows as an exit status above 128: 139 is a
 segmentation fault.
 
-Every start reads `tes3mp-server-default.cfg` again. If the password is gone from it,
-the server stays down until there is one, unless
-[the config allows servers without one](#2-a-tes3mp-server-install). After a change of
+Every start reads `tes3mp-server-default.cfg` again. What has changed in it is in force from
+then on, for the game and for syncing alike. Until then players sync with the password that
+the game asks for. If the password is gone from it, the server stays down until there is one,
+unless [the config allows servers without one](#2-a-tes3mp-server-install). After a change of
 the game port, restart the daemon: players are told the new one only then, or when a
 co-admin applies.
 

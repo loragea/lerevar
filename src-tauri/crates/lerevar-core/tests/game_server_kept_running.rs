@@ -26,6 +26,7 @@ use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::process_manager::ProcessManager;
 use lerevar_core::reporter::{CollectingEventSink, EventSink};
+use lerevar_core::sync_auth::SYNC_PASSWORD_HEADER;
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 use tokio::task::JoinHandle;
 
@@ -528,6 +529,34 @@ async fn the_game_requires_what_players_are_told() {
     std::fs::write(manifest_path(&host.data_dir()), old).unwrap();
     host.restart().await.unwrap();
     assert!(!required().contains(checksum), "{}", required());
+}
+
+/// A manifest that is built before the restart has the next password in it. Whoever syncs
+/// with the one from before is not to learn it.
+#[tokio::test]
+async fn players_are_told_the_password_that_the_game_asks_for() {
+    let host = Host::new("in-force", pauses());
+    host.keep_running();
+    host.until_up(1).await;
+    let listener = try_bind(0).await.unwrap();
+    let address = listener.local_addr().unwrap().port();
+    tokio::spawn(serve(listener, router(host.ctx.clone())));
+    let told = async |password: &str| {
+        let request = reqwest::Client::new()
+            .get(format!("http://127.0.0.1:{address}/manifest"))
+            .header(SYNC_PASSWORD_HEADER, password);
+        let manifest = request.send().await.unwrap().json::<LerevarManifest>();
+        manifest.await.unwrap().tes3mp_server_password
+    };
+
+    host.set_password("herring");
+    let (root, data_dir) = (host.root.join("instance"), host.data_dir());
+    let load_order = load_load_order(&data_dir).unwrap();
+    build_manifest("kept", "Kept", &root, &data_dir, &load_order, &mut None).unwrap();
+    assert_eq!(host.manifest().tes3mp_server_password, "herring");
+    assert_eq!(told("swordfish").await, "swordfish");
+    host.restart().await.unwrap();
+    assert_eq!(told("herring").await, "herring");
 }
 
 /// The owner edits the cfg while a restart waits for the game port.

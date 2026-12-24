@@ -23,6 +23,9 @@ pub struct SyncHostState {
     pub hosting_instance_root: Option<PathBuf>,
     /// Cached TES3MP sync password so file requests do not re-read server cfg every time.
     pub hosting_sync_password: Option<String>,
+    /// What players are told that the server is called. Without it, what the manifest
+    /// says.
+    pub hosting_name: Option<String>,
     /// The hosted instance's `runtime_hint`, served in the manifest summary
     /// so a connecting client's runtime picker can preselect it. Snapshotted
     /// at activation (the config is not readable from the request path) and
@@ -87,6 +90,7 @@ pub fn deactivate_hosting(
         host.hosting_data_dir = None;
         host.hosting_instance_root = None;
         host.hosting_sync_password = None;
+        host.hosting_name = None;
         host.hosting_runtime_hint = None;
     }
 
@@ -111,6 +115,23 @@ pub fn set_hosting_sync_password(
         .map_err(|_| "Sync host lock poisoned".to_string())?;
     if host.hosting_instance_id.as_deref() == Some(instance_id) {
         host.hosting_sync_password = Some(password);
+    }
+    Ok(())
+}
+
+/// The same, and players are told this name from the same moment on.
+pub(crate) fn set_hosting_password_and_name(
+    sync_host: &SharedSyncHost,
+    instance_id: &str,
+    password: String,
+    name: Option<String>,
+) -> Result<(), String> {
+    let mut host = sync_host
+        .lock()
+        .map_err(|_| "Sync host lock poisoned".to_string())?;
+    if host.hosting_instance_id.as_deref() == Some(instance_id) {
+        host.hosting_sync_password = Some(password);
+        host.hosting_name = name;
     }
     Ok(())
 }

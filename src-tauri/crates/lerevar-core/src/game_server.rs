@@ -7,7 +7,8 @@
 //!
 //! **There is one way to start it,** `start`, for the first start, the one after
 //! a death and the one a co-admin asks for ([`restart`]). It reads the server's
-//! cfg anew, so an owner's change is in force from then on, and a server whose
+//! cfg anew, so an owner's change is in force from then on, for
+//! the game and for the sync port alike, and a server whose
 //! password was taken out of it does not come up open. The plugins it requires
 //! are those of the manifest that players are served, whatever is on disk by
 //! then, or a mod updated since would lock every player out.
@@ -22,7 +23,7 @@
 //! before it waits for the lock, so that nothing is started again behind it.
 
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -33,13 +34,13 @@ use serde::Serialize;
 use crate::admin::AdminGameServerDown;
 use crate::instance_data::load_manifest;
 use crate::instance_setup::{
-    instance_tes3mp_dir, password_to_host_with, read_tes3mp_server_settings, Tes3mpServerSettings,
+    instance_tes3mp_dir, read_tes3mp_server_settings, require_server_password, Tes3mpServerSettings,
 };
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::{
     launch_tes3mp_server, launch_tes3mp_server_requiring, ProcessManager, ProcessRole,
 };
-use crate::sync_host::{set_hosting_sync_password, SyncHostState};
+use crate::sync_host::{set_hosting_password_and_name, SyncHostState};
 
 /// How long the loop waits for what.
 #[derive(Debug, Clone, Copy)]
@@ -438,20 +439,17 @@ fn start(
     let label = &ctx.log_label;
     server.still_wanted()?;
 
-    let password = || {
-        password_to_host_with(ctx.open_servers_allowed, root).map_err(|error| {
-            StartError::Refused(format!("{error} Only the host's owner can change this."))
-        })
-    };
     // Before the stop, so that a refusal leaves a running server up.
-    password()?;
-    let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(root))?;
+    let settings = settings_to_start_with(ctx, root)?;
     let manifest = load_manifest(data_dir)?;
 
     manager.stop_blocking(Some(ctx.sink.clone()), id, ProcessRole::Server)?;
     server.state().launched = None;
     wait_for_game_port(server, &settings)?;
     server.still_wanted()?;
+    // Once more, as the owner may have changed it during the wait: TES3MP reads
+    // the cfg when it is launched, and the sync port has to ask for the same.
+    let settings = settings_to_start_with(ctx, root)?;
     let (told, port) = (manifest.tes3mp_server_port, settings.port);
     if told != port {
         log::warn!(
@@ -462,9 +460,8 @@ fn start(
 
     // An apply that ends after this finds the server up and sets it again.
     ctx.tes3mp_plugin_list_stale.store(false, Ordering::Relaxed);
-    // Once more, as the owner may have changed it during the wait: TES3MP reads
-    // the cfg when it is launched, and the sync port has to ask for the same.
-    set_hosting_sync_password(&ctx.sync_host, id, password()?)?;
+    let (password, name) = (settings.password.clone(), ctx.display_name());
+    set_hosting_password_and_name(&ctx.sync_host, id, password, name)?;
     let (sink, manager) = (ctx.sink.clone(), Arc::clone(manager));
     let required = &manifest.required_data_files;
     if required.is_empty() {
@@ -474,11 +471,21 @@ fn start(
         launch_tes3mp_server_requiring(sink, manager, id, root, required)?;
     }
     server.note_launch();
-    log::info!(
-        "{label}TES3MP dedicated server launched for instance \"{id}\" on port {}",
-        settings.port
-    );
+    log::info!("{label}TES3MP dedicated server launched for instance \"{id}\" on port {port}");
     Ok(())
+}
+
+/// What the server's cfg says now, if a server may be started with it.
+fn settings_to_start_with(
+    ctx: &ServerContext,
+    root: &Path,
+) -> Result<Tes3mpServerSettings, StartError> {
+    let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(root)).map_err(|error| {
+        StartError::Refused(format!("{error} Only the host's owner can change this."))
+    })?;
+    require_server_password(ctx.open_servers_allowed, &settings.password)
+        .map_err(|error| StartError::Refused(format!("{error} Set one in its settings.")))?;
+    Ok(settings)
 }
 
 /// TES3MP itself only exits when its port is taken, and says why in its own log.
@@ -487,16 +494,9 @@ fn wait_for_game_port(
     settings: &Tes3mpServerSettings,
 ) -> Result<(), StartError> {
     let port = settings.port;
-    let address: IpAddr = settings
-        .local_address
-        .parse()
-        .unwrap_or(Ipv4Addr::UNSPECIFIED.into());
     let deadline = Instant::now() + server.pauses.port;
     loop {
-        // Any other error is left for TES3MP to run into.
-        let taken = UdpSocket::bind((address, port))
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse);
-        if !taken {
+        if !game_port_is_taken(settings) {
             return Ok(());
         }
         server.still_wanted()?;
@@ -507,4 +507,14 @@ fn wait_for_game_port(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Any other error than that it is taken is left for TES3MP to run into.
+fn game_port_is_taken(settings: &Tes3mpServerSettings) -> bool {
+    let address: IpAddr = settings
+        .local_address
+        .parse()
+        .unwrap_or(Ipv4Addr::UNSPECIFIED.into());
+    UdpSocket::bind((address, settings.port))
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
 }

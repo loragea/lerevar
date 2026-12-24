@@ -231,13 +231,14 @@ fn admins_file(ctx: &ServerContext) -> Result<PathBuf, (StatusCode, &'static str
 }
 
 /// The hosted instance, cloned out from under the sync-host mutex in one
-/// take. Every write route needs all four, and the lock is never held across
-/// an await.
+/// take. The lock is never held across an await.
 struct Hosted {
     instance_id: String,
     instance_root: PathBuf,
     data_dir: PathBuf,
     sync_password: String,
+    /// What players are told that it is called, where the manifest does not say it.
+    name: Option<String>,
 }
 
 fn hosted_instance(ctx: &ServerContext) -> Result<Hosted, (StatusCode, &'static str)> {
@@ -254,6 +255,7 @@ fn hosted_instance(ctx: &ServerContext) -> Result<Hosted, (StatusCode, &'static 
         // An instance with no password hosts openly; that is a valid state,
         // not a missing one.
         sync_password: host.hosting_sync_password.clone().unwrap_or_default(),
+        name: host.hosting_name.clone(),
     })
 }
 
@@ -469,10 +471,11 @@ pub(super) async fn require_capability(
 }
 
 async fn admin_status(State(ctx): State<Arc<ServerContext>>) -> Response {
-    let (instance_id, data_dir) = match ctx.sync_host.lock() {
+    let (instance_id, data_dir, name) = match ctx.sync_host.lock() {
         Ok(host) => (
             host.hosting_instance_id.clone(),
             host.hosting_data_dir.clone(),
+            host.hosting_name.clone(),
         ),
         Err(_) => {
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Sync host lock poisoned")
@@ -507,6 +510,7 @@ async fn admin_status(State(ctx): State<Arc<ServerContext>>) -> Response {
         ctx.tes3mp_plugin_list_stale.load(Ordering::Relaxed),
     );
     status.server_name = ctx.name.clone();
+    status.instance_name = name.or(status.instance_name);
     Json(status).into_response()
 }
 
@@ -960,8 +964,10 @@ async fn apply(
     let instance_id = hosted.instance_id.clone();
     let instance_root = hosted.instance_root.clone();
     let data_dir = hosted.data_dir.clone();
+    let instance_name = hosted.name.clone();
     let outcome = blocking(move || {
-        let instance_name = instance_name_for_rebuild(&data_dir, &instance_id);
+        let instance_name =
+            instance_name.unwrap_or_else(|| instance_name_for_rebuild(&data_dir, &instance_id));
         Ok(execute_apply(
             &instance_id,
             &instance_name,

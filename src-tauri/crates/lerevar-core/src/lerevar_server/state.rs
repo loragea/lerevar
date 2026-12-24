@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::game_server::GameServer;
 use crate::process_manager::ProcessManager;
@@ -50,6 +50,9 @@ pub struct ServerContext {
     pub admins_file: Option<PathBuf>,
     /// Its word in the address, and `None` for the first server of a host.
     pub name: Option<String>,
+    /// What the server is called from the next start of its game on. `None` for one that
+    /// is called what its manifest says, as the first server of a host.
+    pub display_name: Arc<Mutex<Option<String>>>,
     /// Set once the server has been removed. Whoever waited for
     /// [`Self::admin_write_lock`] meanwhile must not write to its folder any more.
     pub gone: Arc<AtomicBool>,
@@ -78,6 +81,7 @@ impl ServerContext {
             open_servers_allowed: false,
             admins_file: None,
             name: None,
+            display_name: Arc::default(),
             gone: Arc::new(AtomicBool::new(false)),
             log_label: String::new(),
         }
@@ -98,6 +102,25 @@ impl ServerContext {
         self.log_label = log_label(name);
         self.name = Some(name.to_string());
         self
+    }
+
+    /// Has players told this name, whatever the manifest says, from now on.
+    pub fn with_display_name(self, display_name: &str) -> Self {
+        self.set_display_name(display_name);
+        if let Ok(mut host) = self.sync_host.lock() {
+            host.hosting_name = Some(display_name.to_string());
+        }
+        self
+    }
+
+    pub(crate) fn set_display_name(&self, display_name: &str) {
+        let name = self.display_name.lock();
+        *name.unwrap_or_else(PoisonError::into_inner) = Some(display_name.to_string());
+    }
+
+    pub(crate) fn display_name(&self) -> Option<String> {
+        let name = self.display_name.lock();
+        name.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub fn with_sink(mut self, sink: Arc<dyn EventSink>) -> Self {

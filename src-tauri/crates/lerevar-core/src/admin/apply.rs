@@ -205,9 +205,9 @@ pub fn execute_apply(
 
 /// The instance name to build the manifest under.
 ///
-/// The hosting state records an id but no name — the only place a name is
-/// written is the manifest itself — so an apply reuses the name the current
-/// manifest carries and falls back to the id when there is no manifest yet
+/// The hosting state of the first server records an id but no name — the only
+/// place its name is written is the manifest itself — so an apply reuses the name
+/// the current manifest carries and falls back to the id when there is no manifest yet
 /// (a first apply on a `--no-manifest-rebuild` host).
 pub fn instance_name_for_rebuild(data_dir: &Path, instance_id: &str) -> String {
     crate::instance_data::load_manifest(data_dir)
