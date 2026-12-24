@@ -13,7 +13,7 @@ use lerevar_core::instance_data::{
     build_manifest, load_load_order, load_manifest, scan_and_merge_load_order,
 };
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::process_manager::{ProcessManager, ProcessRole};
 use lerevar_core::reporter::{EventSink, NullEventSink};
 use lerevar_core::runtime::{RuntimeMismatch, RuntimeSource, TargetPlatform};
@@ -93,7 +93,7 @@ async fn start_host(root: &Path) -> u16 {
     let listener = try_bind(0).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
-        let _ = serve(listener, ctx).await;
+        let _ = serve(listener, router(ctx)).await;
     });
     port
 }

@@ -136,8 +136,12 @@ pub fn token_hash(token: &str) -> String {
 /// Reads the store. A missing file is an empty store, not an error: a host
 /// that has never created an admin simply has no admins.
 pub fn load_admins(data_dir: &Path) -> Result<AdminStore, String> {
-    let path = admins_file_path(data_dir);
-    let raw = match std::fs::read_to_string(&path) {
+    read_admins(&admins_file_path(data_dir))
+}
+
+/// [`load_admins`] for a caller that has the path of the file.
+pub(crate) fn read_admins(path: &Path) -> Result<AdminStore, String> {
+    let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(AdminStore::default())
@@ -147,7 +151,7 @@ pub fn load_admins(data_dir: &Path) -> Result<AdminStore, String> {
 
     let store: AdminStore = serde_json::from_str(&raw)
         .map_err(|error| format!("Failed to parse {}: {error}", path.display()))?;
-    warn_about_unknown_roles(&path, &store);
+    warn_about_unknown_roles(path, &store);
     Ok(store)
 }
 

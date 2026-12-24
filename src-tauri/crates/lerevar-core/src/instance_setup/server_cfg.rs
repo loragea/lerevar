@@ -197,6 +197,24 @@ pub fn read_tes3mp_server_settings(tes3mp_dir: &Path) -> Result<Tes3mpServerSett
     parse_server_general_settings(&contents)
 }
 
+/// The folder that a server keeps its world and its scripts in, `home` under
+/// `[Plugins]` in its cfg, if the cfg says.
+pub(crate) fn server_home(tes3mp_dir: &Path) -> Option<PathBuf> {
+    let cfg_path = find_server_defaults_cfg(tes3mp_dir).ok()?;
+    let contents = std::fs::read_to_string(&cfg_path).ok()?;
+    let mut section = CfgSection::None;
+    let mut home = None;
+    for line in contents.lines() {
+        if let Some(next) = parse_cfg_section(line) {
+            section = next;
+        } else if section == CfgSection::Plugins && setting_key(line) == Some("home") {
+            home = Some(setting_value(line));
+        }
+    }
+    // The server runs in the folder of its program, where its cfg is too.
+    Some(cfg_path.parent()?.join(home?))
+}
+
 fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings, String> {
     let mut section = CfgSection::None;
     let mut hostname = String::new();

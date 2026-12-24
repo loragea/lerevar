@@ -156,7 +156,7 @@ impl GameServer {
         self.state().launched = Some(Instant::now());
     }
 
-    fn note_death(&self, how: &str) {
+    fn note_death(&self, label: &str, how: &str) {
         let first = self.pauses.first;
         self.state().down = Some(Down {
             since: Utc::now(),
@@ -164,18 +164,18 @@ impl GameServer {
             next_try: Instant::now() + first,
         });
         log::error!(
-            "The TES3MP server stopped on its own{how}. Starting it again in {first:?}; players can \
+            "{label}The TES3MP server stopped on its own{how}. Starting it again in {first:?}; players can \
              sync meanwhile"
         );
     }
 
-    fn note_failed_start(&self, error: String) {
+    fn note_failed_start(&self, label: &str, error: String) {
         let mut state = self.state();
         let (since, pause) = match &state.down {
             Some(down) => (down.since, self.pauses.again),
             None => (Utc::now(), self.pauses.first),
         };
-        log::error!("The TES3MP server did not start, next try in {pause:?}: {error}");
+        log::error!("{label}The TES3MP server did not start, next try in {pause:?}: {error}");
         state.down = Some(Down {
             since,
             last_start_error: Some(error),
@@ -284,7 +284,7 @@ fn look(ctx: &ServerContext) -> Result<bool, String> {
             .launched
             .is_some_and(|launched| launched.elapsed() >= server.pauses.again);
         if stays_up && state.down.take().is_some() {
-            log::info!("The TES3MP server stays up again");
+            log::info!("{}The TES3MP server stays up again", ctx.log_label);
         }
         return Ok(true);
     }
@@ -306,12 +306,13 @@ fn look(ctx: &ServerContext) -> Result<bool, String> {
             .unwrap_or_default();
         let ran = launched.elapsed();
         if ran >= server.pauses.again {
-            server.note_death(&how);
+            server.note_death(&ctx.log_label, &how);
         } else {
-            server.note_failed_start(format!(
+            let error = format!(
                 "It stopped again {} s after its launch{how}.",
                 ran.as_secs()
-            ));
+            );
+            server.note_failed_start(&ctx.log_label, error);
         }
         return Ok(true);
     }
@@ -324,7 +325,7 @@ fn look(ctx: &ServerContext) -> Result<bool, String> {
         Ok(()) => Ok(true),
         Err(StartError::ShuttingDown) => Ok(false),
         Err(StartError::Refused(error) | StartError::Failed(error)) => {
-            server.note_failed_start(error);
+            server.note_failed_start(&ctx.log_label, error);
             Ok(true)
         }
     }
@@ -347,7 +348,7 @@ pub fn restart(ctx: &ServerContext) -> Result<RestartOutcome, StartError> {
     } else if let Err(error) = start(ctx, &supervised, &held) {
         if let StartError::Refused(reason) | StartError::Failed(reason) = &error {
             if !supervised.is_running()? {
-                server.note_failed_start(reason.clone());
+                server.note_failed_start(&ctx.log_label, reason.clone());
             }
         }
         return Err(error);
@@ -383,6 +384,28 @@ pub fn stop_for_good(ctx: &ServerContext) -> Result<bool, String> {
         .stop_blocking(Some(ctx.sink.clone()), &supervised.id, ProcessRole::Server)
 }
 
+/// [`stop_for_good`] for every server of a host, all at the same time, so that the
+/// slowest one alone decides how long the host takes to end. None of them is
+/// started again from the first moment on.
+///
+/// Blocking. The outcomes are in the order of `servers`.
+pub fn stop_all_for_good(servers: &[Arc<ServerContext>]) -> Vec<Result<bool, String>> {
+    for ctx in servers {
+        ctx.game_server.should_run.store(false, Ordering::SeqCst);
+    }
+    std::thread::scope(|scope| {
+        let stopping: Vec<_> = servers
+            .iter()
+            .map(|ctx| scope.spawn(|| stop_for_good(ctx)))
+            .collect();
+        let outcomes = stopping.into_iter().map(|stopped| {
+            let stopped = stopped.join();
+            stopped.unwrap_or_else(|_| Err("Stopping it failed".to_string()))
+        });
+        outcomes.collect()
+    })
+}
+
 /// Everything that starting the daemon does for its game server. `_held` shows
 /// that the caller has the lock.
 fn start(
@@ -397,6 +420,7 @@ fn start(
         data_dir,
     } = supervised;
     let server = &ctx.game_server;
+    let label = &ctx.log_label;
     server.still_wanted()?;
 
     let password = || {
@@ -416,7 +440,7 @@ fn start(
     let (told, port) = (manifest.tes3mp_server_port, settings.port);
     if told != port {
         log::warn!(
-            "tes3mp-server-default.cfg now says game port {port}, but players are told {told} \
+            "{label}tes3mp-server-default.cfg now says game port {port}, but players are told {told} \
              until the daemon is restarted or a co-admin applies"
         );
     }
@@ -436,7 +460,7 @@ fn start(
     }
     server.note_launch();
     log::info!(
-        "TES3MP dedicated server launched for instance \"{id}\" on port {}",
+        "{label}TES3MP dedicated server launched for instance \"{id}\" on port {}",
         settings.port
     );
     Ok(())

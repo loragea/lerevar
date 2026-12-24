@@ -37,7 +37,7 @@ use lerevar_core::instance_data::{
     scan_and_merge_load_order,
 };
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
 use lerevar_core::runtime::{
     save_download_page, BuildHash, DownloadPage, RuntimeHint, RuntimeSource,
@@ -179,7 +179,7 @@ async fn host_client_sync_roundtrip() {
     let listener = try_bind(0).await.expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
     let server = tokio::spawn(async move {
-        let _ = serve(listener, ctx).await;
+        let _ = serve(listener, router(ctx)).await;
     });
 
     let host = "127.0.0.1";

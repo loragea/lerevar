@@ -3,6 +3,8 @@
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::sync_host::NOT_HOSTING;
+
 /// What sort of refusal or failure it was, for a caller that acts on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -25,7 +27,7 @@ pub enum AdminProblemKind {
     Changed,
     /// The host does not have this route.
     Unsupported,
-    /// The host serves no server at the moment.
+    /// The host serves no server at this address at the moment.
     NotHosting,
     /// The host refused what was sent, and said why.
     Refused,
@@ -77,8 +79,8 @@ impl AdminProblem {
             Unsupported => "The host cannot do this. It runs an older version of Lerevar, which \
                  the server's owner can update, or there is no Lerevar host at this address."
                 .to_string(),
-            NotHosting => "The host answers, but it serves no server right now. The server's \
-                 owner can start it."
+            NotHosting if self.message == NOT_HOSTING => "The host answers, but it serves no \
+                 server right now. The server's owner can start it."
                 .to_string(),
             Unreachable => format!(
                 "{} Check your own connection first. The host may be down, or have another \
@@ -90,6 +92,8 @@ impl AdminProblem {
                  while to see.",
                 self.message
             ),
+            // It says which server it is about, and what is the matter.
+            NotHosting => self.message,
             Redirected | Conflict | Refused | HostFailed | Cancelled | Local => self.message,
         };
         Self {

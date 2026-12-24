@@ -4,29 +4,35 @@ mod cli;
 mod config;
 mod instance;
 mod manifest;
+mod servers;
 mod signal;
 mod sink;
 mod tls;
 
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser;
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::task::JoinHandle;
 
-use lerevar_core::game_server::{keep_running, stop_for_good};
+use lerevar_core::admin::admins_file_path;
+use lerevar_core::hosted_servers::parse_game_ports;
 use lerevar_core::instance_data::resolve_package_data_dir;
 use lerevar_core::instance_setup::instance_tes3mp_dir;
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{PlainHttp, Transport};
+use lerevar_core::lerevar_server::{try_bind, PlainHttp, Transport};
+use lerevar_core::port_conflict::{find_listening_process, is_addr_in_use_error};
 use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
 use lerevar_core::reporter::EventSink;
 use lerevar_core::runtime::normalize_runtime_hint;
-use lerevar_core::supervisor::run_server_supervisor;
 use lerevar_core::sync_host::{
-    activate_hosting, deactivate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
+    activate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
 };
 
 use cli::{Cli, Command};
+use servers::{host_others, Others, Running, Wishes};
 use sink::LogEventSink;
 
 #[tokio::main]
@@ -75,10 +81,13 @@ async fn run(cli: Cli) -> Result<i32, String> {
     }
 
     if cli.check {
-        let ok = check::run_check(&resolved, instance, sync_port, tls.as_ref());
+        let ok = check::run_check(&resolved, instance, sync_port, tls.as_ref(), cli.sync_only);
         return Ok(if ok { 0 } else { 1 });
     }
 
+    if let Some(ports) = &resolved.config.game_ports {
+        parse_game_ports(ports)?;
+    }
     let sync_password = check::server_password(&resolved, &instance_root)?;
 
     // A game server that does not start is tried again, but a program that is
@@ -88,6 +97,10 @@ async fn run(cli: Cli) -> Result<i32, String> {
         find_tes3mp_server_exe(&instance_tes3mp_dir(&instance_root))
             .map_err(|error| format!("{error} To host the mods alone, use --sync-only."))?;
     }
+
+    // Looked at before the mods are hashed, which can take minutes: a service
+    // manager starts a daemon that ended like this again every few seconds.
+    drop(bind_sync_port(sync_port).await?);
 
     // Rebuild the manifest before hosting, exactly like the GUI's
     // set_hosting_instance: activating hosting without this served whatever
@@ -99,6 +112,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         &instance_root,
         &data_dir,
         !cli.no_manifest_rebuild,
+        "",
     )?;
 
     // Clients dial the game port the manifest carries (read from the
@@ -134,15 +148,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
     let sync_host = new_shared_sync_host();
     let manifest_cache = new_shared_hosting_manifest_cache();
 
-    // The supervisor loop runs until one of these three channels' senders
-    // drops; hold them for the daemon's lifetime even though this first cut
-    // never sends on them again after startup (no runtime port/enable
-    // changes — that's config hot-reload, explicitly deferred).
-    let (_port_tx, port_rx) = tokio::sync::watch::channel(sync_port);
-    let (_retry_tx, retry_rx) = tokio::sync::watch::channel(0u64);
-    let (_enabled_tx, enabled_rx) = tokio::sync::watch::channel(true);
-
-    let sink: Arc<dyn EventSink> = Arc::new(LogEventSink);
+    let sink: Arc<dyn EventSink> = Arc::new(LogEventSink::default());
     let process_manager = Arc::new(ProcessManager::ending_whole_groups());
 
     // The HTTP server's `/admin` routes need both: the sink so every
@@ -152,6 +158,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         .with_sink(sink.clone())
         .with_process_manager(process_manager.clone())
         .with_open_servers_allowed(resolved.config.allow_servers_without_password)
+        .with_admins_file(admins_file_path(&data_dir))
         .shared();
 
     // The hint is advertised, not applied: a malformed one costs players a
@@ -173,7 +180,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         data_dir.clone(),
         instance_root.clone(),
         sync_password,
-        runtime_hint,
+        runtime_hint.clone(),
         sink.clone(),
     )?;
     log::info!(
@@ -186,56 +193,112 @@ async fn run(cli: Cli) -> Result<i32, String> {
     // itself from here on would leave the game server behind.
     let mut shutdown = signal::ShutdownSignal::install()?;
 
-    let supervisor_handle = tokio::spawn(run_server_supervisor(
-        port_rx,
-        retry_rx,
-        enabled_rx,
-        server_ctx.clone(),
-        sink.clone(),
-        transport,
+    log::info!("LEREVAR SERVER: starting on port {sync_port}");
+    let listener = bind_sync_port(sync_port).await?;
+    let others = Others::read(&resolved, &instance_id);
+    others.log_faults();
+    let registry = Arc::new(others.registry(server_ctx.clone()));
+    let mut web_server = tokio::spawn(transport.serve(listener, registry.router()));
+
+    if cli.sync_only {
+        log::info!("--sync-only: not launching the TES3MP dedicated server");
+    }
+    let (running, mut faults) = Running::new();
+    running.add(server_ctx, cli.sync_only);
+    let wishes = Wishes {
+        sync_only: cli.sync_only,
+        rebuild_manifest: !cli.no_manifest_rebuild,
+        first_hint: runtime_hint,
+        first_root: instance_root,
+        first_data_dir: data_dir,
+    };
+    let more = tokio::spawn(host_others(
+        others,
+        registry,
+        running.clone(),
+        Arc::new(resolved),
+        Arc::new(wishes),
     ));
 
-    let exit_code = if cli.sync_only {
-        log::info!("--sync-only: not launching the TES3MP dedicated server");
-        shutdown.received().await;
-        log::info!("Shutting down...");
-        0
-    } else {
-        server_ctx.game_server.mark_supervising();
-        let mut game_server = tokio::spawn(keep_running(server_ctx.clone()));
-        let exit_code = tokio::select! {
-            () = shutdown.received() => {
-                log::info!("Shutting down...");
-                0
-            }
-            // Only for a fault of the daemon itself, never for a game server
-            // that dies or does not start.
-            ended = &mut game_server => {
-                let error = match ended {
-                    Ok(Ok(())) => "it ended unasked".to_string(),
-                    Ok(Err(error)) => error,
-                    Err(error) => error.to_string(),
-                };
-                log::error!("Can no longer look after the TES3MP server: {error}");
-                1
-            }
-        };
+    let exit_code = until_it_ends(shutdown.received(), &mut faults, &mut web_server).await;
+    running.stop().await;
 
-        let stopping = server_ctx.clone();
-        match tokio::task::spawn_blocking(move || stop_for_good(&stopping)).await {
-            Ok(Ok(true)) => log::info!("TES3MP dedicated server stopped"),
-            Ok(Ok(false)) => log::info!("TES3MP dedicated server was not running at shutdown"),
-            Ok(Err(err)) => log::error!("Failed to stop TES3MP dedicated server: {err}"),
-            Err(err) => log::error!("Failed to stop TES3MP dedicated server: {err}"),
-        }
-        exit_code
-    };
-
-    if let Err(err) = deactivate_hosting(&sync_host, &manifest_cache, sink.clone()) {
-        log::error!("Failed to deactivate hosting: {err}");
-    }
-
-    supervisor_handle.abort();
+    more.abort();
+    web_server.abort();
     log::info!("lerevar-host exiting with code {exit_code}");
     Ok(exit_code)
+}
+
+/// Without its sync port the daemon serves nobody, and a service that goes on
+/// without it looks healthy. So a port that cannot be had ends it.
+async fn bind_sync_port(port: i32) -> Result<tokio::net::TcpListener, String> {
+    try_bind(port).await.map_err(|error| {
+        let holder = u16::try_from(port)
+            .ok()
+            .filter(|_| is_addr_in_use_error(&error))
+            .and_then(|port| find_listening_process(port).ok().flatten())
+            .map(|(pid, name, _)| format!(" It is used by {name} (process {pid})."))
+            .unwrap_or_default();
+        format!("Cannot open the sync port {port}: {error}.{holder}")
+    })
+}
+
+/// Waits for whatever ends the daemon, and returns its exit code: being asked to,
+/// a game server that is no longer looked after, or a sync port that is no longer
+/// served.
+async fn until_it_ends(
+    asked_to: impl Future<Output = ()>,
+    faults: &mut UnboundedReceiver<String>,
+    web_server: &mut JoinHandle<Result<(), String>>,
+) -> i32 {
+    let fault = tokio::select! {
+        () = asked_to => {
+            log::info!("Shutting down...");
+            return 0;
+        }
+        Some(fault) = faults.recv() => fault,
+        ended = web_server => {
+            let error = match ended {
+                Ok(Ok(())) => "it ended unasked".to_string(),
+                Ok(Err(error)) => error,
+                Err(error) => error.to_string(),
+            };
+            format!("The sync port is no longer served: {error}")
+        }
+    };
+    log::error!("{fault}");
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::pending;
+    use std::time::Duration;
+
+    async fn exit_code(
+        asked_to: impl Future<Output = ()>,
+        faults: &mut UnboundedReceiver<String>,
+        web_server: impl Future<Output = Result<(), String>> + Send + 'static,
+    ) -> Option<i32> {
+        let mut web_server = tokio::spawn(web_server);
+        let ends = until_it_ends(asked_to, faults, &mut web_server);
+        // For one that would wait for ever.
+        tokio::time::timeout(Duration::from_secs(30), ends)
+            .await
+            .ok()
+    }
+
+    /// Nobody can sync with a daemon like that, and its service would look healthy.
+    #[tokio::test]
+    async fn the_daemon_ends_when_its_sync_port_is_no_longer_served() {
+        let (_running, mut faults) = Running::new();
+        for ended in [Ok(()), Err("the listener is gone".to_string())] {
+            let code = exit_code(pending(), &mut faults, async { ended }).await;
+            assert_eq!(code, Some(1));
+        }
+        let lost = async { panic!("the web server is lost") };
+        assert_eq!(exit_code(pending(), &mut faults, lost).await, Some(1));
+        assert_eq!(exit_code(async {}, &mut faults, pending()).await, Some(0));
+    }
 }

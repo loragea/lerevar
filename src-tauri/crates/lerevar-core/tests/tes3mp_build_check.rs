@@ -8,7 +8,7 @@ use std::sync::Arc;
 use lerevar_core::data::InstanceConfig;
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
 use lerevar_core::runtime::{save_download_page, DownloadPage, RuntimeSource, TrustedRuntimeRepos};
 use lerevar_core::sync_client::{sync_if_needed, SyncCoordinator, SyncOutcome};
@@ -69,7 +69,7 @@ async fn start_host(instance_root: &Path) -> u16 {
     let listener = try_bind(0).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
-        let _ = serve(listener, ctx).await;
+        let _ = serve(listener, router(ctx)).await;
     });
     port
 }

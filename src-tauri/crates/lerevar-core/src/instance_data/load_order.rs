@@ -2,6 +2,7 @@ use std::path::Path;
 
 use super::paths::{ensure_instance_data_layout, load_order_path};
 use super::progress::{BackgroundOperationPhase, ProgressEmitter};
+use super::replace_file::replace_file;
 use super::scan::{new_entry_id, scan_data_directory};
 use super::types::{LoadOrder, LoadOrderEntry, PluginEntry, LOAD_ORDER_VERSION};
 use crate::openmw_ini_importer;
@@ -21,7 +22,7 @@ pub fn save_load_order(data_dir: &Path, load_order: &LoadOrder) -> Result<(), St
     let path = load_order_path(data_dir);
     let contents = serde_json::to_string_pretty(load_order)
         .map_err(|e| format!("Failed to serialize load order: {e}"))?;
-    std::fs::write(&path, contents).map_err(|e| format!("Failed to write load order: {e}"))
+    replace_file(&path, contents.as_bytes()).map_err(|e| format!("Failed to write load order: {e}"))
 }
 
 /// Scan disk and merge results into load order: append new package

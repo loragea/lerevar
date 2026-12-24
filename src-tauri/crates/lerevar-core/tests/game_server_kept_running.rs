@@ -9,22 +9,23 @@
 use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lerevar_core::admin::{add_admin, AdminGameServerDown, ROLE_ADMIN};
 use lerevar_core::game_server::{
-    keep_running, restart, stop_for_good, GameServer, Pauses, RestartOutcome, StartError,
+    keep_running, restart, stop_all_for_good, stop_for_good, GameServer, Pauses, RestartOutcome,
+    StartError,
 };
 use lerevar_core::instance_data::{
     build_manifest, load_load_order, load_manifest, manifest_path, scan_and_merge_load_order,
     LerevarManifest,
 };
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::process_manager::ProcessManager;
-use lerevar_core::reporter::CollectingEventSink;
+use lerevar_core::reporter::{CollectingEventSink, EventSink};
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 use tokio::task::JoinHandle;
 
@@ -291,7 +292,7 @@ async fn a_server_that_lost_its_password_stays_down_and_says_why() {
         .token;
     let listener = try_bind(0).await.unwrap();
     let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let server = tokio::spawn(serve(listener, host.ctx.clone()));
+    let server = tokio::spawn(serve(listener, router(host.ctx.clone())));
     let status = || async {
         let request = reqwest::Client::new().get(format!("{address}/admin/status"));
         let reply = request.bearer_auth(&token).send().await.unwrap();
@@ -601,7 +602,7 @@ async fn an_apply_waits_for_a_start() {
         .token;
     let listener = try_bind(0).await.unwrap();
     let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let server = tokio::spawn(serve(listener, host.ctx.clone()));
+    let server = tokio::spawn(serve(listener, router(host.ctx.clone())));
 
     let port = host.take_the_port();
     let ctx = host.ctx.clone();
@@ -625,4 +626,61 @@ async fn an_apply_waits_for_a_start() {
     assert_eq!(host.sync_password().as_deref(), Some("marlin"));
     assert!(host.ctx.tes3mp_plugin_list_stale.load(Ordering::Relaxed));
     server.abort();
+}
+
+/// Keeps the stop of each server from ending before that of all has begun.
+struct Together {
+    all: usize,
+    begun: AtomicUsize,
+    met: AtomicUsize,
+}
+
+impl EventSink for Together {
+    fn emit(&self, event: &'static str, payload: serde_json::Value) {
+        if event != "process-status" || payload["running"] != false {
+            return;
+        }
+        self.begun.fetch_add(1, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            if self.begun.load(Ordering::SeqCst) == self.all {
+                self.met.fetch_add(1, Ordering::SeqCst);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// The time a host has to end does not grow with the number of its servers.
+#[tokio::test]
+async fn the_servers_of_a_host_are_stopped_at_the_same_time() {
+    let hosts = [Host::new("one", pauses()), Host::new("two", pauses())];
+    for host in &hosts {
+        host.keep_running();
+        host.until_up(1).await;
+    }
+    let sink = Arc::new(Together {
+        all: hosts.len(),
+        begun: AtomicUsize::new(0),
+        met: AtomicUsize::new(0),
+    });
+    let with_sink = |host: &Host| {
+        ServerContext::clone(&host.ctx)
+            .with_sink(sink.clone())
+            .shared()
+    };
+    let servers: Vec<_> = hosts.iter().map(with_sink).collect();
+    let stopped = tokio::task::spawn_blocking(move || stop_all_for_good(&servers));
+    assert_eq!(stopped.await.unwrap(), [Ok(true), Ok(true)]);
+    assert_eq!(
+        sink.met.load(Ordering::SeqCst),
+        2,
+        "one waited for the other"
+    );
+    for host in &hosts {
+        // One that was killed takes a moment to be gone.
+        until("no server is left", || host.servers_alive() == 0).await;
+        assert_eq!(host.starts(), 1);
+    }
 }

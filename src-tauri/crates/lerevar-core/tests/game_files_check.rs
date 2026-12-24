@@ -17,7 +17,7 @@ use lerevar_core::instance_data::{
     build_manifest, load_load_order, manifest_path, scan_and_merge_load_order,
 };
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
 use lerevar_core::runtime::TrustedRuntimeRepos;
 use lerevar_core::sync_client::{
@@ -94,7 +94,7 @@ impl Fixture {
         let listener = try_bind(0).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
-            let _ = serve(listener, ctx).await;
+            let _ = serve(listener, router(ctx)).await;
         });
 
         let instance_root = root.join("client");

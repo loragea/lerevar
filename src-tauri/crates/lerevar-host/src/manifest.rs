@@ -41,15 +41,18 @@ pub fn scan_data_dir(data_dir: &Path) -> Result<(), String> {
 /// newer than that manifest is then only a warning, since choosing not to
 /// rebuild is the operator's call.
 ///
-/// Blocking and CPU-heavy (rayon-parallel hashing over the whole data dir),
-/// called on the runtime thread on purpose: it runs at startup before any
-/// server is up, so there is nothing yet to starve.
+/// Every line in the log begins with `label`, see `ServerContext::log_label`.
+///
+/// Blocking and CPU-heavy (rayon-parallel hashing over the whole data dir). For
+/// the first server it is called on the runtime thread on purpose: it runs at
+/// startup before any server is up, so there is nothing yet to starve.
 pub fn prepare(
     instance_id: &str,
     instance_name: &str,
     instance_root: &Path,
     data_dir: &Path,
     rebuild: bool,
+    label: &str,
 ) -> Result<LerevarManifest, String> {
     if !rebuild {
         let manifest = load_manifest(data_dir).map_err(|err| {
@@ -61,11 +64,11 @@ pub fn prepare(
         })?;
         if load_order_is_newer_than_manifest(data_dir) {
             log::warn!(
-                "load-order.json is newer than manifest.json and --no-manifest-rebuild was \
+                "{label}load-order.json is newer than manifest.json and --no-manifest-rebuild was \
                  passed: serving the older manifest. Clients will not see recent mod changes."
             );
         }
-        log_manifest(&manifest, "Hosting existing manifest", data_dir);
+        log_manifest(&manifest, "Hosting existing manifest", data_dir, label);
         return Ok(manifest);
     }
 
@@ -91,7 +94,7 @@ pub fn prepare(
         &load_order,
         &mut no_progress,
     )?;
-    log_manifest(&manifest, "Built manifest", data_dir);
+    log_manifest(&manifest, "Built manifest", data_dir, label);
     Ok(manifest)
 }
 
@@ -112,9 +115,9 @@ pub fn missing_game_files_warning(content: &[String], data_dir: &Path) -> Option
     ))
 }
 
-fn log_manifest(manifest: &LerevarManifest, what: &str, data_dir: &Path) {
+fn log_manifest(manifest: &LerevarManifest, what: &str, data_dir: &Path, label: &str) {
     log::info!(
-        "{what}: {} package(s), {} file(s), {:.1} MiB, {} required plugin(s)",
+        "{label}{what}: {} package(s), {} file(s), {:.1} MiB, {} required plugin(s)",
         manifest.packages.len(),
         manifest
             .packages
@@ -125,7 +128,7 @@ fn log_manifest(manifest: &LerevarManifest, what: &str, data_dir: &Path) {
         manifest.required_data_files.len(),
     );
     if let Some(warning) = missing_game_files_warning(&manifest.resolved.content, data_dir) {
-        log::warn!("Players cannot use this: {warning}");
+        log::warn!("{label}Players cannot use this: {warning}");
     }
 }
 
@@ -166,7 +169,7 @@ mod tests {
     #[test]
     fn rebuild_without_load_order_names_the_scan_flag() {
         let dir = temp_dir("no-load-order");
-        let err = prepare("id", "name", &dir, &dir, true).unwrap_err();
+        let err = prepare("id", "name", &dir, &dir, true, "").unwrap_err();
         assert!(err.contains("--scan"), "unexpected error: {err}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -174,7 +177,7 @@ mod tests {
     #[test]
     fn no_rebuild_without_manifest_explains_the_404() {
         let dir = temp_dir("no-manifest");
-        let err = prepare("id", "name", &dir, &dir, false).unwrap_err();
+        let err = prepare("id", "name", &dir, &dir, false, "").unwrap_err();
         assert!(
             err.contains("--no-manifest-rebuild"),
             "unexpected error: {err}"

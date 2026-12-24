@@ -19,7 +19,7 @@ use crate::runtime::{
     advertised_download_page, server_build, BuildHash, DownloadPage, RuntimeHint,
 };
 use crate::sync_auth::{sync_password_matches, SYNC_PASSWORD_HEADER};
-use crate::sync_host::get_package_file_path;
+use crate::sync_host::{get_package_file_path, NOT_HOSTING};
 use crate::sync_paths::normalize_manifest_file_path;
 
 /// What `GET /` serves, and what `POST /admin/apply` answers with so an admin
@@ -116,10 +116,10 @@ async fn hosting_data_dir(
         )
     })?;
 
-    let data_dir = host.hosting_data_dir.clone().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "No instance is hosting sync".to_string(),
-    ))?;
+    let data_dir = host
+        .hosting_data_dir
+        .clone()
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING.to_string()))?;
 
     Ok(data_dir)
 }
@@ -139,10 +139,10 @@ fn verify_sync_password(
         if let Some(password) = host.hosting_sync_password.as_ref() {
             password.clone()
         } else {
-            let instance_root = host.hosting_instance_root.clone().ok_or((
-                StatusCode::SERVICE_UNAVAILABLE,
-                "No instance is hosting sync".to_string(),
-            ))?;
+            let instance_root = host
+                .hosting_instance_root
+                .clone()
+                .ok_or((StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING.to_string()))?;
             drop(host);
 
             let tes3mp_dir = instance_tes3mp_dir(&instance_root);
@@ -184,10 +184,10 @@ pub(super) fn password_required(state: &ServerContext) -> Result<bool, (StatusCo
         if let Some(password) = host.hosting_sync_password.as_ref() {
             password.clone()
         } else {
-            let instance_root = host.hosting_instance_root.clone().ok_or((
-                StatusCode::SERVICE_UNAVAILABLE,
-                "No instance is hosting sync".to_string(),
-            ))?;
+            let instance_root = host
+                .hosting_instance_root
+                .clone()
+                .ok_or((StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING.to_string()))?;
             drop(host);
 
             let tes3mp_dir = instance_tes3mp_dir(&instance_root);

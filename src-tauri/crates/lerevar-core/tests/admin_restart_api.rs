@@ -20,7 +20,7 @@ use lerevar_core::admin::{
 };
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::{CollectingEventSink, EventSink};
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 
@@ -148,7 +148,7 @@ async fn restart_without_a_game_server_is_a_conflict() {
     let listener = try_bind(0).await.expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
     let server = tokio::spawn(async move {
-        let _ = serve(listener, ctx).await;
+        let _ = serve(listener, router(ctx)).await;
     });
 
     let base = format!("http://127.0.0.1:{port}");
@@ -226,7 +226,7 @@ async fn restart_on_a_sync_only_host_is_a_conflict() {
     let port = listener.local_addr().expect("local addr").port();
     let server_ctx = ctx.clone();
     let server = tokio::spawn(async move {
-        let _ = serve(listener, server_ctx).await;
+        let _ = serve(listener, router(server_ctx)).await;
     });
 
     let base = format!("http://127.0.0.1:{port}");
@@ -322,7 +322,7 @@ async fn restart_replaces_the_running_game_server_and_clears_the_stale_flag() {
     let port = listener.local_addr().expect("local addr").port();
     let server_ctx = ctx.clone();
     let server = tokio::spawn(async move {
-        let _ = serve(listener, server_ctx).await;
+        let _ = serve(listener, router(server_ctx)).await;
     });
 
     let base = format!("http://127.0.0.1:{port}");

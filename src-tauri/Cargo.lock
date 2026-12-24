@@ -2909,6 +2909,7 @@ dependencies = [
  "tar",
  "tokio",
  "tokio-util",
+ "tower",
  "ts-rs",
  "urlencoding",
  "uuid",

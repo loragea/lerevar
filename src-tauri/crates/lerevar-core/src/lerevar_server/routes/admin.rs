@@ -4,7 +4,7 @@
 //! Two layers, in this order for every request under `/admin`:
 //!
 //! 1. [`authenticate`] — reads `Authorization: Bearer <token>`, re-reads
-//!    `admins.json` from the hosted instance, and either rejects (401) or puts
+//!    `admins.json` ([`ServerContext::admins_file`]), and either rejects (401) or puts
 //!    an [`AdminIdentity`] in the request extensions. Whatever the inner
 //!    layers decide, it then writes one audit line through the `EventSink`,
 //!    also when the caller has gone by then.
@@ -47,7 +47,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Extension, Path as AxumPath, Request, State};
+use axum::extract::{Extension, OriginalUri, Path as AxumPath, Request, State};
 use axum::http::{
     header::{AUTHORIZATION, CONTENT_LENGTH},
     HeaderMap, StatusCode,
@@ -66,10 +66,10 @@ use crate::admin::staging::{
     validate_staged_package_name,
 };
 use crate::admin::{
-    build_admin_status, current_revision, execute_apply, instance_name_for_rebuild, load_admins,
-    read_load_order, read_pending, role_grants, stage_uploaded_archive, ApplyPlan, Capability,
-    ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT,
-    EXPECTED_REVISION_HEADER,
+    admins_file_path, build_admin_status, current_revision, execute_apply,
+    instance_name_for_rebuild, read_admins, read_load_order, read_pending, role_grants,
+    stage_uploaded_archive, ApplyPlan, Capability, ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT,
+    ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
 };
 use crate::game_server::{self, StartError};
 use crate::instance_data::{lerevar_dir, LoadOrder};
@@ -77,7 +77,7 @@ use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::ProcessRole;
 use crate::reporter::emit_event;
 use crate::runtime::{advertised_download_page, save_download_page, DownloadPage, RuntimeHint};
-use crate::sync_host::activate_hosting;
+use crate::sync_host::{activate_hosting, NOT_HOSTING};
 
 use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required, ManifestSummary};
 
@@ -127,7 +127,7 @@ struct AdminErrorBody {
     error: String,
 }
 
-fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
+pub(super) fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
     let error: String = message.into();
     let logged = RefusalReason(error.chars().take(MAX_LOGGED_REASON).collect());
     (status, Extension(logged), Json(AdminErrorBody { error })).into_response()
@@ -210,20 +210,24 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
     (!token.is_empty()).then(|| token.to_string())
 }
 
-/// The hosted instance's package data directory, cloned out from under the
-/// sync-host mutex. The lock is never held across an await.
+/// Where this host's co-admins are listed. The sync-host lock is never held
+/// across an await.
 ///
 /// The error is the ingredients of a response rather than a built one, so the
 /// happy path does not carry an axum `Response` around in a `Result`.
-fn hosting_data_dir(ctx: &ServerContext) -> Result<std::path::PathBuf, (StatusCode, &'static str)> {
+fn admins_file(ctx: &ServerContext) -> Result<PathBuf, (StatusCode, &'static str)> {
+    if let Some(file) = &ctx.admins_file {
+        return Ok(file.clone());
+    }
     let host = ctx
         .sync_host
         .lock()
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Sync host lock poisoned"))?;
-    host.hosting_data_dir.clone().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "No instance is hosting sync",
-    ))
+    let data_dir = host
+        .hosting_data_dir
+        .as_deref()
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING))?;
+    Ok(admins_file_path(data_dir))
 }
 
 /// The hosted instance, cloned out from under the sync-host mutex in one
@@ -242,10 +246,7 @@ fn hosted_instance(ctx: &ServerContext) -> Result<Hosted, (StatusCode, &'static 
         .lock()
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Sync host lock poisoned"))?;
 
-    let unavailable = (
-        StatusCode::SERVICE_UNAVAILABLE,
-        "No instance is hosting sync",
-    );
+    let unavailable = (StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING);
     Ok(Hosted {
         instance_id: host.hosting_instance_id.clone().ok_or(unavailable)?,
         instance_root: host.hosting_instance_root.clone().ok_or(unavailable)?,
@@ -342,29 +343,32 @@ fn refuse_outdated(headers: &HeaderMap, data_dir: &Path) -> Result<(), (StatusCo
 
 async fn authenticate(
     State(ctx): State<Arc<ServerContext>>,
+    // With the server's name, on a host that has several.
+    OriginalUri(asked): OriginalUri,
     mut request: Request,
     next: Next,
 ) -> Response {
     let method = request.method().clone();
-    let path = request.uri().path().to_string();
+    let path = asked.path().to_string();
+    let label = &ctx.log_label;
 
     let Some(token) = bearer_token(request.headers()) else {
-        log::warn!("{method} {path}: rejected, no admin bearer token");
+        log::warn!("{label}{method} {path}: rejected, no admin bearer token");
         return error_response(
             StatusCode::UNAUTHORIZED,
             "An admin bearer token is required: Authorization: Bearer <token>",
         );
     };
 
-    let data_dir = match hosting_data_dir(&ctx) {
-        Ok(dir) => dir,
+    let admins_file = match admins_file(&ctx) {
+        Ok(file) => file,
         Err((status, message)) => return error_response(status, message),
     };
 
-    let store = match load_admins(&data_dir) {
+    let store = match read_admins(&admins_file) {
         Ok(store) => store,
         Err(error) => {
-            log::error!("{method} {path}: cannot read the admin store: {error}");
+            log::error!("{label}{method} {path}: cannot read the admin store: {error}");
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "The admin store could not be read",
@@ -377,7 +381,7 @@ async fn authenticate(
         role: record.role.clone(),
     }) else {
         // Never the token, not even truncated.
-        log::warn!("{method} {path}: rejected, admin token not recognised");
+        log::warn!("{label}{method} {path}: rejected, admin token not recognised");
         return error_response(StatusCode::UNAUTHORIZED, "Unrecognised admin token");
     };
 
@@ -941,8 +945,9 @@ async fn apply(
     };
     if stale {
         log::warn!(
-            "Applied {} staged package(s) and {} removal(s) for \"{}\": the running TES3MP \
+            "{}Applied {} staged package(s) and {} removal(s) for \"{}\": the running TES3MP \
              server still enforces the old plugin list until it is restarted",
+            ctx.log_label,
             outcome.plan.installs.len(),
             outcome.plan.removals.len(),
             hosted.instance_id
@@ -1103,7 +1108,8 @@ async fn restart(
     };
 
     log::info!(
-        "TES3MP server restarted by admin {} for instance \"{}\"{}",
+        "{}TES3MP server restarted by admin {} for instance \"{}\"{}",
+        ctx.log_label,
         identity.name,
         hosted.instance_id,
         match outcome.pid {

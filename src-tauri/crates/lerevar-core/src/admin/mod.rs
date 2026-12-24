@@ -59,10 +59,10 @@ pub use status::{
     AdminLoadOrder, AdminLoadOrderSummary, AdminManifestSummary, AdminPendingChanges,
     AdminPendingReply, AdminStatus, EXPECTED_REVISION_HEADER,
 };
-pub(crate) use store::write_private;
 pub use store::{
     add_admin, admins_file_path, generate_token, list_admins, load_admins, revoke_admin,
     save_admins, token_hash, AdminRecord, AdminStore, NewAdmin, ADMINS_FILE, ADMIN_STORE_VERSION,
     ADMIN_TOKEN_BYTES,
 };
+pub(crate) use store::{read_admins, write_private};
 pub use upload::stage_uploaded_archive;

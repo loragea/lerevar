@@ -20,7 +20,7 @@ use std::sync::Arc;
 use lerevar_core::data::InstanceConfig;
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
 use lerevar_core::runtime::{
     resolve_runtime_hint, RuntimeHint, RuntimeHintResolution, RuntimeSource, TargetPlatform,
@@ -94,7 +94,7 @@ async fn an_untrusted_hint_pins_the_version_but_never_the_repository() {
     let listener = try_bind(0).await.expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
     tokio::spawn(async move {
-        let _ = serve(listener, ctx).await;
+        let _ = serve(listener, router(ctx)).await;
     });
 
     // ---- CLIENT: an instance on 0.8.1 from the official repository --------

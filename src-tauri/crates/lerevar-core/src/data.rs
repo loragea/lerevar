@@ -144,6 +144,12 @@ pub struct LerevarConfig {
     /// before the setting existed asks for passwords too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_servers_without_password: bool,
+    /// The UDP ports the owner of a headless host has opened for servers beside
+    /// the first, such as `25566-25570`
+    /// ([`crate::hosted_servers::parse_game_ports`]). The app has no use for it
+    /// and keeps it when it writes the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_ports: Option<String>,
 }
 
 impl LerevarConfig {

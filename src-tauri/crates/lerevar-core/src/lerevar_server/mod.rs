@@ -3,10 +3,11 @@ pub mod state;
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 
+pub use axum::Router;
 use log::info;
 
+pub(crate) use routes::host_router;
 pub use routes::{router, MAX_PACKAGE_UPLOAD_BYTES};
 
 /// Binds through `std`, whose sockets child processes do not inherit. On
@@ -22,25 +23,13 @@ pub async fn try_bind(port: i32) -> Result<tokio::net::TcpListener, String> {
     bind().map_err(|error: std::io::Error| format!("Failed to bind to {addr}: {error}"))
 }
 
-pub async fn serve(
-    listener: tokio::net::TcpListener,
-    ctx: Arc<state::ServerContext>,
-) -> Result<(), String> {
-    let app = router(ctx);
+pub async fn serve(listener: tokio::net::TcpListener, app: Router) -> Result<(), String> {
     let addr = listener.local_addr().map_err(|error| error.to_string())?;
     info!("LEREVAR SERVER: listening on {addr}");
 
     axum::serve(listener, app)
         .await
         .map_err(|error| error.to_string())
-}
-
-pub async fn start_web_server_on_port(
-    port: i32,
-    ctx: Arc<state::ServerContext>,
-) -> Result<(), String> {
-    let listener = try_bind(port).await?;
-    serve(listener, ctx).await
 }
 
 /// What [`Transport::serve`] hands back: the running server, boxed so the
@@ -57,11 +46,7 @@ pub type ServeFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 /// entirely in the daemon's crate, so core — and therefore the desktop app —
 /// never links one.
 pub trait Transport: Send + Sync + 'static {
-    fn serve(
-        &self,
-        listener: tokio::net::TcpListener,
-        ctx: Arc<state::ServerContext>,
-    ) -> ServeFuture;
+    fn serve(&self, listener: tokio::net::TcpListener, app: Router) -> ServeFuture;
 }
 
 /// Plain HTTP: [`serve`] behind the [`Transport`] trait, and the only
@@ -69,12 +54,8 @@ pub trait Transport: Send + Sync + 'static {
 pub struct PlainHttp;
 
 impl Transport for PlainHttp {
-    fn serve(
-        &self,
-        listener: tokio::net::TcpListener,
-        ctx: Arc<state::ServerContext>,
-    ) -> ServeFuture {
-        Box::pin(serve(listener, ctx))
+    fn serve(&self, listener: tokio::net::TcpListener, app: Router) -> ServeFuture {
+        Box::pin(serve(listener, app))
     }
 }
 

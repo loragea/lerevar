@@ -12,14 +12,21 @@ use lerevar_core::reporter::EventSink;
 /// set on purpose: they are the co-admin audit trail (who did what, what they
 /// got back, what an apply changed and where players are pointed), and they are only useful if they reach journald by
 /// default.
-pub struct LogEventSink;
+///
+/// Each line of a server that is not the first of this host begins with its
+/// `label`, see `ServerContext::log_label`.
+#[derive(Default)]
+pub struct LogEventSink {
+    pub label: String,
+}
 
 impl EventSink for LogEventSink {
     fn emit(&self, event: &'static str, payload: serde_json::Value) {
+        let label = &self.label;
         match event {
             "process-output" => {
                 let line = payload.get("line").and_then(|v| v.as_str()).unwrap_or("");
-                log::info!(target: "tes3mp", "{line}");
+                log::info!(target: "tes3mp", "{label}{line}");
             }
             "process-status"
             | "hosting-changed"
@@ -27,10 +34,10 @@ impl EventSink for LogEventSink {
             | lerevar_core::admin::ADMIN_REQUEST_EVENT
             | lerevar_core::admin::ADMIN_APPLY_EVENT
             | lerevar_core::admin::ADMIN_DOWNLOAD_PAGE_EVENT => {
-                log::info!(target: "event", "{event} {payload}");
+                log::info!(target: "event", "{label}{event} {payload}");
             }
             _ => {
-                log::debug!(target: "event", "{event} {payload}");
+                log::debug!(target: "event", "{label}{event} {payload}");
             }
         }
     }

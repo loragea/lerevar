@@ -1,13 +1,14 @@
 # Headless hosting with `lerevar-host`
 
 The desktop app is one way to host a Lerevar instance; `lerevar-host` is the
-other. It is a small foreground daemon that hosts **one owned instance** on a
+other. It is a small foreground daemon that hosts **an owned instance** on a
 machine with no desktop: it rebuilds the instance's manifest, serves it (and the
 mod files) to Lerevar clients over HTTP, and runs the instance's TES3MP
 dedicated server. Everything it does, it does through the same `lerevar-core`
 code paths the GUI uses — same config file, same manifest format, same load
 order — so a host can be managed from the app on a desktop and then handed to a
-server, or run headless from the start.
+server, or run headless from the start. It can run
+[more servers](#more-than-one-server) beside that one, under the same address.
 
 It is Linux-first (that is where dedicated servers live) and expects a service
 manager to own it: no daemonizing, no PID files, no log files. It logs to
@@ -16,6 +17,7 @@ stderr, exits on SIGTERM, and lets systemd do the rest.
 - [Install the package](#install-the-package)
 - [Set up an instance without the GUI](#set-up-an-instance-without-the-gui)
 - [Run it](#run-it)
+- [More than one server](#more-than-one-server)
 - [Co-admins](#co-admins)
 - [Run it under systemd](#run-it-under-systemd)
 - [Day-2 operations](#day-2-operations)
@@ -405,7 +407,7 @@ manages co-admin tokens and exits without binding anything — see
 | `--config <path>` | Config file to read. Default: the per-user GUI config (`$XDG_DATA_HOME/io.github.loragea.lerevar/config.json`) if it exists, else `/etc/lerevar/config.json`. Never created automatically. |
 | `--instance <id-or-name>` | Which owned instance to host (id first, then name). Optional when the config has exactly one. |
 | `--port <n>` | Sync-port override for this run only; the config file is not touched. |
-| `--scan` | Rescan `data/` and merge into `load-order.json` before hosting. |
+| `--scan` | Rescan `data/` and merge into `load-order.json` before hosting. The first server's only, on a host with [several](#more-than-one-server). |
 | `--no-manifest-rebuild` | Serve the `manifest.json` already on disk instead of rebuilding it. |
 | `--sync-only` | Host sync only; don't launch the TES3MP server. |
 | `--check` | Print the summary above and exit 0/1 without starting anything. |
@@ -435,9 +437,11 @@ it — a fast restart, at the price of possibly serving a stale mod list, which
 the daemon warns about when the load order is newer than the manifest.
 
 Exit codes: `0` asked to stop, `1` startup or config failure. A bad config or
-certificate, a missing load order, a server without a password and a TES3MP server
-program that is missing or not executable all end the daemon at its start. A game server that dies or
-does not start does not.
+certificate, a sync port that is taken, a missing load order, a server without a
+password and a TES3MP server program that is missing or not executable all end the
+daemon at its start, with the reason in the log. The example systemd unit then starts it
+again every five seconds, so a port that comes free is enough. A game server that dies or
+does not start does not end it.
 
 ### When the game server goes down
 
@@ -470,10 +474,123 @@ one.
 A game server that you stop by hand comes back too. Stop the daemon instead, or run it
 with `--sync-only`.
 
+## More than one server
+
+One daemon can run several TES3MP servers under one address. The instance of the
+config file is the **first server** and stays where it is, at the bare address.
+Another one has a name, and its players enter that behind the address:
+
+```
+https://mw.example.org/friday          http://myhost:25567/friday
+```
+
+It has to be a full address, with `http://` or `https://`, and the port if there is
+one to give. Each server has its own mods, world, password and TES3MP, and none of
+them opens or stops another. All of them have the same [co-admins](#co-admins).
+
+The name is 1 to 32 characters of `a-z`, `0-9` and `-`, and begins with a letter or
+a digit. `admin`, `health`, `ping`, `manifest`, `download` and `packages` are taken
+by the host itself. The name is also the folder, in the config's `rootPath`. Choose
+it well: players have it in their address.
+
+**1. Make the folder.** It is laid out like [the first](#1-a-service-user-and-a-home-for-the-instances),
+and nothing in it may be shared with another server or be a link to its files. A link
+to another disk is fine, if no other server uses what it leads to:
+
+```sh
+sudo -u lerevar mkdir -p /srv/lerevar/friday/tes3mp /srv/lerevar/friday/data
+```
+
+Unpack a TES3MP release into `tes3mp/` and [set its cfg](#2-a-tes3mp-server-install):
+a password, and a `port` that no other server has. Open that UDP port in the firewall.
+
+**2. Give it a load order.** Either copy the mods of the first server:
+
+```sh
+sudo -u lerevar rsync -a --exclude .lerevar /srv/lerevar/mundus/data/ /srv/lerevar/friday/data/
+sudo -u lerevar mkdir -p /srv/lerevar/friday/data/.lerevar
+sudo -u lerevar cp /srv/lerevar/mundus/data/.lerevar/load-order.json /srv/lerevar/friday/data/.lerevar/
+```
+
+or begin without mods, with this as `/srv/lerevar/friday/data/.lerevar/load-order.json`,
+and have a co-admin upload them to `https://mw.example.org/friday`:
+
+```json
+{
+  "version": 1,
+  "baseGameData": "/srv/lerevar/morrowind-data",
+  "entries": []
+}
+```
+
+**3. Put it on the list,** `servers.json` in the config's `rootPath`, here
+`/srv/lerevar/servers.json`:
+
+```json
+{
+  "version": 1,
+  "servers": [
+    {
+      "name": "friday",
+      "id": "8a1f0c52-6d0e-4a55-9f0b-3f1c5a2b7d10",
+      "displayName": "Friday evenings"
+    }
+  ]
+}
+```
+
+`name`, `id` and `displayName` are required. The `id` is any text that no other server
+has; the app uses a UUID. `displayName` is what players' apps call the server.
+`createdAt`, `createdBy`, `removedAt` and `removedBy` may be given too. A server with a
+`removedAt` is not hosted, and its address answers as if it had never been; its folder
+stays. `removedAt` is a time as in RFC 3339, `"2026-05-31T18:00:00Z"`. With anything
+else there, the server is not hosted either, and the log says why. Of two entries with
+one name the first counts.
+
+**4. Look, and restart.** `--check` then also prints every server:
+
+```
+  servers:        listed in /srv/lerevar/servers.json
+    /             the first server, game port 25565
+    /friday       "Friday evenings", game port 25566
+```
+
+The first server is up first. The others follow one by one, in the order of the list,
+as their mods are hashed, and until then their addresses answer that they are starting.
+So a server on a disk that does not answer holds up those after it on the list. The log
+says whose turn it is: `[friday] Making this server ready`. `--check` looks at the other
+servers for 10 seconds at most, and then says which it has not looked at and passes.
+
+**A server that cannot be started** does not keep the rest from running: one without a
+password, a TES3MP or a load order that can be read, with the port, the `id` or a
+folder of another, or with a name that will not do. Its address says that it could not
+be started, and the log and `--check` say why. Repair it and restart the daemon. If
+`servers.json` itself cannot be read, the first server runs alone. So it does without
+a word if the daemon's user may not enter the `rootPath`, as with one in somebody's
+home: that is a host without a list. Only a fault of the first server
+[ends the daemon](#run-it).
+
+In the log, nearly every line about another server begins with its name: `[friday] …`.
+The exceptions are a few from the building of its manifest, and they name a folder or a
+package of it.
+
+**Run one daemon for each `rootPath`.** A second one with the same config, or another
+config with the same `rootPath`, would host the servers on the list as well, and two
+TES3MP servers would write the same worlds.
+
+**What differs from the first server:** `--scan` leaves the others alone, so mods that
+you copy into their folders by hand have to be put into `load-order.json` by hand too.
+A [`runtimeHint`](#suggesting-a-tes3mp-runtime-to-players-optional) is given to the
+players of another server as long as it runs the same TES3MP build as the first.
+
+`"gamePorts": "25566-25570"` in the config names the UDP ports that you have opened for
+more servers. Nothing uses it yet, but it has to be a range, or the daemon does not start.
+
 ## Co-admins
 
 A co-admin is somebody you let change the host's mod list without giving them a
-shell. They do it [in the desktop app](#in-the-desktop-app), with
+shell. On a host with [several servers](#more-than-one-server) they are co-admins of all
+of them. They do it [in the desktop app](#in-the-desktop-app), with
 [`lerevar-cli`](#the-lerevar-cli-command), or with plain HTTP requests. They
 authenticate with a **named bearer token**, separate
 from the sync password players use — so `admin list` and the daemon's log say
@@ -497,13 +614,17 @@ lerevar-host admin list             # name, role, created-at (never hashes)
 lerevar-host admin revoke ada       # the token stops working immediately
 ```
 
-The store is `<data dir>/.lerevar/admins.json`, owned by the daemon and
+The store is `<data dir>/.lerevar/admins.json` of the first server, owned by the daemon and
 written `0600`. The GUI never touches it, so a desktop user editing the same
 instance will not wipe it. The daemon re-reads it on every admin request, so
 `admin add` and `admin revoke` take effect against a running daemon — no
 restart, no signal. These commands exit `0` on success and `1` on failure
 (unknown instance, duplicate name, unknown role), like every other non-daemon
 path.
+
+On a host with several servers, `https://mw.example.org/friday` is the address to change
+`friday` at, in the app, with `lerevar-cli admin --host` and in every request below. An
+`admins.json` in another server's folder is not read.
 
 ### In the desktop app
 
@@ -586,7 +707,8 @@ level is ever removed. A name that already exists in `data/` means *replace at
 apply*, which `status` reports. A name is one plain path segment: no `/`, no
 `..`, no `.`-leading or reserved names (`data`, `tes3mp`, `.lerevar`), at most
 128 characters. The body limit on this route only is **4 GiB**; if you front the
-daemon with a reverse proxy, raise its limit for `PUT /admin/packages/*` too.
+daemon with a reverse proxy, raise its limit for `PUT /admin/packages/*` too, and for
+`PUT /<name>/admin/packages/*` with [more servers](#more-than-one-server).
 Others can go on changing and applying things while an upload is on its way. One
 that is broken off before all of it has arrived leaves nothing behind.
 
@@ -870,7 +992,7 @@ The proxy has three jobs beyond TLS:
 - **Pass `Authorization` and `X-Lerevar-Sync-Password` through unchanged.** Both
   are how the daemon knows who is calling; a proxy that strips or rewrites them
   turns every request into a `401`.
-- **Allow large request bodies** on `PUT /admin/packages/*`, which uploads a mod
+- **Allow large request bodies** on every `PUT …/admin/packages/*`, which uploads a mod
   package. nginx defaults to 1 MB (`client_max_body_size`); Caddy's default is
   unlimited but `request_body max_size` caps it if you set one.
 - **Allow long read timeouts.** A player's first sync streams every file in the
@@ -1018,9 +1140,9 @@ curl http://localhost:25567/health      # no password needed; "ok" if hosting is
 | Port | Protocol | Who connects | Notes |
 | --- | --- | --- | --- |
 | `syncPort` (e.g. 25567) | TCP | Lerevar clients, co-admins | HTTP, or HTTPS when `--tls-cert`/`--tls-key` are set (never both on one port). Manifest + mod-file downloads, password-protected when the server password is set; also the `/admin` routes, which take a bearer token instead. |
-| `[General] port` (e.g. 25565) | UDP | TES3MP game clients | The game itself. |
+| `[General] port` (e.g. 25565) | UDP | TES3MP game clients | The game itself. Each [server](#more-than-one-server) has its own. |
 
-Both need to be reachable from the internet (or your VPN) for friends to sync
+All of them need to be reachable from the internet (or your VPN) for friends to sync
 and play; `/health` on the sync port is a cheap external liveness check.
 
 ## Gotchas

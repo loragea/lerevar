@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -43,6 +44,13 @@ pub struct ServerContext {
     /// The owner's `allow_servers_without_password`. A start reads the server's
     /// cfg anew and must not start an open server that the owner did not allow.
     pub open_servers_allowed: bool,
+    /// The `admins.json` that says who the co-admins are. Without one it is the
+    /// file of whatever instance is hosted, as in the desktop app, where that
+    /// changes.
+    pub admins_file: Option<PathBuf>,
+    /// What this server's lines in the log begin with: `[friday] `, and nothing
+    /// for the first server of a host.
+    pub log_label: String,
 }
 
 impl ServerContext {
@@ -63,11 +71,24 @@ impl ServerContext {
             tes3mp_plugin_list_stale: Arc::new(AtomicBool::new(false)),
             game_server: Arc::new(GameServer::default()),
             open_servers_allowed: false,
+            admins_file: None,
+            log_label: String::new(),
         }
     }
 
     pub fn with_open_servers_allowed(mut self, allowed: bool) -> Self {
         self.open_servers_allowed = allowed;
+        self
+    }
+
+    pub fn with_admins_file(mut self, admins_file: PathBuf) -> Self {
+        self.admins_file = Some(admins_file);
+        self
+    }
+
+    /// Has the log name this server, which is not the only one of its host.
+    pub fn with_name(mut self, name: &str) -> Self {
+        self.log_label = log_label(name);
         self
     }
 
@@ -89,4 +110,9 @@ impl ServerContext {
     pub fn shared(self) -> Arc<Self> {
         Arc::new(self)
     }
+}
+
+/// See [`ServerContext::log_label`].
+pub fn log_label(name: &str) -> String {
+    format!("[{name}] ")
 }
