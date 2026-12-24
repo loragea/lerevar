@@ -328,6 +328,18 @@ mod tests {
             emptied: &[PathBuf],
             left_out: &[PathBuf],
         ) -> Result<PathBuf, NotCopied> {
+            let copy = self.looked_over(mods, emptied, left_out)?;
+            copy.into(&self.0.join("new"), || false)?;
+            Ok(self.0.join("new/friday"))
+        }
+
+        /// What would be copied. Tests of what is refused end here, whether it is or not.
+        fn looked_over(
+            &self,
+            mods: bool,
+            emptied: &[PathBuf],
+            left_out: &[PathBuf],
+        ) -> Result<Copy, NotCopied> {
             let root_path = self.0.join("servers").canonicalize().unwrap();
             let rules = Rules {
                 keeps_links_within: !mods,
@@ -338,8 +350,7 @@ mod tests {
             };
             let mut copy = Copy::default();
             copy.add(&root_path.join("friday"), Path::new("friday"), &rules)?;
-            copy.into(&self.0.join("new"), || false)?;
-            Ok(self.0.join("new/friday"))
+            Ok(copy)
         }
     }
 
@@ -384,13 +395,12 @@ mod tests {
         ] {
             let folder = Folder::new();
             folder.link("lib/link", format!("../{leads_to}"));
-            let refused = folder.copied(true).unwrap_err();
+            let refused = folder.looked_over(true, &[], &[]).err().unwrap();
             assert!(refused.why.contains(why), "{leads_to}: {refused:?}");
             // Where that is concerns the owner alone.
             let path = folder.0.join("servers/friday/lib/link");
             assert!(refused.log.contains(&path.display().to_string()));
             assert!(!refused.why.contains("friday"), "{refused:?}");
-            assert!(!folder.0.join("new").exists());
         }
     }
 
@@ -443,7 +453,7 @@ mod tests {
         let path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
         // SAFETY: `path` ends in a NUL and outlives the call.
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
-        let refused = folder.copied(false).unwrap_err();
+        let refused = folder.looked_over(false, &[], &[]).err().unwrap();
         assert!(refused.why.contains("neither file nor folder"));
     }
 

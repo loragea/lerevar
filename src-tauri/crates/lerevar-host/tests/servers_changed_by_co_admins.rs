@@ -420,9 +420,7 @@ async fn a_daemon_that_ends_during_a_restore_has_restored_nothing() {
             .bearer_auth(&ada);
         tokio::spawn(request.send())
     };
-    while daemon.listed(&ada, "friday").await["state"] != "starting" {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    daemon.listed_as(&ada, "friday", "starting").await;
     // Everything else waits for its end, and the players for nothing.
     let (code, said) = daemon.ask(&ada, "DELETE", "/admin/servers/friday").await;
     assert_eq!(code, 409, "{said}");

@@ -26,6 +26,13 @@ echo $! >> servers
 wait
 "#;
 
+/// Ends as the daemon, which can then write no file above 128 MiB: a write beyond that
+/// fails. The rule that a test checks may be gone, and the disk is not the test's.
+const WITH_SMALL_FILES: &str = r#"trap "" XFSZ; ulimit -f 131072; exec "$0" "$@""#;
+
+/// How long a request may take, for the same reason.
+const PATIENCE: Duration = Duration::from_secs(120);
+
 pub struct Daemon {
     pub root: PathBuf,
     pub sync_port: u16,
@@ -111,8 +118,9 @@ pub fn instance(label: &str, game_port: u16, with_server: bool) -> PathBuf {
 }
 
 pub fn command(root: &Path, sync_port: u16) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_lerevar-host"));
+    let mut command = Command::new("sh");
     command
+        .args(["-c", WITH_SMALL_FILES, env!("CARGO_BIN_EXE_lerevar-host")])
         .arg("--config")
         .arg(root.join("config.json"))
         .args(["--scan", "--port", &sync_port.to_string()])
@@ -314,7 +322,7 @@ pub fn edit_config(root: &Path, edit: impl FnOnce(&mut Value)) {
 impl Daemon {
     pub async fn get(&self, path: &str, password: &str) -> (u16, String) {
         let address = format!("http://127.0.0.1:{}{path}", self.sync_port);
-        let request = reqwest::Client::new().get(address);
+        let request = reqwest::Client::new().get(address).timeout(PATIENCE);
         let request = request.header("x-lerevar-sync-password", password);
         let reply = request.send().await.unwrap();
         (reply.status().as_u16(), reply.text().await.unwrap())
@@ -357,6 +365,7 @@ impl Daemon {
         let address = format!("http://127.0.0.1:{}{path}", self.sync_port);
         let request = reqwest::Client::new().request(method.parse().unwrap(), address);
         let request = request.bearer_auth(token).body(body.to_string());
+        let request = request.timeout(PATIENCE);
         let reply = request.send().await.unwrap();
         let status = reply.status().as_u16();
         let said = reply.text().await.unwrap();
@@ -371,6 +380,15 @@ impl Daemon {
         let servers = list["servers"].as_array().unwrap();
         let entry = servers.iter().find(|server| server["name"] == name);
         entry.cloned().unwrap_or(Value::Null)
+    }
+
+    /// Waits until the list has `name` in `state`.
+    pub async fn listed_as(&self, token: &str, name: &str, state: &str) {
+        let begun = Instant::now();
+        while self.listed(token, name).await["state"] != state {
+            assert!(begun.elapsed() < PATIENCE, "{name} is never {state}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     /// What `servers.json` has now.

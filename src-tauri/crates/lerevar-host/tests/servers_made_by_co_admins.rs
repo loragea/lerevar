@@ -323,6 +323,16 @@ async fn what_cannot_be_made_is_refused_and_leaves_nothing() {
         refused(409, "outside its own folder").await;
     }
     std::fs::write(&cfg, &sound).unwrap();
+    let load_order = load_order_path(&instance.join("data"));
+    let listed = std::fs::read_to_string(&load_order).unwrap();
+    for outside in ["/srv/mods/ModA", "../../elsewhere"] {
+        let entry = format!("\"relativeDir\": \"{outside}\"");
+        let changed = listed.replace("\"relativeDir\": \"ModA\"", &entry);
+        assert_ne!(changed, listed);
+        std::fs::write(&load_order, changed).unwrap();
+        refused(409, "is not in the folder").await;
+    }
+    std::fs::write(&load_order, &listed).unwrap();
     let link = instance.join("data/ModA/textures");
     symlink("/nowhere/textures", &link).unwrap();
     refused(409, "leads nowhere").await;
@@ -409,9 +419,7 @@ async fn others_are_played_on_while_a_server_is_made_and_an_end_leaves_nothing_o
         tokio::spawn(request.body(new_server("friday").to_string()).send())
     };
     let folder = daemon.root.join(".making");
-    while daemon.listed(&ada, "friday").await["state"] != "making" {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    daemon.listed_as(&ada, "friday", "making").await;
     until("the copy is there", || {
         let made = std::fs::read_dir(&folder).into_iter().flatten().flatten();
         let mut made = made.map(|made| made.path().join("data/.lerevar/load-order.json"));
@@ -539,10 +547,16 @@ async fn a_made_server_shares_no_file_with_the_one_it_is_made_from() {
     assert!(cfg.contains("maximumPlayers = 7\n"), "{cfg}");
 }
 
-/// What the owner says for every server holds for the made ones.
+/// What the owner says for every server holds for the made ones. No game runs here, so
+/// no socket says that the first server's port is taken.
 #[tokio::test]
 async fn the_owner_decides_whether_a_made_server_can_be_open() {
-    let (root, ada, _) = host("open", 1);
+    let (root, ada, ports) = host("open", 2);
+    let cfg = format!(
+        "[General]\nport = {}\npassword = swordfish\n",
+        ports.start()
+    );
+    write(&root, "instance/tes3mp/tes3mp-server-default.cfg", &cfg);
     edit_config(&root, |config| {
         config["allowServersWithoutPassword"] = true.into();
     });
@@ -552,6 +566,7 @@ async fn the_owner_decides_whether_a_made_server_can_be_open() {
     let (code, made) = daemon.send(&ada, "POST", SERVERS, &open).await;
     assert_eq!(code, 201, "{made}");
     assert_eq!(made["gameServerRunning"], Value::Null);
+    assert_eq!(made["gamePort"], *ports.end());
     assert_eq!(daemon.get("/friday", "").await.0, 200);
     assert!(daemon.pids_of("friday", "starts").is_empty());
 }
