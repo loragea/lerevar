@@ -11,6 +11,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use lerevar_core::admin::{add_admin, ROLE_ADMIN};
+use lerevar_core::instance_data::{load_order_path, scan_and_merge_load_order};
+use serde_json::{json, Value};
+
 pub const STAND_IN: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
 echo $$ >> starts
@@ -24,12 +28,17 @@ pub struct Daemon {
     pub sync_port: u16,
     child: Child,
     log: Arc<Mutex<Vec<String>>>,
+    /// Another daemon has the folder now.
+    handed_on: bool,
 }
 
 impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if self.handed_on {
+            return;
+        }
         for pid in self.all_pids() {
             signal("-KILL", &pid);
         }
@@ -152,7 +161,23 @@ impl Daemon {
             sync_port,
             child,
             log,
+            handed_on: false,
         }
+    }
+
+    /// Ends this daemon and starts the next one on the same host.
+    pub fn restarted(mut self) -> Self {
+        assert_eq!(self.terminate(), Some(0));
+        self.wait_until_no_game_server_is_left();
+        self.handed_on = true;
+        Self::on_port(self.root.clone(), self.sync_port)
+    }
+
+    /// Another daemon beside this one, on the same host.
+    pub fn second(&self) -> Self {
+        let mut second = Self::hosting(self.root.clone());
+        second.handed_on = true;
+        second
     }
 
     pub fn logged(&self, words: &str) -> usize {
@@ -221,4 +246,140 @@ impl Daemon {
             !all.iter().any(|pid| signal("-0", pid))
         });
     }
+}
+
+pub fn write_list(root: &Path, servers: Value) {
+    let list = json!({"version": 1, "servers": servers});
+    std::fs::write(root.join("servers.json"), list.to_string()).unwrap();
+}
+
+pub fn entry(name: &str) -> Value {
+    json!({"name": name, "id": format!("id-of-{name}"), "displayName": format!("On {name}")})
+}
+
+/// A server's folder with a load order, whose password is its name.
+pub fn server(root: &Path, name: &str, game_port: u16) {
+    server_folder(root, name, game_port, name, true);
+    scan_and_merge_load_order(&root.join(name).join("data"), &mut None).unwrap();
+}
+
+pub fn edit_config(root: &Path, edit: impl FnOnce(&mut Value)) {
+    let path = root.join("config.json");
+    let mut config = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    edit(&mut config);
+    std::fs::write(&path, config.to_string()).unwrap();
+}
+
+impl Daemon {
+    pub async fn get(&self, path: &str, password: &str) -> (u16, String) {
+        let address = format!("http://127.0.0.1:{}{path}", self.sync_port);
+        let request = reqwest::Client::new().get(address);
+        let request = request.header("x-lerevar-sync-password", password);
+        let reply = request.send().await.unwrap();
+        (reply.status().as_u16(), reply.text().await.unwrap())
+    }
+
+    /// Asks until `accept` holds of the answer.
+    pub async fn get_until(
+        &self,
+        path: &str,
+        password: &str,
+        accept: impl Fn(&(u16, String)) -> bool,
+    ) -> String {
+        let begun = Instant::now();
+        loop {
+            // It may not be listening yet.
+            if self.answers_players().await {
+                let reply = self.get(path, password).await;
+                if accept(&reply) {
+                    return reply.1;
+                }
+                assert!(begun.elapsed() < Duration::from_secs(60), "{reply:?}");
+            }
+            assert!(begun.elapsed() < Duration::from_secs(60), "never served");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// The summary of the server at `path`, once it is ready.
+    pub async fn ready(&self, path: &str, password: &str) -> Value {
+        let summary = self.get_until(path, password, |reply| reply.0 == 200).await;
+        serde_json::from_str(&summary).unwrap()
+    }
+
+    /// Asks a co-admin route, and returns what it says as JSON.
+    pub async fn ask(&self, token: &str, method: &str, path: &str) -> (u16, Value) {
+        self.send(token, method, path, &Value::Null).await
+    }
+
+    pub async fn send(&self, token: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let address = format!("http://127.0.0.1:{}{path}", self.sync_port);
+        let request = reqwest::Client::new().request(method.parse().unwrap(), address);
+        let request = request.bearer_auth(token).body(body.to_string());
+        let reply = request.send().await.unwrap();
+        let status = reply.status().as_u16();
+        let said = reply.text().await.unwrap();
+        let said = serde_json::from_str(&said).unwrap_or(Value::String(said));
+        (status, said)
+    }
+
+    /// The entry of `name` in the answer of `GET /admin/servers`.
+    pub async fn listed(&self, token: &str, name: &str) -> Value {
+        let (status, list) = self.ask(token, "GET", "/admin/servers").await;
+        assert_eq!(status, 200, "{list}");
+        let servers = list["servers"].as_array().unwrap();
+        let entry = servers.iter().find(|server| server["name"] == name);
+        entry.cloned().unwrap_or(Value::Null)
+    }
+
+    /// What `servers.json` has now.
+    pub fn list_on_disk(&self) -> Value {
+        let list = std::fs::read(self.root.join("servers.json")).unwrap();
+        serde_json::from_slice(&list).unwrap()
+    }
+
+    pub fn game_servers_up(&self, server: &str) -> usize {
+        self.pids_of(server, "servers").len()
+    }
+}
+
+/// The token of a new co-admin of the host.
+pub fn co_admin(root: &Path, name: &str) -> String {
+    add_admin(&root.join("instance/data"), name, ROLE_ADMIN)
+        .unwrap()
+        .token
+}
+
+/// Makes everything in `folder` look as if it was last written so many days ago.
+pub fn left_alone_for(folder: &Path, days: u32) {
+    let touched = Command::new("find")
+        .arg(folder)
+        .args([
+            "-exec",
+            "touch",
+            "-h",
+            "-d",
+            &format!("{days} days ago"),
+            "{}",
+            "+",
+        ])
+        .status()
+        .unwrap();
+    assert!(touched.success());
+}
+
+pub fn days_ago(days: i64) -> String {
+    let mut date = Command::new("date");
+    date.args(["-u", "+%FT%TZ", "-d", &format!("{days} days ago")]);
+    let written = date.output().unwrap().stdout;
+    String::from_utf8(written).unwrap().trim().to_string()
+}
+
+/// Whoever reads the load order of `name` from now on waits for somebody to write
+/// one, as for a disk that does not answer.
+pub fn never_answers(root: &Path, name: &str) {
+    let load_order = load_order_path(&root.join(name).join("data"));
+    std::fs::remove_file(&load_order).unwrap();
+    let made = Command::new("mkfifo").arg(&load_order).status().unwrap();
+    assert!(made.success());
 }

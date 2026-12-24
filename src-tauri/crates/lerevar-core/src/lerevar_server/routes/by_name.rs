@@ -15,11 +15,20 @@ use axum::Router;
 use tower::ServiceExt as _;
 
 use super::admin::error_response;
-use crate::hosted_servers::{check_server_name, is_route, Found, HostedServers};
+use super::{host_admin, server_router};
+use crate::hosted_servers::{check_server_name, is_route, Found, HostedServers, NotHosted};
+use crate::lerevar_server::state::ServerContext;
 
-/// The routes of `first`, and below them the servers that have a name.
-pub fn host_router(first: Router, servers: Arc<HostedServers>) -> Router {
-    first.merge(Router::new().fallback(by_name).with_state(servers))
+/// The routes of `first`, which are at the host's own address, those of the host
+/// itself, and below them the servers that have a name.
+pub fn host_router(first: Arc<ServerContext>, servers: Arc<HostedServers>) -> Router {
+    server_router(first.clone())
+        .merge(host_admin::router(first, servers.clone()))
+        .merge(Router::new().fallback(by_name).with_state(servers))
+}
+
+fn is_the_list_of_servers(path: &str) -> bool {
+    path == "admin/servers" || path.starts_with("admin/servers/")
 }
 
 async fn by_name(State(servers): State<Arc<HostedServers>>, mut request: Request) -> Response {
@@ -32,6 +41,15 @@ async fn by_name(State(servers): State<Arc<HostedServers>>, mut request: Request
     }
 
     let (status, reason) = match servers.find(name) {
+        // As on every host before there could be a second server.
+        Found::OnlyOne => return StatusCode::NOT_FOUND.into_response(),
+        Found::Server(_) if is_the_list_of_servers(rest) => (
+            StatusCode::NOT_FOUND,
+            format!(
+                "The servers of this host are listed at its own address, without \"/{name}\": at \
+                 /admin/servers."
+            ),
+        ),
         Found::Server(router) => {
             let Some(uri) = below_the_name(request.uri(), rest) else {
                 return StatusCode::BAD_REQUEST.into_response();
@@ -58,7 +76,11 @@ async fn by_name(State(servers): State<Arc<HostedServers>>, mut request: Request
             StatusCode::SERVICE_UNAVAILABLE,
             format!("The server \"{name}\" could not be started. The host's log says why."),
         ),
-        Found::ListUnreadable => (
+        Found::NotHosted(NotHosted::ByAnother) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "This host does not run its other servers now. The host's log says why.".to_string(),
+        ),
+        Found::NotHosted(NotHosted::ListUnreadable) => (
             StatusCode::SERVICE_UNAVAILABLE,
             "The host cannot read its list of servers. The host's log says why.".to_string(),
         ),

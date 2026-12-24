@@ -1,15 +1,17 @@
 //! Several servers under one address: which one a request reaches, with whose
-//! password and by whose word.
+//! password and by whose word, also while a co-admin takes one of them away.
 
 mod co_admin_host;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use co_admin_host::{scratch, write, zip};
-use lerevar_core::admin::{add_admin, admins_file_path, ADMIN_REQUEST_EVENT, ROLE_ADMIN};
+use lerevar_core::admin::{
+    add_admin, admins_file_path, ADMIN_REQUEST_EVENT, ROLE_ADMIN, ROLE_TEST_STATUS_ONLY,
+};
 use lerevar_core::admin_client::load_order::LoadOrderEdit;
 use lerevar_core::admin_client::server::{
     apply_changes_seen, discard_changes_seen, edit_server, read_server, remove_package,
@@ -17,7 +19,9 @@ use lerevar_core::admin_client::server::{
 };
 use lerevar_core::admin_client::{AdminAddress, AdminClient, AdminUploads, SavedHosts};
 use lerevar_core::data::{InstanceConfig, LerevarConfig};
-use lerevar_core::hosted_servers::HostedServers;
+use lerevar_core::hosted_servers::{
+    FirstServer, HostedServers, ListedServer, Management, NotHosted, Runner,
+};
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{router, serve, try_bind, Router};
@@ -355,7 +359,7 @@ async fn a_name_without_a_server_says_so_on_every_route() {
     expect("monday", StatusCode::NOT_FOUND, "There is no server").await;
     expect("Friday", StatusCode::NOT_FOUND, "There is no such server").await;
     expect("sunday", StatusCode::SERVICE_UNAVAILABLE, "is starting").await;
-    host.servers.give_up("sunday");
+    host.servers.give_up("sunday", "no reason");
     expect(
         "sunday",
         StatusCode::SERVICE_UNAVAILABLE,
@@ -367,7 +371,10 @@ async fn a_name_without_a_server_says_so_on_every_route() {
     let friday = get(&format!("{}/friday", host.address), FRIDAY_PASSWORD).await;
     assert_eq!(friday.status, StatusCode::OK);
 
-    let servers = Arc::new(HostedServers::with_unreadable_list(host.first.ctx.clone()));
+    let servers = Arc::new(HostedServers::without_the_others(
+        host.first.ctx.clone(),
+        NotHosted::ListUnreadable,
+    ));
     let address = listen(servers.router()).await;
     let reply = get(&format!("{address}/friday"), FRIDAY_PASSWORD).await;
     assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -574,7 +581,7 @@ async fn players_and_co_admins_read_the_hosts_own_words() {
     );
     let sunday = format!("{}/sunday", host.address);
     assert!(join(&sunday).await.contains("is starting"));
-    host.servers.give_up("sunday");
+    host.servers.give_up("sunday", "no reason");
     assert!(join(&sunday).await.contains("could not be started"));
 
     let client = AdminClient::new(&sunday, 0, host.token.clone()).unwrap();
@@ -608,4 +615,188 @@ async fn players_and_co_admins_read_the_hosts_own_words() {
     });
     let page = join(&listen(page).await).await;
     assert_eq!(page, "Lerevar server ping failed (HTTP 404 Not Found)");
+}
+
+/// A host that takes as long over making a server ready as the test wants.
+struct Patient {
+    ready: Arc<ServerContext>,
+    /// Told when it is asked, and waited for before it answers.
+    asked: mpsc::Sender<()>,
+    go_on: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Runner for Patient {
+    fn make_ready(&self, _: &ListedServer) -> Result<Arc<ServerContext>, String> {
+        self.asked.send(()).unwrap();
+        let _ = self.go_on.lock().unwrap().recv();
+        Ok(self.ready.clone())
+    }
+
+    fn start(&self, _: Arc<ServerContext>) -> bool {
+        true
+    }
+
+    fn forget(&self, _: &str) {}
+
+    fn is_ending(&self) -> bool {
+        false
+    }
+}
+
+/// `host` with a list of servers that its co-admins may change, at an address of its
+/// own. When it is asked to make one ready, and what lets it.
+async fn changeable(host: &Host) -> (String, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let list = json!({"version": 1, "servers": [
+        {"name": "friday", "id": "1", "displayName": "Friday"},
+        {"name": "sunday", "id": "2", "displayName": "Sunday"},
+    ]});
+    write(&host.root.join("servers.json"), list.to_string().as_bytes());
+    let (asked, asking) = mpsc::channel();
+    let (go_on, waiting) = mpsc::channel();
+    let runner = Patient {
+        ready: host.friday.ctx.clone(),
+        asked,
+        go_on: Mutex::new(waiting),
+    };
+    let first = FirstServer {
+        id: "first".to_string(),
+        root: host.first.root.clone(),
+        data_dir: host.first.root.join("data"),
+    };
+    let management = Management::new(host.root.clone(), first, None, vec![], Arc::new(runner));
+    let names = ["friday", "sunday"].map(str::to_string);
+    let servers = HostedServers::with_others(host.first.ctx.clone(), names);
+    let servers = Arc::new(servers.with_management(Ok(management)));
+    servers.host("friday", host.friday.ctx.clone());
+    servers.give_up("sunday", "no reason");
+    (listen(servers.router()).await, asking, go_on)
+}
+
+#[tokio::test]
+async fn servers_are_changed_by_whom_that_is_granted_to() {
+    let host = Host::start().await;
+    let (address, ..) = changeable(&host).await;
+    let looker = add_admin(&host.root.join("first/data"), "eve", ROLE_TEST_STATUS_ONLY).unwrap();
+    let by = async |token: Option<&str>, method: Method, below: &str| {
+        let address = format!("{address}/admin/servers{below}");
+        ask(method, &address, None, token, vec![]).await.status
+    };
+    let changes = [
+        (Method::DELETE, "/friday"),
+        (Method::POST, "/friday/restore"),
+        (Method::POST, "/friday/purge"),
+        (Method::DELETE, "/"),
+    ];
+    for (method, below) in changes {
+        let refused = by(Some(&looker.token), method.clone(), below).await;
+        assert_eq!(refused, StatusCode::FORBIDDEN, "{below}");
+        assert_eq!(by(None, method, below).await, StatusCode::UNAUTHORIZED);
+    }
+    let looked = by(Some(&looker.token), Method::GET, "").await;
+    assert_eq!(looked, StatusCode::OK);
+    assert_eq!(by(None, Method::GET, "").await, StatusCode::UNAUTHORIZED);
+    assert!(!host.friday.ctx.is_gone());
+}
+
+/// Its folder may be another server's by the time it is their turn.
+#[tokio::test]
+async fn whoever_waited_for_a_server_that_is_removed_changes_nothing() {
+    let host = Host::start().await;
+    let (address, ..) = changeable(&host).await;
+    let own = listen(router(host.friday.ctx.clone())).await;
+    let remove = format!("{address}/admin/servers/friday");
+    let token = Some(host.token.as_str());
+
+    // While its mods are being changed it is not removed.
+    let turn = host.friday.ctx.admin_write_lock.clone().lock_owned().await;
+    let refused = ask(Method::DELETE, &remove, None, token, vec![]).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{refused:?}");
+    assert!(!host.friday.ctx.is_gone());
+    drop(turn);
+    let removed = ask(Method::DELETE, &remove, None, token, vec![]).await;
+    assert_eq!(removed.status, StatusCode::OK, "{removed:?}");
+    assert!(host.friday.ctx.is_gone());
+
+    // Their requests had found the server before it went.
+    {
+        let hosted = &mut host.friday.ctx.sync_host.lock().unwrap();
+        hosted.hosting_instance_id = Some("friday".to_string());
+        hosted.hosting_data_dir = Some(host.friday.root.join("data"));
+        hosted.hosting_instance_root = Some(host.friday.root.clone());
+    }
+    let untouched = files(&host.friday.root);
+    let mut changes = routes();
+    changes.retain(|(method, route, _)| {
+        *method != Method::GET && route.starts_with("/admin") && *route != "/admin/restart"
+    });
+    changes.push((Method::POST, "/admin/apply", vec![]));
+    assert_eq!(changes.len(), 7);
+    for (method, route, body) in changes {
+        let reply = ask(method, &format!("{own}{route}"), None, token, body).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{route}: {reply:?}");
+        assert!(reply.body.contains("has been removed"), "{reply:?}");
+    }
+    assert_eq!(files(&host.friday.root), untouched);
+}
+
+/// A second one is refused and does not wait, and nobody else is held up.
+#[tokio::test]
+async fn one_server_is_changed_at_a_time() {
+    let host = Host::start().await;
+    let (address, asked, go_on) = changeable(&host).await;
+    let restoring = {
+        let (address, token) = (address.clone(), host.token.clone());
+        let restore = async move {
+            let address = format!("{address}/admin/servers/sunday/restore");
+            ask(Method::POST, &address, None, Some(&token), vec![]).await
+        };
+        tokio::spawn(restore)
+    };
+    let waited = tokio::task::spawn_blocking(move || asked.recv());
+    waited.await.unwrap().unwrap();
+
+    let token = Some(host.token.as_str());
+    for (method, below) in [
+        (Method::DELETE, "/friday"),
+        (Method::POST, "/friday/restore"),
+        (Method::POST, "/friday/purge"),
+    ] {
+        let address = format!("{address}/admin/servers{below}");
+        let reply = ask(method, &address, None, token, vec![]).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{below}: {reply:?}");
+        assert!(reply.body.contains("Another server"), "{reply:?}");
+    }
+    let list = format!("{address}/admin/servers");
+    let listed = ask(Method::GET, &list, None, token, vec![]).await;
+    let listed: Value = serde_json::from_str(&listed.body).unwrap();
+    assert_eq!(listed["servers"][2]["state"], "starting", "{listed}");
+    let friday = get(&format!("{address}/friday/manifest"), FRIDAY_PASSWORD).await;
+    assert_eq!(friday.status, StatusCode::OK);
+    let discard = format!("{address}/friday/admin/discard");
+    let discarded = ask(Method::POST, &discard, None, token, vec![]).await;
+    assert_eq!(discarded.status, StatusCode::OK);
+
+    go_on.send(()).unwrap();
+    let restored = restoring.await.unwrap();
+    assert_eq!(restored.status, StatusCode::OK, "{restored:?}");
+}
+
+/// As the desktop app hosts.
+#[tokio::test]
+async fn a_host_that_can_have_one_server_only_says_so() {
+    let host = Host::start().await;
+    let address = listen(router(host.first.ctx.clone())).await;
+    let token = Some(host.token.as_str());
+    let list = format!("{address}/admin/servers");
+    let listed = ask(Method::GET, &list, None, token, vec![]).await;
+    let listed: Value = serde_json::from_str(&listed.body).unwrap();
+    assert_eq!(listed["canMake"], false);
+    assert_eq!(listed["servers"][0]["displayName"], "first");
+    assert_eq!(listed["servers"].as_array().unwrap().len(), 1);
+    let friday = format!("{list}/friday");
+    let removed = ask(Method::DELETE, &friday, None, token, vec![]).await;
+    assert_eq!(removed.status, StatusCode::CONFLICT);
+    let why = listed["cannotMakeBecause"].as_str().unwrap();
+    assert!(removed.body.contains(why), "{removed:?}");
+    assert!(why.contains("lerevar-host"), "{why}");
 }

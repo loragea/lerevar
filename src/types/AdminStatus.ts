@@ -11,7 +11,12 @@ export type AdminStatus = {
 /**
  * Whether an instance is activated for sync hosting right now.
  */
-hosting: boolean, instanceId: string | null, 
+hosting: boolean, 
+/**
+ * Its word in the address, for a server beside the first of its host. The list
+ * of servers is at the address without it.
+ */
+serverName?: string | null, instanceId: string | null, 
 /**
  * From the manifest, the only place the hosting state records a name.
  */

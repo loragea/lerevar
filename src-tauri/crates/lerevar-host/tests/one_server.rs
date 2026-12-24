@@ -1,5 +1,6 @@
 //! A host without `servers.json`: what it answers, writes and says is what it was
-//! before a host could have more servers. An update must be nothing to it.
+//! before a host could have more servers. An update must be nothing to it, but for
+//! the list of servers, which its co-admins can ask for.
 
 #![cfg(unix)]
 
@@ -8,7 +9,9 @@ mod daemon;
 use std::path::Path;
 use std::process::Stdio;
 
-use daemon::{command, free_tcp_port, free_udp_port, instance, until, Daemon};
+use daemon::Daemon;
+use daemon::{co_admin, command, edit_config, free_tcp_port, free_udp_port, instance, until};
+use serde_json::Value;
 
 /// All files below `folder`, sorted.
 fn files(folder: &Path) -> Vec<String> {
@@ -31,7 +34,9 @@ fn files(folder: &Path) -> Vec<String> {
 
 #[tokio::test]
 async fn a_host_without_a_list_answers_as_it_always_did() {
-    let daemon = Daemon::hosting(instance("one-server", free_udp_port(), true));
+    let root = instance("one-server", free_udp_port(), true);
+    let ada = co_admin(&root, "ada");
+    let daemon = Daemon::hosting(root);
     until("the game server is up", || {
         !daemon.pids("servers").is_empty()
     });
@@ -55,7 +60,6 @@ async fn a_host_without_a_list_answers_as_it_always_did() {
         "/friday/",
         "/friday/manifest",
         "/friday/admin/status",
-        "/admin/servers",
         "/manifest/other",
         "/health/",
     ] {
@@ -81,6 +85,23 @@ async fn a_host_without_a_list_answers_as_it_always_did() {
     assert!(summary.contains(r#""instanceId":"host-1""#), "{summary}");
     assert_eq!(ask("GET", "/manifest", player).await.0, 200);
 
+    // Its co-admins are told that it is the only one, and why.
+    let (status, list) = daemon.ask(&ada, "GET", "/admin/servers").await;
+    assert_eq!(status, 200);
+    assert_eq!(list["servers"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["servers"][0]["first"], true);
+    assert_eq!(
+        (&list["canMake"], &list["freePorts"]),
+        (&false.into(), &0.into())
+    );
+    let why = list["cannotMakeBecause"].as_str().unwrap();
+    assert!(why.contains("gamePorts"), "{why}");
+    for (method, below) in [("DELETE", ""), ("POST", "/restore"), ("POST", "/purge")] {
+        let path = format!("/admin/servers/friday{below}");
+        let (status, said) = daemon.ask(&ada, method, &path).await;
+        assert_eq!(status, 404, "{path}: {said}");
+    }
+
     // Nothing is written beside the server, and no line names one.
     let beside: Vec<_> = files(&daemon.root)
         .into_iter()
@@ -91,6 +112,7 @@ async fn a_host_without_a_list_answers_as_it_always_did() {
     assert_eq!(
         state,
         [
+            "admins.json",
             "instance-settings.json",
             "launch/openmw.launch.settings.cfg",
             "load-order.json",
@@ -101,6 +123,24 @@ async fn a_host_without_a_list_answers_as_it_always_did() {
         let (_, said) = line.split_once("] ").unwrap();
         assert!(!said.starts_with('['), "{line}");
     }
+}
+
+#[tokio::test]
+async fn a_host_without_a_folder_for_servers_says_so() {
+    let root = instance("no-root", free_udp_port(), true);
+    let ada = co_admin(&root, "ada");
+    edit_config(&root, |config| {
+        config["rootPath"] = Value::Null;
+        config["gamePorts"] = "25566-25570".into();
+    });
+    let daemon = Daemon::hosting(root);
+    daemon.ready("/", "swordfish").await;
+    let (status, list) = daemon.ask(&ada, "GET", "/admin/servers").await;
+    assert_eq!((status, &list["canMake"]), (200, &false.into()));
+    let why = list["cannotMakeBecause"].as_str().unwrap();
+    assert!(why.contains("rootPath"), "{why}");
+    let (status, said) = daemon.ask(&ada, "DELETE", "/admin/servers/friday").await;
+    assert_eq!((status, &said["error"]), (409, &why.into()));
 }
 
 #[test]

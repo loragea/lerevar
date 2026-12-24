@@ -296,6 +296,7 @@ mod tests {
     fn empty_status() -> AdminStatus {
         AdminStatus {
             hosting: false,
+            server_name: None,
             instance_id: None,
             instance_name: None,
             load_order: None,

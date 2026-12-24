@@ -226,7 +226,7 @@ fn print_servers(
     sync_only: bool,
 ) {
     let (path, servers) = match Others::read(resolved, first_id) {
-        Others::NoList => return,
+        Others::NoList | Others::ByAnother(_) => return,
         Others::Unreadable(error) => {
             println!("  servers:        UNREADABLE, only the first would run ({error})");
             return;
@@ -249,7 +249,7 @@ fn print_servers(
     std::thread::spawn(move || {
         let mut taken = Taken::by_the_first(&first_root, &first_data_dir);
         for server in to_look_at {
-            let state = match look_over(&resolved, &server, &mut taken, sync_only) {
+            let state = match look_over(&resolved, &server, |claim| taken.add(claim), sync_only) {
                 Ok((port, _)) => format!("\"{}\", game port {port}", server.display_name),
                 Err(why) => would_not_run(&why),
             };
