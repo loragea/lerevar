@@ -31,7 +31,7 @@ use super::staging::{
 /// landed.
 ///
 /// An archive containing any official game file (`Morrowind.esm`,
-/// `Morrowind.bsa`, … at any depth) is refused.
+/// `Morrowind.bsa`, … at any depth) is refused, and so is one with a link in it.
 ///
 /// The archive is deleted whether this succeeds or fails. What was staged under
 /// the name before is replaced only once the new package is accepted, so a
@@ -128,7 +128,34 @@ fn extract(archive: &Path, scratch: &Path) -> Result<PathBuf, String> {
         ArchiveFormat::TarGz => extract_tar_gz(archive, scratch),
     }?;
 
+    refuse_links(scratch)?;
     package_root(scratch)
+}
+
+/// Refuses an archive with a link in it. Players would be served whatever it leads
+/// to on the host, and that is not the co-admin's to give away: a link to
+/// `admins.json` is as easily packed as one to a texture.
+fn refuse_links(root: &Path) -> Result<(), String> {
+    let mut open = vec![root.to_path_buf()];
+    while let Some(folder) = open.pop() {
+        let failed = |error: std::io::Error| format!("Failed to read the archive: {error}");
+        for entry in std::fs::read_dir(&folder).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let kind = entry.file_type().map_err(failed)?;
+            if kind.is_symlink() {
+                let path = entry.path();
+                let inside = path.strip_prefix(root).unwrap_or(&path);
+                return Err(format!(
+                    "The archive holds a link, {}. Pack the file itself in its place.",
+                    inside.display()
+                ));
+            }
+            if kind.is_dir() {
+                open.push(entry.path());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Puts the tree at `root` in the place of what is staged as `destination`,
@@ -330,6 +357,35 @@ mod tests {
             .join("tar.esp")
             .is_file());
         assert_eq!(staged.plugins, vec!["tar.esp".to_string()]);
+    }
+
+    /// Also where the link is the wrapper, which would be followed and dropped.
+    #[cfg(unix)]
+    #[test]
+    fn an_archive_with_a_link_is_refused() {
+        let scratch = scratch("links");
+        std::fs::create_dir_all(scratch.0.join("secret")).unwrap();
+        std::fs::write(scratch.0.join("secret/admins.json"), b"{}").unwrap();
+        for (link, to) in [
+            ("Mod/textures/a.dds", scratch.0.join("secret/admins.json")),
+            ("Mod", scratch.0.join("secret")),
+        ] {
+            let archive = staged_archive_path(&scratch.0, "Mod");
+            std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+            let file = std::fs::File::create(&archive).unwrap();
+            let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+            let mut builder = tar::Builder::new(encoder);
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            builder.append_link(&mut header, link, &to).unwrap();
+            builder.into_inner().unwrap().finish().unwrap();
+
+            let refused = stage(&scratch.0, "Mod").unwrap_err();
+            assert!(refused.contains(link), "{refused}");
+            assert!(!staged_package_dir(&scratch.0, "Mod").exists());
+            assert!(scratch.0.join("secret/admins.json").is_file());
+        }
     }
 
     #[test]

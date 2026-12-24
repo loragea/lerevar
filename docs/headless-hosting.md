@@ -706,11 +706,12 @@ its contents become the package; anything else is taken as-is, and only one
 level is ever removed. A name that already exists in `data/` means *replace at
 apply*, which `status` reports. A name is one plain path segment: no `/`, no
 `..`, no `.`-leading or reserved names (`data`, `tes3mp`, `.lerevar`), at most
-128 characters. The body limit on this route only is **4 GiB**; if you front the
-daemon with a reverse proxy, raise its limit for `PUT /admin/packages/*` too, and for
-`PUT /<name>/admin/packages/*` with [more servers](#more-than-one-server).
-Others can go on changing and applying things while an upload is on its way. One
-that is broken off before all of it has arrived leaves nothing behind.
+128 characters. An archive with a symbolic link in it is refused. The body limit
+on this route only is **4 GiB**; if you front the daemon with a reverse proxy,
+raise its limit for `PUT /admin/packages/*` too, and for `PUT
+/<name>/admin/packages/*` with [more servers](#more-than-one-server). Others can
+go on changing and applying things while an upload is on its way. One that is
+broken off before all of it has arrived leaves nothing behind.
 
 **Set the load order.** The body is exactly the `load-order.json` document the
 desktop app writes, so the rules are that file's rules; on top of them an entry
