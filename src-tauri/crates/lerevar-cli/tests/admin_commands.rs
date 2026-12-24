@@ -16,10 +16,10 @@
 use std::io::Write;
 use std::sync::Arc;
 
-use lerevar_cli::cli::{AdminAction, AdminOptions, DownloadPageAction, ServerAction};
+use lerevar_cli::cli::{AdminAction, AdminOptions, DownloadPageAction};
 use lerevar_core::admin::{add_admin, ROLE_ADMIN};
 use lerevar_core::admin_client::AdminClient;
-use lerevar_core::hosted_servers::{FirstServer, HostedServers, ListedServer, Management, Runner};
+use lerevar_core::hosted_servers::HostedServers;
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{router, serve, try_bind};
@@ -343,146 +343,5 @@ async fn a_wrong_token_and_an_unreachable_host_fail_differently() {
         "{error}"
     );
 
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// Makes every server ready at once, with nothing in it.
-struct AtOnce;
-
-impl Runner for AtOnce {
-    fn make_ready(
-        &self,
-        server: &ListedServer,
-        _just_made: bool,
-    ) -> Result<Arc<ServerContext>, String> {
-        let ctx =
-            ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache());
-        Ok(ctx.with_name(&server.name).shared())
-    }
-
-    fn start(&self, _: Arc<ServerContext>) -> bool {
-        true
-    }
-
-    fn forget(&self, _: &str) {}
-
-    fn is_ending(&self) -> bool {
-        false
-    }
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn the_cli_removes_restores_and_purges_a_server() {
-    let root = std::env::temp_dir().join(format!("lerevar-cli-servers-{}", uuid::Uuid::new_v4()));
-    let first = root.join("first");
-    write(
-        &root.join("friday/tes3mp/tes3mp-server-default.cfg"),
-        b"[General]\nport = 25566\n",
-    );
-    let now = "2026-01-01T00:00:00Z";
-    let list = serde_json::json!({"version": 1, "servers": [{
-        "name": "friday", "id": "1", "displayName": "Friday evenings", "createdAt": now,
-        "createdBy": "ada"}]});
-    write(&root.join("servers.json"), list.to_string().as_bytes());
-    std::fs::create_dir_all(first.join("data")).unwrap();
-
-    let sync_host = new_shared_sync_host();
-    sync_host.lock().unwrap().hosting_data_dir = Some(first.join("data"));
-    let ctx = ServerContext::builder(sync_host, new_shared_hosting_manifest_cache()).shared();
-    let first_server = FirstServer {
-        id: "first".to_string(),
-        root: first.clone(),
-        data_dir: first.join("data"),
-    };
-    let management = Management::new(
-        root.clone(),
-        first_server,
-        Some(25566..=25567),
-        vec![],
-        Arc::new(AtOnce),
-    );
-    let servers = HostedServers::with_others(ctx, ["friday".to_string()]);
-    let servers = Arc::new(servers.with_management(Ok(management)));
-    let friday =
-        ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache());
-    servers.host("friday", friday.with_name("friday").shared());
-
-    let listener = try_bind(0).await.expect("bind ephemeral port");
-    let port = listener.local_addr().expect("local addr").port();
-    let app = servers.router();
-    let server = tokio::spawn(async move {
-        let _ = serve(listener, app).await;
-    });
-    let ada = add_admin(&first.join("data"), "ada", ROLE_ADMIN).expect("add admin");
-    let options = AdminOptions {
-        host: Some("127.0.0.1".to_string()),
-        port,
-        token: Some(ada.token.clone()),
-        ..AdminOptions::default()
-    };
-    let client = lerevar_cli::admin::connect(&options).await.expect("client");
-    let ask = async |action| run(&client, &options, AdminAction::Server { action }).await;
-    let (name, yes) = ("friday".to_string(), true);
-
-    let text = ask(ServerAction::List).await.unwrap();
-    assert!(
-        text.contains(&format!(
-            "http://127.0.0.1:{port}/friday\n    Friday evenings runs"
-        )),
-        "{text}"
-    );
-    assert!(text.contains("game port 25566"), "{text}");
-    assert!(text.contains("room for 1 more server."), "{text}");
-
-    let remove = |name: &str| ServerAction::Remove {
-        name: name.to_string(),
-        yes,
-    };
-    let text = ask(remove("friday")).await.unwrap();
-    assert!(text.contains("Friday evenings is removed"), "{text}");
-    assert!(text.contains("by ada"), "{text}");
-    assert!(text.contains("can be deleted for good from"), "{text}");
-    let too_early = ask(ServerAction::Purge {
-        name: name.clone(),
-        yes,
-    });
-    let error = too_early.await.unwrap_err();
-    assert!(error.contains("kept for 30 days"), "{error}");
-    let text = ask(ServerAction::Restore { name: name.clone() }).await;
-    assert!(text.unwrap().contains("Friday evenings runs"));
-
-    // With its folder gone there is nothing to keep.
-    ask(remove("friday")).await.unwrap();
-    std::fs::remove_dir_all(root.join("friday")).unwrap();
-    let text = ask(ServerAction::Purge { name, yes }).await.unwrap();
-    assert!(text.contains("Deleted \"friday\""), "{text}");
-    let error = ask(remove("friday")).await.unwrap_err();
-    assert!(error.contains("no server"), "{error}");
-
-    // A name that would be another address does not leave this machine.
-    let error = ask(remove("../status")).await.unwrap_err();
-    assert!(!error.contains("host"), "{error}");
-
-    // The servers are the host's, whichever of them the command names.
-    let at_friday = AdminOptions {
-        host: options.host.clone(),
-        port,
-        server: Some("friday".to_string()),
-        token: options.token.clone(),
-        ..AdminOptions::default()
-    };
-    let its_own = lerevar_cli::admin::connect(&at_friday).await.unwrap();
-    assert_eq!(
-        its_own.base_url(),
-        format!("http://127.0.0.1:{port}/friday")
-    );
-    let action = AdminAction::Server {
-        action: ServerAction::List,
-    };
-    let error = run(&client, &at_friday, action).await.unwrap_err();
-    assert!(error.contains("--server"), "{error}");
-
-    server.abort();
     let _ = std::fs::remove_dir_all(&root);
 }

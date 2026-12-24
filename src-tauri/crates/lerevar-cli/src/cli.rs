@@ -184,7 +184,7 @@ pub enum AdminAction {
         action: DownloadPageAction,
     },
 
-    /// List, remove, restore and delete the servers of the host.
+    /// List, make, remove, restore and delete the servers of the host.
     Server {
         #[command(subcommand)]
         action: ServerAction,
@@ -203,6 +203,35 @@ pub enum AdminAction {
 pub enum ServerAction {
     /// Every server of the host, its address and how it is doing.
     List,
+
+    /// Make a server and start it, with the TES3MP of one that runs, and its mods.
+    ///
+    /// Its password is read from --password-file or from LEREVAR_SERVER_PASSWORD.
+    Add {
+        /// Its word in the address: 1 to 32 of a-z, 0-9 and "-". It never changes.
+        name: String,
+
+        /// What players see it called.
+        #[arg(long, value_name = "TEXT")]
+        display_name: String,
+
+        /// The file with its password in it, and nothing else.
+        #[arg(long, value_name = "PATH")]
+        password_file: Option<PathBuf>,
+
+        /// How many can play at once. As many as on the server that it is made from,
+        /// without this.
+        #[arg(long, value_name = "N")]
+        max_players: Option<u32>,
+
+        /// The server that it is made from. The first, without this.
+        #[arg(long, value_name = "NAME")]
+        copy_of: Option<String>,
+
+        /// Begin without mods.
+        #[arg(long)]
+        without_mods: bool,
+    },
 
     /// Stop a server. Players cannot get in any more, and nothing is deleted.
     Remove {

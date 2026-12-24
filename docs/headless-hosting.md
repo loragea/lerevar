@@ -1003,12 +1003,18 @@ themselves are changed [at the host's address](#removing-a-server):
 
 ```
 lerevar-cli admin --host $H server list
+lerevar-cli admin --host $H server add friday --display-name "Friday evenings" \
+    --password-file friday.password
 lerevar-cli admin --host $H server remove friday
 lerevar-cli admin --host $H server restore friday
 lerevar-cli admin --host $H server purge friday
 ```
 
-`remove` and `purge` say what will happen and ask first; `--yes` skips that.
+`add` makes it from the first server and with its mods; `--copy-of <name>` names another one,
+`--without-mods` leaves them out, and `--max-players <n>` sets how many can play. The password
+is read from the file, or from `LEREVAR_SERVER_PASSWORD`, and is never an argument: every user
+of a machine can read those. `remove` and `purge` say what will happen and ask first; `--yes`
+skips that.
 
 Nothing is live until `apply`, and a running TES3MP server keeps the old
 plugin list until `restart` — which prompts first, because it kicks everyone
