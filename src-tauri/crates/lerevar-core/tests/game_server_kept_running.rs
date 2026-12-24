@@ -67,11 +67,14 @@ impl Drop for Host {
 
 fn alive(pid: i32) -> bool {
     // SAFETY: signal 0 only asks whether the process is there.
-    let there = unsafe { libc::kill(pid, 0) } == 0;
-    // One whose parent is gone waits as a zombie for init.
-    there
-        && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .is_ok_and(|stat| stat.contains(") Z "))
+    let there = || unsafe { libc::kill(pid, 0) } == 0;
+    // One whose parent is gone waits as a zombie for init, which may take it
+    // away between these two questions.
+    there()
+        && match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => !stat.contains(") Z "),
+            Err(_) => there(),
+        }
 }
 
 async fn until(what: &str, mut holds: impl FnMut() -> bool) {
