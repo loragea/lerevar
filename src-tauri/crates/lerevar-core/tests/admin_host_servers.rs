@@ -256,6 +256,69 @@ async fn the_host_is_above_only_if_the_address_ends_with_the_servers_name() {
     }
 }
 
+/// Only an answer that says so means that the servers are listed elsewhere. A host that
+/// does not answer now, or not to this token, is no reason to send it one step up.
+#[tokio::test]
+async fn the_host_above_is_looked_for_only_if_this_address_has_no_list() {
+    for (answer, looked_for) in [
+        ((404, json!("")), true),
+        (
+            (404, json!({"error": "It is at the host's own address."})),
+            true,
+        ),
+        ((401, json!({"error": "Who are you?"})), false),
+        ((403, json!({"error": "Not with your role."})), false),
+        ((500, json!({"error": "Out of memory."})), false),
+        ((502, json!("")), false),
+        ((503, json!({"error": "This host serves nothing."})), false),
+        ((504, json!("")), false),
+    ] {
+        let host = Stub::start(&[
+            ("/friday/admin/status", 200, status(json!("friday"))),
+            ("/friday/admin/load-order", 200, load_order()),
+            ("/friday/admin/servers", answer.0, answer.1.clone()),
+            ("/admin/servers", 200, servers(&["", "friday"])),
+        ])
+        .await;
+        let app = Profile::new();
+        let id = app.add(&format!("{}/friday", host.address)).await;
+        let read = app.hosts.read_servers(&id).await;
+        assert_eq!(read.is_ok(), looked_for, "after {answer:?}");
+        let above = host.asked().contains(&"/admin/servers".to_string());
+        assert_eq!(above, looked_for, "after {answer:?}");
+    }
+}
+
+/// One host may lie below another, each with its own token.
+#[tokio::test]
+async fn a_joined_server_is_the_nearer_hosts() {
+    let at = |path: &str| format!("https://mw.example.org{path}");
+    let config = joined(&[
+        ("outer", at("")),
+        ("inner", at("/inner")),
+        ("friday", at("/inner/friday")),
+        ("beside", at("/friday")),
+    ]);
+    let outer = json!({"id": "outer", "address": at(""), "token": TOKEN});
+    let inner = json!({"id": "inner", "address": at("/inner"), "token": "another"});
+    for hosts in [json!([outer, inner]), json!([inner, outer])] {
+        let app = Profile::new();
+        app.save_as_is(hosts);
+        for host in app.hosts.list(&config).unwrap() {
+            let found: Vec<_> = host
+                .joined
+                .iter()
+                .map(|joined| (joined.instance_id.as_str(), joined.server.as_str()))
+                .collect();
+            let expected = match host.id.as_str() {
+                "outer" => [("outer", ""), ("beside", "friday")],
+                _ => [("inner", ""), ("friday", "friday")],
+            };
+            assert_eq!(found, expected, "at {}", host.id);
+        }
+    }
+}
+
 /// What is above may be somebody else's, who knows neither the token nor the server.
 #[tokio::test]
 async fn an_address_whose_host_does_not_know_it_stays_on_its_own() {
@@ -613,6 +676,15 @@ async fn what_a_host_lists_is_cut_short_and_leads_nowhere_else() {
     assert_eq!(host.asked(), Vec::<String>::new());
 }
 
+#[tokio::test]
+async fn a_host_lists_no_more_servers_than_can_be_shown() {
+    let names: Vec<_> = (0..1_500).map(|number| format!("s{number}")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let host = Stub::start(&[("/admin/servers", 200, servers(&names))]).await;
+    let list = read_servers(&client(&host.address)).await.unwrap();
+    assert_eq!(list.servers.len(), 1_000);
+}
+
 /// Behind another address the token would be lost, with the new server's password.
 #[tokio::test]
 async fn no_request_about_the_servers_follows_a_redirect() {
@@ -648,10 +720,15 @@ async fn no_request_about_the_servers_follows_a_redirect() {
 
 /// On a clock that jumps to whatever is waited for next.
 #[tokio::test(start_paused = true)]
-async fn a_server_may_take_an_hour_to_make() {
+async fn a_server_may_take_an_hour_to_make_to_restore_and_to_delete() {
     let slow = |request: axum::extract::Request| async move {
         tokio::time::sleep(Duration::from_secs(3600)).await;
+        let purge = request.uri().path().ends_with("/purge");
         match request.method().as_str() {
+            "POST" if purge => (
+                axum::http::StatusCode::OK,
+                json!({"name": "friday", "note": null}).to_string(),
+            ),
             "POST" => (
                 axum::http::StatusCode::CREATED,
                 server("friday").to_string(),
@@ -666,6 +743,9 @@ async fn a_server_may_take_an_hour_to_make() {
 
     let made = make_server(&client, &new("friday")).await.unwrap();
     assert_eq!(made.address, Some(format!("{}/friday", client.base_url())));
+    // It reads through the mods again, and a world is deleted file by file.
+    restore_server(&client, "friday").await.unwrap();
+    purge_server(&client, "friday").await.unwrap();
     // What is at hand is not waited for that long.
     let problem = read_servers(&client).await.unwrap_err();
     assert_eq!(problem.kind, AdminProblemKind::NoAnswer);
