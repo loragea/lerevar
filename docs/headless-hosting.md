@@ -628,7 +628,8 @@ players of another server as long as it runs the same TES3MP build as the first.
 
 ## Co-admins
 
-A co-admin is somebody you let change the host's mod list, and
+A co-admin is somebody you let change the host's mod list and the [name, player limit and
+password](#changing-the-name-the-player-limit-and-the-password) of its servers, and
 [make](#making-a-server) and [remove](#removing-a-server) servers beside the first, without
 giving them a shell. On a host with [several servers](#more-than-one-server) they are co-admins of all
 of them. They do it [in the desktop app](#in-the-desktop-app), with
@@ -820,6 +821,69 @@ manifest rebuild takes. A restart is serialized with apply: a `409` means one
 of the two is already running. It is also a `409` on a `--sync-only` daemon,
 which has no game server to restart.
 
+### Changing the name, the player limit and the password
+
+At a server's own address, so `$H/admin/settings` for the first server and
+`$H/friday/admin/settings` for `friday`:
+
+```
+curl -H "$A" "$H/friday/admin/settings"                          # shows them
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data @change.json "$H/friday/admin/settings"              # changes them
+```
+
+with one or more of these in `change.json`:
+
+```json
+{
+  "displayName": "Friday evenings",
+  "password": "...",
+  "maxPlayers": 8
+}
+```
+
+Both answer with the settings as they are now:
+
+```json
+{
+  "displayName": "Friday evenings",
+  "displayNameFixedBecause": null,
+  "maxPlayers": 8,
+  "hasPassword": true,
+  "waitForRestart": true
+}
+```
+
+**A change is in force from the next start of the game,** all of it together. Until then the
+game and syncing both ask for the old password, players are told the old name, and whoever
+plays stays in. A change restarts nothing: choose the moment, and
+[restart the game server](#changing-the-mod-list-over-http). A game that stops on its own
+before that comes back with the new settings.
+
+`waitForRestart` is `true` while the game runs with other settings than these. That is also so
+after you have edited the cfg yourself. It is `false` while the game is down, as its next start
+needs nobody.
+
+**A `--sync-only` daemon** has no game to restart, so there a change is in force for syncing at
+once, and `waitForRestart` is always `false`. If you run the game server beside it yourself,
+restart that right after, or players sync with one password and are asked for another.
+
+The settings are written to the server's `tes3mp-server-default.cfg`, and nothing else in it
+changes. The display name of a server beside the first is also written to `servers.json`. If
+the daemon is stopped between the two, it finishes that when it starts: `renamedFrom` in the
+list is its note for that.
+
+**What stays the owner's:** the name of the first server, which is in the config, and
+`displayNameFixedBecause` says so; the address, the game port and whether the server is listed
+publicly; and whether a server may be without a password (`allowServersWithoutPassword`).
+`maxPlayers` is `null` when the cfg does not say how many can play.
+
+It answers `400` to a value that will not do and to a field that it does not know, and `409` to
+a new name for the first server and while another change is made. Then nothing is changed. On a
+server that the desktop app hosts it is `409` too. No answer has the password and nor does the
+log, which says who changed the one of which server. It travels in the request, so use
+[HTTPS](#https).
+
 ### Making a server
 
 A co-admin can make a server on a host whose owner has [opened ports for
@@ -859,7 +923,8 @@ with the name behind it, `https://mw.example.org/friday`.
   Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
   their path in the load order (`baseGameData`) and never copied.
 - The lowest of the `gamePorts` that no server has, and the password and the display name
-  from the request. It is not listed publicly. Only the owner can change that, in its cfg.
+  from the request. Co-admins can [change these two](#changing-the-name-the-player-limit-and-the-password).
+  It is not listed publicly, and only the owner can change that, in its cfg.
 - The page where players find the TES3MP, if there is one.
 
 Links are copied as what they lead to, so the new server shares no file with the other.
@@ -1291,7 +1356,8 @@ not hashed, not served, and not required of clients.
 
 **Change the game port, password, or player cap.** Edit
 `tes3mp-server-default.cfg` and restart. The new values propagate to clients
-through the manifest.
+through the manifest. Co-admins change the last two
+[without a shell](#changing-the-name-the-player-limit-and-the-password).
 
 **Change the sync port.** Edit `syncPort` in the config and restart, or pass
 `--port` for a one-off (e.g. to test a second instance without touching the

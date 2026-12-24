@@ -11,7 +11,8 @@
 //!
 //! Which servers there are is in `servers.json`: `list.rs` reads it and
 //! `list_file.rs` writes it. Co-admins change that while the host runs
-//! (`manage.rs`), make new ones (`making.rs`, `copying.rs`), and `deletion.rs` has the
+//! (`manage.rs`), make new ones (`making.rs`, `copying.rs`), change the settings of one
+//! (`settings.rs`), and `deletion.rs` has the
 //! rules for what they may delete.
 
 mod copying;
@@ -22,6 +23,7 @@ mod list_file;
 mod making;
 mod manage;
 mod name;
+mod settings;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -83,7 +85,10 @@ enum Server {
 
 /// Where a request for a name goes.
 pub(crate) enum Found {
-    Server(Router),
+    Server {
+        ctx: Arc<ServerContext>,
+        router: Router,
+    },
     NoSuchServer,
     Making,
     Starting,
@@ -171,7 +176,7 @@ impl HostedServers {
             Some(Server::Making { .. }) => Found::Making,
             Some(Server::Starting) => Found::Starting,
             Some(Server::Failed(_)) => Found::Failed,
-            Some(Server::Hosted { router, .. }) => Found::Server(router),
+            Some(Server::Hosted { ctx, router }) => Found::Server { ctx, router },
         }
     }
 

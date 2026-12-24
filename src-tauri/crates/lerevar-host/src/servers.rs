@@ -395,7 +395,11 @@ pub async fn host_others(others: Others, registry: Arc<HostedServers>, host: Arc
         let host = host.clone();
         let running = host.running.clone();
         let sync_only = host.wishes.sync_only;
-        let made = tokio::task::spawn_blocking(move || host.make_ready(&server, false));
+        let servers = registry.clone();
+        let made = tokio::task::spawn_blocking(move || {
+            servers.finish_renaming(&server);
+            host.make_ready(&server, false)
+        });
         match made.await.unwrap_or_else(|error| Err(error.to_string())) {
             Ok(ctx) => {
                 if !running.add(ctx.clone(), sync_only) {

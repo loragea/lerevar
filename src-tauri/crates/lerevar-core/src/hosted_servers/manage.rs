@@ -200,7 +200,11 @@ pub(super) struct Change<'a> {
 
 impl Change<'_> {
     /// The entry that `name` means, which the daemon can make sense of.
-    fn find(&self, servers: &HostedServers, name: &str) -> Result<&ListedServer, Refusal> {
+    pub(super) fn find(
+        &self,
+        servers: &HostedServers,
+        name: &str,
+    ) -> Result<&ListedServer, Refusal> {
         let nobody = || {
             let message = format!("There is no server {name:?} on this host's list.");
             Err(Refusal::new(Why::NoSuchServer, message))
@@ -211,10 +215,7 @@ impl Change<'_> {
         }
         let entry = self.entries.iter().find(|(_, server)| server.name == name);
         match entry.map(|(_, server)| server) {
-            None if servers.get(name).is_some() => Err(Refusal::not_now(format!(
-                "The host's owner has taken \"{name}\" out of the list of servers, and it runs \
-                 until the host is started again."
-            ))),
+            None if servers.get(name).is_some() => Err(Refusal::not_now(off_the_list(name))),
             None => nobody(),
             Some(server) => match &server.fate {
                 Fate::Refused(why) => Err(only_the_owner(name, why)),
@@ -242,6 +243,13 @@ impl Change<'_> {
     }
 }
 
+pub(super) fn off_the_list(name: &str) -> String {
+    format!(
+        "The host's owner has taken \"{name}\" out of the list of servers, and it runs until the \
+         host is started again."
+    )
+}
+
 fn only_the_owner(name: &str, why: &str) -> Refusal {
     Refusal::not_now(format!(
         "Only the host's owner can change \"{name}\", in its list of servers. {why}"
@@ -259,16 +267,17 @@ impl HostedServers {
         if management.runner.is_ending() {
             return Err(Refusal::ending());
         }
-        let alone =
-            match management.changing.try_lock() {
-                Ok(alone) => alone,
-                // It guards nothing that a panic could have left half done.
-                Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-                Err(TryLockError::WouldBlock) => return Err(Refusal::not_now(
-                    "Another server is being made, removed, restored or deleted. Try again when \
-                     that is done.",
-                )),
-            };
+        let alone = match management.changing.try_lock() {
+            Ok(alone) => alone,
+            // It guards nothing that a panic could have left half done.
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                return Err(Refusal::not_now(
+                    "Another server is being made, renamed, removed, restored or deleted. Try \
+                     again when that is done.",
+                ))
+            }
+        };
         self.why_not_hosted()
             .map_or(Ok(()), |why| Err(Refusal::not_now(why)))?;
         // Not on a host without a list, so that a refusal leaves nothing there.
@@ -518,6 +527,7 @@ impl HostedServers {
         };
         change.refuse_to_host(name)?;
         self.set(name, Some(Server::Starting));
+        self.finish_renaming(server);
         let ready = management.runner.make_ready(server, false).and_then(|ctx| {
             let restored = management.list.edit(name, |entry| {
                 entry.shift_remove("removedAt");

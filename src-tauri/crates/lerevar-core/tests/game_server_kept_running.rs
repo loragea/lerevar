@@ -265,6 +265,64 @@ async fn a_server_that_dies_comes_back() {
     host.until_up(2).await;
 }
 
+/// A co-admin who changes the password, once the change has its turn. It then waits for a
+/// game that never opens its port.
+async fn changing_the_password(host: &Host) -> JoinHandle<reqwest::Result<reqwest::Response>> {
+    host.keep_running();
+    until("the server is launched", || host.servers_alive() == 1).await;
+    let token = add_admin(&host.data_dir(), "ada", ROLE_ADMIN)
+        .unwrap()
+        .token;
+    let listener = try_bind(0).await.unwrap();
+    let address = listener.local_addr().unwrap().port();
+    tokio::spawn(serve(listener, router(host.ctx.clone())));
+    let change = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{address}/admin/settings"))
+        .bearer_auth(token)
+        .body(r#"{"password": "herring"}"#);
+    let changing = tokio::spawn(change.send());
+    until("the change is under way", || {
+        changing.is_finished() || host.ctx.admin_write_lock.try_lock().is_err()
+    })
+    .await;
+    changing
+}
+
+/// It reads the cfg after it was launched, and the sync port already asks for the
+/// password that was in it then.
+#[tokio::test]
+async fn a_new_game_reads_its_cfg_before_a_co_admin_changes_it() {
+    let port = NEVER;
+    let host = Host::new("reads", Pauses { port, ..pauses() });
+    let cfg = || std::fs::read_to_string(host.tes3mp.join("tes3mp-server-default.cfg")).unwrap();
+    let before = cfg();
+    let changing = changing_the_password(&host).await;
+    // Long enough for a change that does not wait. A slower machine finds nothing wrong
+    // where something is, and never the other way around.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((cfg(), changing.is_finished()), (before.clone(), false));
+
+    // The game opens its port when it has read the cfg.
+    let _port = host.take_the_port();
+    let changed = changing.await.unwrap().unwrap();
+    assert_eq!(changed.status(), 200);
+    assert_eq!(cfg(), before.replace("swordfish", "herring"));
+    assert_eq!(host.sync_password().as_deref(), Some("swordfish"));
+}
+
+#[tokio::test]
+async fn a_host_that_ends_does_not_wait_for_a_change() {
+    let port = NEVER;
+    let host = Host::new("ends", Pauses { port, ..pauses() });
+    let changing = changing_the_password(&host).await;
+    let ended = tokio::time::timeout(Duration::from_secs(20), host.stop_for_good()).await;
+    // Lets go of a change that still waits, before this fails.
+    let _port = host.take_the_port();
+    assert_eq!(changing.await.unwrap().unwrap().status(), 200);
+    assert!(ended.is_ok());
+    assert_eq!(host.servers_alive(), 0);
+}
+
 #[tokio::test]
 async fn a_server_that_lost_its_password_stays_down_and_says_why() {
     let host = Host::new("password", pauses());

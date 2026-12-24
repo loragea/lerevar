@@ -25,6 +25,7 @@ use super::facts::look_at;
 use super::list::Fate;
 use super::manage::{no_port_left, now_rfc3339, Change, Management, Refusal, Why, NO_GAME_PORTS};
 use super::name::check_server_name;
+use super::settings::Values;
 use super::{HostedServers, Others, Server};
 use crate::admin::{AdminNewServer, AdminServer};
 use crate::instance_data::{
@@ -34,8 +35,8 @@ use crate::instance_data::{
 use crate::instance_settings::{load_instance_settings, save_instance_settings};
 use crate::instance_setup::{
     find_client_defaults_cfg, find_server_defaults_cfg, instance_tes3mp_dir,
-    read_tes3mp_server_settings, require_server_password, server_home,
-    write_tes3mp_client_connection, written_server_home, ServerCfg,
+    read_tes3mp_server_settings, server_home, write_tes3mp_client_connection, written_server_home,
+    ServerCfg,
 };
 use crate::lerevar_server::state::{log_label, ServerContext};
 use crate::openmw_ini_importer::{quote_data_path, unquote_data_path};
@@ -49,11 +50,6 @@ const WORLD: [&str; 6] = ["cell", "custom", "map", "player", "recordstore", "wor
 /// The world of a server that is set to keep it in a database.
 const WORLD_DATABASE: &str = "database.db";
 
-/// The longest display name and password, in characters.
-const MOST_CHARACTERS: usize = 128;
-
-const MOST_PLAYERS: u32 = 1000;
-
 /// The server that a new one is made from.
 struct Source {
     ctx: Arc<ServerContext>,
@@ -61,37 +57,15 @@ struct Source {
     data_dir: PathBuf,
 }
 
-/// Refuses what a server's cfg cannot hold. TES3MP reads the whole line behind a `=`
-/// and leaves out the blanks around it.
 fn check(new: &AdminNewServer, open_servers_allowed: bool) -> Result<(), Refusal> {
     let bad = |message: String| Refusal::new(Why::BadRequest, message);
     check_server_name(&new.name).map_err(bad)?;
-    for (what, text) in [
-        ("display name", &new.display_name),
-        ("password", &new.password),
-    ] {
-        let fault = if text.chars().any(char::is_control) {
-            "has a character in it that cannot be written, as a line break"
-        } else if text.trim() != text {
-            "begins or ends with a blank"
-        } else if text.chars().count() > MOST_CHARACTERS {
-            "is longer than 128 characters"
-        } else {
-            continue;
-        };
-        return Err(bad(format!("The {what} {fault}.")));
-    }
-    if new.display_name.is_empty() {
-        return Err(bad("The server needs a display name.".to_string()));
-    }
-    if new
-        .max_players
-        .is_some_and(|players| !(1..=MOST_PLAYERS).contains(&players))
-    {
-        let message = format!("A server has room for 1 to {MOST_PLAYERS} players.");
-        return Err(bad(message));
-    }
-    require_server_password(open_servers_allowed, &new.password).map_err(bad)
+    let values = Values {
+        display_name: Some(&new.display_name),
+        password: Some(&new.password),
+        max_players: new.max_players,
+    };
+    values.check(open_servers_allowed)
 }
 
 impl HostedServers {

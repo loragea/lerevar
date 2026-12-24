@@ -24,8 +24,8 @@ Tauri 2 application, three parts:
     to the web view, a log or an event — and `upload.rs`), the embedded HTTP server (`lerevar_server/`),
     the servers a host runs beside its first one, each below its name in the
     address (`hosted_servers/`; `list.rs` is the format of `servers.json`,
-    `list_file.rs` writes it, `manage.rs` and `making.rs` are what co-admins do to
-    the servers, `copying.rs` copies one and `deletion.rs` is the only code that
+    `list_file.rs` writes it, `manage.rs`, `making.rs` and `settings.rs` are what co-admins do
+    to the servers, `copying.rs` copies one and `deletion.rs` is the only code that
     deletes one),
     process management (`process_manager/`), the loop that starts a headless
     host's dead game server again (`game_server.rs`), config (`config/`), the client-pulled

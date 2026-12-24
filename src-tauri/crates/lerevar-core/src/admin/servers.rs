@@ -95,3 +95,48 @@ pub struct AdminServerDeleted {
     /// What has not been deleted with it, if anything.
     pub note: Option<String>,
 }
+
+/// `GET /admin/settings`, and what `POST /admin/settings` answers: what a server has from
+/// the next start of its game on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AdminServerSettings {
+    pub display_name: String,
+    /// Why a co-admin cannot change the display name, where that is so.
+    pub display_name_fixed_because: Option<String>,
+    /// `null` when the server's cfg does not say.
+    pub max_players: Option<u32>,
+    pub has_password: bool,
+    /// Whether the game that runs now was started with other settings than these.
+    pub wait_for_restart: bool,
+}
+
+/// What `POST /admin/settings` is sent: what is to be changed, and `null` or nothing for
+/// what is not. It may have the server's password, so there is no `Debug`, as with
+/// [`AdminNewServer`].
+#[derive(Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct AdminServerSettingsChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub max_players: Option<u32>,
+}
+
+impl AdminServerSettingsChange {
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            display_name,
+            password,
+            max_players,
+        } = self;
+        display_name.is_none() && password.is_none() && max_players.is_none()
+    }
+}

@@ -46,7 +46,13 @@ pub struct ServerRecord {
     /// as in RFC 3339, or the entry is refused.
     pub removed_at: Option<serde_json::Value>,
     pub removed_by: Option<String>,
+    /// What the server's cfg called it, while a co-admin gives it another display name.
+    /// It is there after that only if the host was stopped in the middle.
+    pub renamed_from: Option<serde_json::Value>,
 }
+
+/// The key of [`ServerRecord::renamed_from`].
+pub(super) const RENAMED_FROM: &str = "renamedFrom";
 
 /// Where a host with this `rootPath` has its list.
 pub fn server_list_path(root_path: &Path) -> PathBuf {
@@ -102,6 +108,8 @@ pub struct ListedServer {
     pub display_name: String,
     pub root: PathBuf,
     pub fate: Fate,
+    /// See [`ServerRecord::renamed_from`].
+    pub renamed_from: Option<String>,
 }
 
 /// What an entry says of its server, before anybody has looked at the folder.
@@ -147,6 +155,9 @@ pub fn sort_out(records: Vec<ServerRecord>, root_path: &Path, first_id: &str) ->
             id: record.id,
             display_name: record.display_name,
             fate,
+            renamed_from: record
+                .renamed_from
+                .and_then(|from| from.as_str().map(str::to_string)),
         }
     });
     sorted.collect()

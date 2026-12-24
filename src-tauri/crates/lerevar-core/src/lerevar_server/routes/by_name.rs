@@ -15,7 +15,7 @@ use axum::Router;
 use tower::ServiceExt as _;
 
 use super::admin::error_response;
-use super::{host_admin, server_router};
+use super::{host_admin, server_router, settings};
 use crate::hosted_servers::{check_server_name, is_route, Found, HostedServers, NotHosted};
 use crate::lerevar_server::state::ServerContext;
 
@@ -23,7 +23,8 @@ use crate::lerevar_server::state::ServerContext;
 /// itself, and below them the servers that have a name.
 pub fn host_router(first: Arc<ServerContext>, servers: Arc<HostedServers>) -> Router {
     server_router(first.clone())
-        .merge(host_admin::router(first, servers.clone()))
+        .merge(host_admin::router(first.clone(), servers.clone()))
+        .merge(settings::router(first, servers.clone()))
         .merge(Router::new().fallback(by_name).with_state(servers))
 }
 
@@ -43,14 +44,18 @@ async fn by_name(State(servers): State<Arc<HostedServers>>, mut request: Request
     let (status, reason) = match servers.find(name) {
         // As on every host before there could be a second server.
         Found::OnlyOne => return StatusCode::NOT_FOUND.into_response(),
-        Found::Server(_) if is_the_list_of_servers(rest) => (
+        Found::Server { .. } if is_the_list_of_servers(rest) => (
             StatusCode::NOT_FOUND,
             format!(
                 "The servers of this host are listed at its own address, without \"/{name}\": at \
                  /admin/servers."
             ),
         ),
-        Found::Server(router) => {
+        Found::Server { ctx, router } => {
+            let router = match rest == settings::ROUTE.trim_start_matches('/') {
+                true => settings::router(ctx, servers),
+                false => router,
+            };
             let Some(uri) = below_the_name(request.uri(), rest) else {
                 return StatusCode::BAD_REQUEST.into_response();
             };

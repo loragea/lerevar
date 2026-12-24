@@ -7,7 +7,7 @@
 //!
 //! **There is one way to start it,** `start`, for the first start, the one after
 //! a death and the one a co-admin asks for ([`restart`]). It reads the server's
-//! cfg anew, so an owner's change is in force from then on, for
+//! cfg anew, so a change by its owner or a co-admin is in force from then on, for
 //! the game and for the sync port alike, and a server whose
 //! password was taken out of it does not come up open. The plugins it requires
 //! are those of the manifest that players are served, whatever is on disk by
@@ -86,6 +86,8 @@ pub struct GameServer {
 struct State {
     /// When the process was launched whose end nobody has noticed yet.
     launched: Option<Instant>,
+    /// What the cfg said when it was launched the last time.
+    started_with: Option<Tes3mpServerSettings>,
     /// Since the server went down, until it has stayed up again.
     down: Option<Down>,
 }
@@ -255,6 +257,34 @@ impl Supervised {
 /// Whether the game server of `ctx` runs, or `None` where nobody can tell.
 pub fn is_running(ctx: &ServerContext) -> Option<bool> {
     Supervised::of(ctx).ok()?.is_running().ok()
+}
+
+/// What the cfg said when the game server that runs now was started, and `None` when
+/// none runs.
+pub(crate) fn started_with(ctx: &ServerContext) -> Option<Tes3mpServerSettings> {
+    let settings = ctx.game_server.state().started_with.clone();
+    settings.filter(|_| is_running(ctx) == Some(true))
+}
+
+/// For whoever is to write the server's cfg: [`GameServer::hold`], once a game that was
+/// just launched has read the cfg that the sync port goes by. TES3MP does that before
+/// it opens its game port. One that has not within the time that a start waits for the
+/// port has read it long ago, or never will.
+///
+/// Blocking, for as long as a start takes.
+pub(crate) fn hold_to_write_cfg(ctx: &ServerContext) -> MutexGuard<'_, ()> {
+    let server = &ctx.game_server;
+    let held = server.hold();
+    while let Some(started_with) = started_with(ctx) {
+        let launched = server.state().launched;
+        let is_new = launched.is_some_and(|at| at.elapsed() < server.pauses.port);
+        let is_ending = server.still_wanted().is_err();
+        if !is_new || is_ending || game_port_is_taken(&started_with) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    held
 }
 
 /// Waits until the game server has been launched once, or could not be. Blocking,
@@ -462,6 +492,7 @@ fn start(
     ctx.tes3mp_plugin_list_stale.store(false, Ordering::Relaxed);
     let (password, name) = (settings.password.clone(), ctx.display_name());
     set_hosting_password_and_name(&ctx.sync_host, id, password, name)?;
+    server.state().started_with = Some(settings);
     let (sink, manager) = (ctx.sink.clone(), Arc::clone(manager));
     let required = &manifest.required_data_files;
     if required.is_empty() {

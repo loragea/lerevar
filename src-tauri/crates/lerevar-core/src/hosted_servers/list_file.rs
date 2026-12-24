@@ -24,6 +24,9 @@ pub(super) struct ListFile {
     seen: AtomicBool,
     /// Held for as long as this process lives, however that ends.
     lock: Mutex<Option<File>>,
+    /// Held from the reading of the file to its writing. The servers of a host that has
+    /// just started are made ready beside what co-admins change.
+    changing: Mutex<()>,
 }
 
 /// Why this process may not write the list.
@@ -51,6 +54,7 @@ impl ListFile {
             lock_path: root_path.join(LOCK_FILE),
             seen: AtomicBool::new(false),
             lock: Mutex::new(None),
+            changing: Mutex::new(()),
         }
     }
 
@@ -150,6 +154,7 @@ impl ListFile {
         if !self.is_locked() {
             return Err(format!("{} is not locked", self.path.display()));
         }
+        let _alone = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
         let (mut list, records) = self.read()?;
         let entries = list.get_mut("servers").and_then(Value::as_array_mut);
         let entries = entries.ok_or("The list of servers has no servers")?;

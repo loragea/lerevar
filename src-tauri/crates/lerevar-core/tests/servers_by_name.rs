@@ -25,6 +25,7 @@ use lerevar_core::hosted_servers::{
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{router, serve, try_bind, Router};
+use lerevar_core::process_manager::ProcessManager;
 use lerevar_core::reporter::{CollectingEventSink, EventSink};
 use lerevar_core::runtime::TrustedRuntimeRepos;
 use lerevar_core::sync_auth::SYNC_PASSWORD_HEADER;
@@ -92,7 +93,12 @@ fn server(host: &Path, name: &str, password: &str) -> Server {
     let ctx = ServerContext::builder(sync_host, new_shared_hosting_manifest_cache())
         .with_sink(journal.clone() as Arc<dyn EventSink>)
         .with_admins_file(admins_file_path(&host.join("first/data")))
-        .shared();
+        .with_process_manager(Arc::new(ProcessManager::new()));
+    let ctx = match name {
+        "first" => ctx,
+        name => ctx.with_name(name),
+    };
+    let ctx = ctx.shared();
     Server { root, ctx, journal }
 }
 
@@ -748,6 +754,29 @@ fn new_server() -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn the_settings_of_a_server_are_changed_by_whom_that_is_granted_to() {
+    let host = Host::start().await;
+    let (address, ..) = changeable(&host).await;
+    let looker = add_admin(&host.root.join("first/data"), "eve", ROLE_TEST_STATUS_ONLY).unwrap();
+    for of in ["", "/friday"] {
+        let address = format!("{address}{of}/admin/settings");
+        let by = async |token: Option<&str>, method: Method| {
+            let body = json!({"maxPlayers": 5}).to_string().into_bytes();
+            ask(method, &address, None, token, body).await.status
+        };
+        for method in [Method::GET, Method::POST] {
+            assert_eq!(by(None, method.clone()).await, StatusCode::UNAUTHORIZED);
+            assert_eq!(by(Some("nobody"), method).await, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(by(Some(&looker.token), Method::GET).await, StatusCode::OK);
+        let refused = by(Some(&looker.token), Method::POST).await;
+        assert_eq!(refused, StatusCode::FORBIDDEN);
+        let done = by(Some(&host.token), Method::POST).await;
+        assert_eq!(done, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
 async fn servers_are_changed_by_whom_that_is_granted_to() {
     let host = Host::start().await;
     let (address, ..) = changeable(&host).await;
@@ -806,7 +835,9 @@ async fn whoever_waited_for_a_server_that_is_removed_changes_nothing() {
         *method != Method::GET && route.starts_with("/admin") && *route != "/admin/restart"
     });
     changes.push((Method::POST, "/admin/apply", vec![]));
-    assert_eq!(changes.len(), 7);
+    let fewer = json!({"maxPlayers": 5}).to_string().into_bytes();
+    changes.push((Method::POST, "/admin/settings", fewer));
+    assert_eq!(changes.len(), 8);
     for (method, route, body) in changes {
         let reply = ask(method, &format!("{own}{route}"), None, token, body).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{route}: {reply:?}");
@@ -846,6 +877,21 @@ async fn one_server_is_changed_at_a_time() {
     let reply = ask(Method::POST, &make, None, token, new_server()).await;
     assert_eq!(reply.status, StatusCode::CONFLICT, "{reply:?}");
     assert!(reply.body.contains("Another server"), "{reply:?}");
+    // A display name is on the list of the servers, and the rest is one server's own.
+    let settings = format!("{address}/friday/admin/settings");
+    let change = async |change: Value| {
+        let body = change.to_string().into_bytes();
+        ask(Method::POST, &settings, None, token, body).await
+    };
+    let renamed = change(json!({"displayName": "Friday #1"})).await;
+    assert_eq!(renamed.status, StatusCode::CONFLICT, "{renamed:?}");
+    assert!(renamed.body.contains("Another server"), "{renamed:?}");
+    let fewer = json!({"maxPlayers": 5});
+    assert_eq!(change(fewer.clone()).await.status, StatusCode::OK);
+    let turn = host.friday.ctx.admin_write_lock.clone().lock_owned().await;
+    let refused = change(fewer).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{refused:?}");
+    drop(turn);
     let list = format!("{address}/admin/servers");
     let listed = ask(Method::GET, &list, None, token, vec![]).await;
     let listed: Value = serde_json::from_str(&listed.body).unwrap();
@@ -878,6 +924,14 @@ async fn a_host_that_can_have_one_server_only_says_so() {
     assert_eq!(removed.status, StatusCode::CONFLICT);
     let why = listed["cannotMakeBecause"].as_str().unwrap();
     assert!(removed.body.contains(why), "{removed:?}");
+    // The app writes a server's cfg itself.
+    let sync_host = host.first.ctx.sync_host.clone();
+    let app = ServerContext::builder(sync_host, new_shared_hosting_manifest_cache());
+    let app = app.with_admins_file(admins_file_path(&host.root.join("first/data")));
+    let settings = format!("{}/admin/settings", listen(router(app.shared())).await);
+    let settings = ask(Method::GET, &settings, None, token, vec![]).await;
+    assert_eq!(settings.status, StatusCode::CONFLICT, "{settings:?}");
+    assert!(settings.body.contains("Lerevar app"), "{settings:?}");
     let made = ask(Method::POST, &list, None, token, new_server()).await;
     assert_eq!(made.status, StatusCode::CONFLICT);
     assert!(made.body.contains(why), "{made:?}");

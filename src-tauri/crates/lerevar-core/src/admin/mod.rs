@@ -50,7 +50,8 @@ pub use capability::{
     capabilities_for_role, known_role_names, role_grants, role_is_known, Capability, ROLE_ADMIN,
 };
 pub use servers::{
-    AdminNewServer, AdminServer, AdminServerDeleted, AdminServerState, AdminServers,
+    AdminNewServer, AdminServer, AdminServerDeleted, AdminServerSettings,
+    AdminServerSettingsChange, AdminServerState, AdminServers,
 };
 pub use staging::{
     available_package_names, clear_staging, data_package_names, load_pending, pending_path,
