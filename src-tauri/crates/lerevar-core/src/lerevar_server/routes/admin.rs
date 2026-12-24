@@ -263,13 +263,13 @@ fn hosted_instance(ctx: &ServerContext) -> Result<Hosted, (StatusCode, &'static 
 /// (500); the cases that are the *caller's* fault — a body that is not an
 /// archive, a load order naming a package that does not exist — are built
 /// with [`AdminError::bad_request`] so the client is told so.
-struct AdminError {
+pub(super) struct AdminError {
     status: StatusCode,
     message: String,
 }
 
 impl AdminError {
-    fn into_response(self) -> Response {
+    pub(super) fn into_response(self) -> Response {
         error_response(self.status, self.message)
     }
 
@@ -292,7 +292,7 @@ impl From<String> for AdminError {
 
 /// Runs blocking filesystem work off the runtime thread, folding a panicked
 /// or cancelled task into the same error type the work itself returns.
-async fn blocking<T, F>(work: F) -> Result<T, AdminError>
+pub(super) async fn blocking<T, F>(work: F) -> Result<T, AdminError>
 where
     F: FnOnce() -> Result<T, AdminError> + Send + 'static,
     T: Send + 'static,
@@ -315,6 +315,39 @@ async fn to_the_end(work: impl Future<Output = Response> + Send + 'static) -> Re
             format!("Admin task failed: {error}"),
         )
     })
+}
+
+type WriteLock<'a> = tokio::sync::MutexGuard<'a, ()>;
+
+/// Waits for its turn to change the server's files. The server may have been
+/// removed meanwhile, and another may have its folder by then.
+async fn write_lock(ctx: &ServerContext) -> Result<WriteLock<'_>, (StatusCode, String)> {
+    unless_gone(ctx, ctx.admin_write_lock.lock().await)
+}
+
+/// The same for whoever is not to wait, and is told `busy` instead.
+fn write_lock_now<'a>(
+    ctx: &'a ServerContext,
+    busy: &str,
+) -> Result<WriteLock<'a>, (StatusCode, String)> {
+    let lock = ctx.admin_write_lock.try_lock();
+    unless_gone(
+        ctx,
+        lock.map_err(|_| (StatusCode::CONFLICT, busy.to_string()))?,
+    )
+}
+
+fn unless_gone<'a>(
+    ctx: &ServerContext,
+    lock: WriteLock<'a>,
+) -> Result<WriteLock<'a>, (StatusCode, String)> {
+    if ctx.is_gone() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "This server has been removed. Nothing was changed.".to_string(),
+        ));
+    }
+    Ok(lock)
 }
 
 fn pending_response(data_dir: &Path) -> Response {
@@ -341,7 +374,7 @@ fn refuse_outdated(headers: &HeaderMap, data_dir: &Path) -> Result<(), (StatusCo
     ))
 }
 
-async fn authenticate(
+pub(super) async fn authenticate(
     State(ctx): State<Arc<ServerContext>>,
     // With the server's name, on a host that has several.
     OriginalUri(asked): OriginalUri,
@@ -407,7 +440,7 @@ async fn authenticate(
 }
 
 /// Per-route guard: the caller authenticated, but does their role grant this?
-async fn require_capability(
+pub(super) async fn require_capability(
     State(required): State<Capability>,
     request: Request,
     next: Next,
@@ -465,15 +498,16 @@ async fn admin_status(State(ctx): State<Arc<ServerContext>>) -> Response {
         .then(|| ctx.game_server.down())
         .flatten();
 
-    Json(build_admin_status(
+    let mut status = build_admin_status(
         instance_id,
         data_dir.as_deref(),
         tes3mp_server_running,
         tes3mp_server_started_at,
         tes3mp_server_down,
         ctx.tes3mp_plugin_list_stale.load(Ordering::Relaxed),
-    ))
-    .into_response()
+    );
+    status.server_name = ctx.name.clone();
+    Json(status).into_response()
 }
 
 /// `PUT /admin/packages/{name}` — stage an archive as a package.
@@ -539,7 +573,10 @@ async fn stage_received(
 ) -> Response {
     // Serialized with every other admin write: two uploads landing at once
     // would otherwise read and write `pending.json` over each other.
-    let _guard = ctx.admin_write_lock.lock().await;
+    let _guard = match write_lock(&ctx).await {
+        Ok(guard) => guard,
+        Err((status, message)) => return error_response(status, message),
+    };
 
     let data_dir = hosted.data_dir.clone();
     let staged_by = identity.name.clone();
@@ -673,7 +710,10 @@ async fn delete_package(
         Err((status, message)) => return error_response(status, message),
     };
 
-    let _guard = ctx.admin_write_lock.lock().await;
+    let _guard = match write_lock(&ctx).await {
+        Ok(guard) => guard,
+        Err((status, message)) => return error_response(status, message),
+    };
     if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
         return error_response(status, message);
     }
@@ -745,7 +785,10 @@ async fn set_load_order(
         Err((status, message)) => return error_response(status, message),
     };
 
-    let _guard = ctx.admin_write_lock.lock().await;
+    let _guard = match write_lock(&ctx).await {
+        Ok(guard) => guard,
+        Err((status, message)) => return error_response(status, message),
+    };
     if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
         return error_response(status, message);
     }
@@ -774,7 +817,10 @@ async fn discard_pending(State(ctx): State<Arc<ServerContext>>, headers: HeaderM
         Err((status, message)) => return error_response(status, message),
     };
 
-    let _guard = ctx.admin_write_lock.lock().await;
+    let _guard = match write_lock(&ctx).await {
+        Ok(guard) => guard,
+        Err((status, message)) => return error_response(status, message),
+    };
     if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
         return error_response(status, message);
     }
@@ -837,7 +883,10 @@ async fn change_download_page(
         Err((status, message)) => return error_response(status, message),
     };
 
-    let _guard = ctx.admin_write_lock.lock().await;
+    let _guard = match write_lock(ctx).await {
+        Ok(guard) => guard,
+        Err((status, message)) => return error_response(status, message),
+    };
 
     let stored = page.clone();
     if let Err(error) =
@@ -888,11 +937,12 @@ async fn apply(
     Extension(identity): Extension<AdminIdentity>,
     headers: HeaderMap,
 ) -> Response {
-    let Ok(_guard) = ctx.admin_write_lock.try_lock() else {
-        return error_response(
-            StatusCode::CONFLICT,
-            "Another admin change is already being applied; try again when it finishes",
-        );
+    let _guard = match write_lock_now(
+        &ctx,
+        "Another admin change is already being applied; try again when it finishes",
+    ) {
+        Ok(guard) => guard,
+        Err((status, message)) => return error_response(status, message),
     };
 
     let hosted = match hosted_instance(&ctx) {
@@ -1072,11 +1122,12 @@ async fn restart(
         );
     }
 
-    let Ok(_guard) = ctx.admin_write_lock.try_lock() else {
-        return error_response(
-            StatusCode::CONFLICT,
-            "Another admin change is in progress; try again when it finishes",
-        );
+    let _guard = match write_lock_now(
+        &ctx,
+        "Another admin change is in progress; try again when it finishes",
+    ) {
+        Ok(guard) => guard,
+        Err((status, message)) => return error_response(status, message),
     };
 
     let hosted = match hosted_instance(&ctx) {

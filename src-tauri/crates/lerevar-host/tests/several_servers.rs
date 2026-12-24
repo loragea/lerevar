@@ -5,81 +5,16 @@
 
 mod daemon;
 
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use daemon::{command, free_tcp_port, free_udp_port, instance, server_folder, signal};
-use daemon::{until, Daemon};
+use daemon::{command, edit_config, entry, free_tcp_port, free_udp_port, instance, never_answers};
+use daemon::{server, server_folder, signal, until, write_list, Daemon};
 use lerevar_core::admin::{add_admin, ROLE_ADMIN};
 use lerevar_core::instance_data::{build_manifest, load_order_path, scan_and_merge_load_order};
-use serde_json::{json, Value};
+use serde_json::json;
 
 const LOST: &str = "could not be started";
-
-fn write_list(root: &Path, servers: Value) {
-    let list = json!({"version": 1, "servers": servers});
-    std::fs::write(root.join("servers.json"), list.to_string()).unwrap();
-}
-
-fn entry(name: &str) -> Value {
-    json!({"name": name, "id": format!("id-of-{name}"), "displayName": format!("On {name}")})
-}
-
-/// A server's folder with a load order, whose password is its name.
-fn server(root: &Path, name: &str, game_port: u16) {
-    server_folder(root, name, game_port, name, true);
-    scan_and_merge_load_order(&root.join(name).join("data"), &mut None).unwrap();
-}
-
-fn edit_config(root: &Path, edit: impl FnOnce(&mut Value)) {
-    let path = root.join("config.json");
-    let mut config = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    edit(&mut config);
-    std::fs::write(&path, config.to_string()).unwrap();
-}
-
-impl Daemon {
-    async fn get(&self, path: &str, password: &str) -> (u16, String) {
-        let address = format!("http://127.0.0.1:{}{path}", self.sync_port);
-        let request = reqwest::Client::new().get(address);
-        let request = request.header("x-lerevar-sync-password", password);
-        let reply = request.send().await.unwrap();
-        (reply.status().as_u16(), reply.text().await.unwrap())
-    }
-
-    /// Asks until `accept` holds of the answer.
-    async fn get_until(
-        &self,
-        path: &str,
-        password: &str,
-        accept: impl Fn(&(u16, String)) -> bool,
-    ) -> String {
-        let begun = Instant::now();
-        loop {
-            // It may not be listening yet.
-            if self.answers_players().await {
-                let reply = self.get(path, password).await;
-                if accept(&reply) {
-                    return reply.1;
-                }
-                assert!(begun.elapsed() < Duration::from_secs(60), "{reply:?}");
-            }
-            assert!(begun.elapsed() < Duration::from_secs(60), "never served");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }
-
-    /// The summary of the server at `path`, once it is ready.
-    async fn ready(&self, path: &str, password: &str) -> Value {
-        let summary = self.get_until(path, password, |reply| reply.0 == 200).await;
-        serde_json::from_str(&summary).unwrap()
-    }
-
-    fn game_servers_up(&self, server: &str) -> usize {
-        self.pids_of(server, "servers").len()
-    }
-}
 
 #[tokio::test]
 async fn each_server_has_its_address_its_password_and_its_game_server() {
@@ -260,15 +195,6 @@ async fn an_unreadable_list_costs_only_the_servers_in_it() {
     assert_eq!(kept.unwrap(), list);
 }
 
-/// Whoever reads the load order of `name` from now on waits for somebody to write
-/// one, as for a disk that does not answer.
-fn never_answers(root: &Path, name: &str) {
-    let load_order = load_order_path(&root.join(name).join("data"));
-    std::fs::remove_file(&load_order).unwrap();
-    let made = Command::new("mkfifo").arg(&load_order).status().unwrap();
-    assert!(made.success());
-}
-
 #[tokio::test]
 async fn a_server_that_is_being_made_ready_is_not_waited_for() {
     let root = instance("slow", free_udp_port(), true);
@@ -362,6 +288,8 @@ fn a_check_does_not_wait_for_a_folder_that_never_answers() {
     let said = String::from_utf8(said).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
     assert!(status.is_some_and(|status| status.success()), "{said}");
+    // Its owner has listed them by hand, and is told what co-admins would need.
+    assert!(said.contains("can make none"), "{said}");
     for name in ["friday", "sunday"] {
         let line = format!("    /{name:<12} NOT LOOKED AT");
         assert!(said.contains(&line), "{said}");
@@ -509,6 +437,7 @@ fn ports_for_more_servers_that_are_no_range_end_the_daemon() {
     let (code, said) = checked("25566-25570");
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("game ports:     25566 to 25570"), "{said}");
+    assert!(!said.contains("can make none"), "{said}");
     let (code, said) = checked("25570-25566");
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("gamePorts"), "{said}");

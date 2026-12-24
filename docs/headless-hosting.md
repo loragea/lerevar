@@ -493,6 +493,37 @@ a digit. `admin`, `health`, `ping`, `manifest`, `download` and `packages` are ta
 by the host itself. The name is also the folder, in the config's `rootPath`. Choose
 it well: players have it in their address.
 
+### Let co-admins make servers
+
+You do this once, on Linux. After that, [co-admins make servers](#making-a-server) and
+[remove them](#removing-a-server) without you and without a restart.
+
+1. Open some UDP ports in the firewall, one for each server that there may be beside the
+   first. The sync port stays the only TCP port.
+2. Name them in the config, and a folder for the servers if there is none yet:
+
+   ```json
+   "rootPath": "/srv/lerevar",
+   "gamePorts": "25566-25570"
+   ```
+
+   The daemon's user has to be allowed to write in the `rootPath`. The daemon does not
+   start with a range that is none.
+3. Restart the daemon. `--check` says what is missing, if anything is.
+
+The number of ports is the limit on servers, removed ones included. The other limit is the
+disk: each server has its own copy of TES3MP and of the mods. Without `gamePorts` nobody
+can make a server, and everything else works as before.
+
+Behind a reverse proxy, see that it waits long enough: making a server is one request that
+takes as long as copying and hashing the mods, and so does [applying](#changing-the-mod-list-over-http)
+a change to them. If the proxy gives up, the host finishes all the same, and the list of
+servers shows it.
+
+### Set up another server by hand
+
+You can also do it yourself, for example for a server with another TES3MP than the first.
+
 **1. Make the folder.** It is laid out like [the first](#1-a-service-user-and-a-home-for-the-instances),
 and nothing in it may be shared with another server or be a link to its files. A link
 to another disk is fine, if no other server uses what it leads to:
@@ -541,9 +572,11 @@ and have a co-admin upload them to `https://mw.example.org/friday`:
 
 `name`, `id` and `displayName` are required. The `id` is any text that no other server
 has; the app uses a UUID. `displayName` is what players' apps call the server.
-`createdAt`, `createdBy`, `removedAt` and `removedBy` may be given too. A server with a
+`createdAt`, `createdBy`, `removedAt` and `removedBy` may be given too. Leave `createdAt`
+out for a world that you bring along: a co-admin may [delete](#removing-a-server) a server
+that was made less than a day ago without waiting. A server with a
 `removedAt` is not hosted, and its address answers as if it had never been; its folder
-stays. `removedAt` is a time as in RFC 3339, `"2026-05-31T18:00:00Z"`. With anything
+stays. [Co-admins](#removing-a-server) set these two when they remove a server. `removedAt` is a time as in RFC 3339, `"2026-05-31T18:00:00Z"`. With anything
 else there, the server is not hosted either, and the log says why. Of two entries with
 one name the first counts.
 
@@ -574,22 +607,29 @@ In the log, nearly every line about another server begins with its name: `[frida
 The exceptions are a few from the building of its manifest, and they name a folder or a
 package of it.
 
-**Run one daemon for each `rootPath`.** A second one with the same config, or another
-config with the same `rootPath`, would host the servers on the list as well, and two
-TES3MP servers would write the same worlds.
+**One daemon hosts the list.** A second one with the same `rootPath` runs its first
+server alone, says so in the log, and lets co-admins change nothing. The daemon holds a
+lock on `.servers.lock` beside the list for that, and only on a host that has a list. If
+the lock cannot be made at all, as on some network disks, the log says so and the servers
+run, but co-admins cannot change which there are. Then see to it yourself that no second
+daemon has that `rootPath`.
+
+**You may edit `servers.json` while the daemon runs.** It reads the file again for every
+change that a co-admin makes, and keeps what it does not know. A server that you add is
+listed as not started. It starts with the daemon, or when a co-admin
+[restores](#removing-a-server) it. If the file cannot be read, the daemon changes nothing
+in it and refuses with that reason.
 
 **What differs from the first server:** `--scan` leaves the others alone, so mods that
 you copy into their folders by hand have to be put into `load-order.json` by hand too.
 A [`runtimeHint`](#suggesting-a-tes3mp-runtime-to-players-optional) is given to the
 players of another server as long as it runs the same TES3MP build as the first.
 
-`"gamePorts": "25566-25570"` in the config names the UDP ports that you have opened for
-more servers. Nothing uses it yet, but it has to be a range, or the daemon does not start.
-
 ## Co-admins
 
-A co-admin is somebody you let change the host's mod list without giving them a
-shell. On a host with [several servers](#more-than-one-server) they are co-admins of all
+A co-admin is somebody you let change the host's mod list, and
+[make](#making-a-server) and [remove](#removing-a-server) servers beside the first, without
+giving them a shell. On a host with [several servers](#more-than-one-server) they are co-admins of all
 of them. They do it [in the desktop app](#in-the-desktop-app), with
 [`lerevar-cli`](#the-lerevar-cli-command), or with plain HTTP requests. They
 authenticate with a **named bearer token**, separate
@@ -706,11 +746,12 @@ its contents become the package; anything else is taken as-is, and only one
 level is ever removed. A name that already exists in `data/` means *replace at
 apply*, which `status` reports. A name is one plain path segment: no `/`, no
 `..`, no `.`-leading or reserved names (`data`, `tes3mp`, `.lerevar`), at most
-128 characters. The body limit on this route only is **4 GiB**; if you front the
-daemon with a reverse proxy, raise its limit for `PUT /admin/packages/*` too, and for
-`PUT /<name>/admin/packages/*` with [more servers](#more-than-one-server).
-Others can go on changing and applying things while an upload is on its way. One
-that is broken off before all of it has arrived leaves nothing behind.
+128 characters. An archive with a symbolic link in it is refused. The body limit
+on this route only is **4 GiB**; if you front the daemon with a reverse proxy,
+raise its limit for `PUT /admin/packages/*` too, and for `PUT
+/<name>/admin/packages/*` with [more servers](#more-than-one-server). Others can
+go on changing and applying things while an upload is on its way. One that is
+broken off before all of it has arrived leaves nothing behind.
 
 **Set the load order.** The body is exactly the `load-order.json` document the
 desktop app writes, so the rules are that file's rules; on top of them an entry
@@ -777,6 +818,114 @@ shell, at the cost of also dropping sync hosting for the few seconds the
 manifest rebuild takes. A restart is serialized with apply: a `409` means one
 of the two is already running. It is also a `409` on a `--sync-only` daemon,
 which has no game server to restart.
+
+### Making a server
+
+A co-admin can make a server on a host whose owner has [opened ports for
+that](#let-co-admins-make-servers). It is a request to the host's own address, not to that
+of a server:
+
+```
+curl -X POST -H "$A" -H 'Content-Type: application/json' --data @friday.json "$H/admin/servers"
+```
+
+with this in `friday.json`:
+
+```json
+{
+  "name": "friday",
+  "displayName": "Friday evenings",
+  "password": "...",
+  "maxPlayers": 8,
+  "copyOf": null,
+  "withMods": true
+}
+```
+
+`copyOf` is the server that the new one is made from, and `null` is the first. `maxPlayers`
+and `copyOf` may be left out. The answer is `201` with the server as the list has it, once
+players can sync and its game has been started. That can take minutes, and
+`GET /admin/servers` shows it as `making` until then. The address for players is the host's
+with the name behind it, `https://mw.example.org/friday`.
+
+**What it gets:**
+
+- The TES3MP of the other server, with its scripts, `config.lua` and ban list. So nothing is
+  downloaded, and nobody brings a program to the host. **It begins with an empty world:** what
+  is in `cell`, `custom`, `map`, `player`, `recordstore` and `world` in `server/data` is not
+  copied, nor is `database.db`. A script that writes to a full path writes there for both.
+- With `withMods`, a copy of the other server's mods, its load order and its settings.
+  Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
+  their path in the load order (`baseGameData`) and never copied.
+- The lowest of the `gamePorts` that no server has, and the password and the display name
+  from the request. It is not listed publicly. Only the owner can change that, in its cfg.
+- The page where players find the TES3MP, if there is one.
+
+Links are copied as what they lead to, so the new server shares no file with the other.
+While the mods are copied nobody can change those of the other server. Its players notice
+nothing, and nor does anybody on the rest.
+
+**What is refused,** before anything is written: a name that is taken, also by a removed
+server or another folder in the `rootPath`; a server without a password, unless
+`allowServersWithoutPassword` is set; no port left; mods with a link that leads nowhere, whose
+path is in the log; a server that keeps its world outside its folder; and `507` when there is
+no room for the copy and 2 GiB besides. If it fails later, or the daemon is stopped, nothing
+is left of it.
+
+The password is in the cfg of the server and in its manifest, as with every server, and
+nowhere in the log or an answer. It travels in the request, so use [HTTPS](#https).
+
+### Removing a server
+
+On a host with [several servers](#more-than-one-server), on Linux, co-admins can stop one,
+start it again and in the end delete it. These requests go to the host's own address and
+not to that of a server. The first server cannot be removed.
+
+```
+curl -H "$A" "$H/admin/servers"                            # every server, and how it is
+curl -X DELETE -H "$A" "$H/admin/servers/friday"           # stops it
+curl -X POST -H "$A" "$H/admin/servers/friday/restore"     # starts it again
+curl -X POST -H "$A" "$H/admin/servers/friday/purge"       # deletes it for good
+```
+
+**The list** has for each server its `name`, which is empty for the first, its
+`displayName`, `gamePort`, `state` and `error`, and whether its game runs
+(`gameServerRunning`). The states are `making`, `starting`, `running`, `failed`, `notStarted` and
+`removed`. `deletable` and `deletableFrom` say whether and from when on a removed server
+may be deleted. `canMake`, `cannotMakeBecause` and `freePorts` say whether there can be
+another server.
+
+**Remove** stops the game and turns its players away at once. Nothing is deleted: the
+folder, the name and the game port stay the server's. It answers `409` while the server
+is starting or its mods are being changed.
+
+**Restore** makes the server ready and starts it, with its world as it was. It also starts
+one that failed, once what was wrong with it is repaired, and one that you have added to
+the list. If it cannot be started the answer says why, and a removed server stays removed.
+
+**Purge** deletes the server's folder: its world, its characters and its mods. That frees
+the name and the port. It has to be removed first, and is then kept for 30 days, counted
+from the removal or from when its world was last written, whichever is later. Until then the
+answer is `409` with `deletableFrom`. A server that was made less than a day ago may go at
+once, and so may one whose folder is gone. The daemon deletes no server by itself.
+
+What it never deletes:
+
+- What a link leads to. If the server's folder is a link, the link goes, what it leads to
+  stays, and the answer says so.
+- A folder that does not look like a server's, that something is mounted in, or that holds
+  files of the config, the certificate, the base game or another server. The answer says
+  which, and it is yours to sort out.
+
+A server is moved to `.making/` in the `rootPath` before it is deleted. **Everything in
+`.making/` is deleted when the daemon starts,** so keep nothing there.
+
+The 30 days are counted with the machine's clock. A clock that is set wrong while the
+daemon runs deletes nothing early. One that is already a month ahead when the daemon
+starts does: keep it right, with NTP.
+
+One change is made at a time. Another one meanwhile is refused with `409`. Players, and
+changes to the mods of other servers, wait for none of this.
 
 ### Linking to where your TES3MP can be downloaded
 
@@ -850,6 +999,25 @@ given to the front, in that sequence, and leaves everything else in its
 existing relative order behind them. `load-order get [--pending]` and
 `load-order set <file.json>` are there for an edit none of those cover.
 
+On a host with [several servers](#more-than-one-server), `--server friday` sends any of
+these to that server, as the address `https://mw.example.org/friday` does. The servers
+themselves are changed [at the host's address](#removing-a-server):
+
+```
+lerevar-cli admin --host $H server list
+lerevar-cli admin --host $H server add friday --display-name "Friday evenings" \
+    --password-file friday.password
+lerevar-cli admin --host $H server remove friday
+lerevar-cli admin --host $H server restore friday
+lerevar-cli admin --host $H server purge friday
+```
+
+`add` makes it from the first server and with its mods; `--copy-of <name>` names another one,
+`--without-mods` leaves them out, and `--max-players <n>` sets how many can play. The password
+is read from the file, or from `LEREVAR_SERVER_PASSWORD`, and is never an argument: every user
+of a machine can read those. `remove` and `purge` say what will happen and ask first; `--yes`
+skips that.
+
 Nothing is live until `apply`, and a running TES3MP server keeps the old
 plugin list until `restart` — which prompts first, because it kicks everyone
 connected; `--yes` skips the prompt for a script.
@@ -863,8 +1031,8 @@ tried.
 ### Roles
 
 Each admin record carries a **role**, and a role is a named set of
-capabilities (`status`, `stage`, `apply`, `restart`, `settings`, `manage-admins`) declared
-in one table in the code. Only `admin` exists today and it grants all of them,
+capabilities (`status`, `stage`, `apply`, `restart`, `settings`, `servers`,
+`manage-admins`) declared in one table in the code. Only `admin` exists today and it grants all of them,
 which is why `--role` can be left off. Routes ask for a capability, never for
 "is this an admin", so narrower roles are a table entry rather than a rewrite.
 A role name in `admins.json` that this build does not know authenticates
@@ -1140,7 +1308,7 @@ curl http://localhost:25567/health      # no password needed; "ok" if hosting is
 | Port | Protocol | Who connects | Notes |
 | --- | --- | --- | --- |
 | `syncPort` (e.g. 25567) | TCP | Lerevar clients, co-admins | HTTP, or HTTPS when `--tls-cert`/`--tls-key` are set (never both on one port). Manifest + mod-file downloads, password-protected when the server password is set; also the `/admin` routes, which take a bearer token instead. |
-| `[General] port` (e.g. 25565) | UDP | TES3MP game clients | The game itself. Each [server](#more-than-one-server) has its own. |
+| `[General] port` (e.g. 25565) | UDP | TES3MP game clients | The game itself. Each [server](#more-than-one-server) has its own, those that co-admins make out of the config's `gamePorts`. |
 
 All of them need to be reachable from the internet (or your VPN) for friends to sync
 and play; `/health` on the sync port is a cheap external liveness check.

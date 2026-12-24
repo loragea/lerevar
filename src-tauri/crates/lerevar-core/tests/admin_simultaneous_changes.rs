@@ -221,14 +221,15 @@ async fn nobody_else_gets_in_while_what_a_lost_caller_asked_for_goes_on() {
         .await;
         drop(connection);
 
-        wait_until("the files are gone", || {
+        // It clears up after that too, and the next round puts new files there.
+        wait_until("the files are gone and the change is over", || {
             let others_kept_out = a_change_is_being_made(&host);
             let goes_on = staged.exists();
             assert!(
                 others_kept_out || !goes_on,
                 "{request} goes on, and others are let in"
             );
-            !goes_on
+            !goes_on && !others_kept_out
         })
         .await;
     }

@@ -32,7 +32,7 @@ use lerevar_core::sync_host::{
 };
 
 use cli::{Cli, Command};
-use servers::{host_others, Others, Running, Wishes};
+use servers::{host_others, read_others, Host, Running, Wishes};
 use sink::LogEventSink;
 
 #[tokio::main]
@@ -195,16 +195,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
 
     log::info!("LEREVAR SERVER: starting on port {sync_port}");
     let listener = bind_sync_port(sync_port).await?;
-    let others = Others::read(&resolved, &instance_id);
-    others.log_faults();
-    let registry = Arc::new(others.registry(server_ctx.clone()));
-    let mut web_server = tokio::spawn(transport.serve(listener, registry.router()));
-
-    if cli.sync_only {
-        log::info!("--sync-only: not launching the TES3MP dedicated server");
-    }
     let (running, mut faults) = Running::new();
-    running.add(server_ctx, cli.sync_only);
     let wishes = Wishes {
         sync_only: cli.sync_only,
         rebuild_manifest: !cli.no_manifest_rebuild,
@@ -212,13 +203,20 @@ async fn run(cli: Cli) -> Result<i32, String> {
         first_root: instance_root,
         first_data_dir: data_dir,
     };
-    let more = tokio::spawn(host_others(
-        others,
-        registry,
-        running.clone(),
-        Arc::new(resolved),
-        Arc::new(wishes),
-    ));
+    let host = Arc::new(Host::new(resolved.clone(), wishes, running.clone()));
+    let tls_files = tls.map(|tls| vec![tls.cert_path, tls.key_path]);
+    let management = host.management(&instance_id, tls_files.unwrap_or_default());
+    let others = read_others(&resolved, &instance_id, management.as_ref().ok());
+    others.log_faults();
+    let registry = others.registry(server_ctx.clone());
+    let registry = Arc::new(registry.with_management(management));
+    let mut web_server = tokio::spawn(transport.serve(listener, registry.router()));
+
+    if cli.sync_only {
+        log::info!("--sync-only: not launching the TES3MP dedicated server");
+    }
+    running.add(server_ctx, cli.sync_only);
+    let more = tokio::spawn(host_others(others, registry, host));
 
     let exit_code = until_it_ends(shutdown.received(), &mut faults, &mut web_server).await;
     running.stop().await;

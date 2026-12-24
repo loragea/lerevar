@@ -19,7 +19,7 @@ use super::name::check_server_name;
 use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings, server_home};
 
 /// The only one there is so far.
-const VERSION: u32 = 1;
+pub(super) const VERSION: u32 = 1;
 
 #[derive(Debug, Deserialize)]
 struct Format {
@@ -57,29 +57,41 @@ pub fn server_list_path(root_path: &Path) -> PathBuf {
 /// there one in a folder that this user may not even look into: the `rootPath` of
 /// a config from a desktop can be such a folder.
 pub fn read_server_list(path: &Path) -> Result<Option<Vec<ServerRecord>>, String> {
-    let error = |error: &dyn std::fmt::Display| format!("Cannot read {}: {error}", path.display());
+    Ok(read_contents(path)?.map(|(_, records)| records))
+}
+
+/// The text of the list too, for whoever is to write it.
+pub(super) fn read_contents(path: &Path) -> Result<Option<(String, Vec<ServerRecord>)>, String> {
+    // A link that leads nowhere is a list on a disk that is not there.
+    let is_link = || std::fs::symlink_metadata(path).is_ok();
     match std::fs::metadata(path) {
         Err(e)
             if matches!(
                 e.kind(),
                 ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied
-            ) =>
+            ) && !is_link() =>
         {
             return Ok(None)
         }
         _ => {}
     }
-    let contents = std::fs::read_to_string(path).map_err(|e| error(&e))?;
+    let error = |error: String| format!("Cannot read {}: {error}", path.display());
+    let contents = std::fs::read_to_string(path).map_err(|e| error(e.to_string()))?;
+    let records = parse_list(&contents).map_err(error)?;
+    Ok(Some((contents, records)))
+}
+
+fn parse_list(contents: &str) -> Result<Vec<ServerRecord>, String> {
     // By itself, since another version may have other entries.
-    let format: Format = serde_json::from_str(&contents).map_err(|e| error(&e))?;
+    let format: Format = serde_json::from_str(contents).map_err(|e| e.to_string())?;
     if format.version != VERSION {
-        return Err(error(&format!(
+        return Err(format!(
             "it has version {}, and this release knows version {VERSION}",
             format.version
-        )));
+        ));
     }
-    let list: ServerList = serde_json::from_str(&contents).map_err(|e| error(&e))?;
-    Ok(Some(list.servers))
+    let list: ServerList = serde_json::from_str(contents).map_err(|e| e.to_string())?;
+    Ok(list.servers)
 }
 
 /// An entry of the list and what is to become of it.
@@ -143,6 +155,8 @@ pub fn sort_out(records: Vec<ServerRecord>, root_path: &Path, first_id: &str) ->
 const THE_FIRST: &str = "the first server";
 
 fn fate_of(record: &ServerRecord, same_id: Option<String>) -> Result<Fate, String> {
+    // Also of a removed one, since its folder is what a co-admin may delete.
+    check_server_name(&record.name)?;
     if let Some(removed_at) = &record.removed_at {
         let time = removed_at.as_str().map(DateTime::parse_from_rfc3339);
         if !matches!(time, Some(Ok(_))) {
@@ -153,7 +167,6 @@ fn fate_of(record: &ServerRecord, same_id: Option<String>) -> Result<Fate, Strin
         }
         return Ok(Fate::Removed);
     }
-    check_server_name(&record.name)?;
     if record.id.trim().is_empty() {
         return Err("Its entry has an empty id.".to_string());
     }
@@ -165,8 +178,37 @@ fn fate_of(record: &ServerRecord, same_id: Option<String>) -> Result<Fate, Strin
 
 /// The game ports and folders that servers of this host have for themselves.
 pub struct Taken {
-    ports: HashMap<u16, String>,
-    folders: Vec<(Vec<PathBuf>, String)>,
+    claims: Vec<Claim>,
+}
+
+/// What a server has for itself.
+pub struct Claim {
+    /// The first server has none.
+    name: Option<String>,
+    port: Option<u16>,
+    folders: Vec<PathBuf>,
+}
+
+impl Claim {
+    /// Looks at the folder of `server`, which can take as long as its disk does.
+    pub fn of(server: &ListedServer) -> Result<Self, String> {
+        let root = &server.root;
+        if !root.is_dir() {
+            return Err(format!("There is no folder {}.", root.display()));
+        }
+        Ok(Self {
+            name: Some(server.name.clone()),
+            port: Some(read_tes3mp_server_settings(&instance_tes3mp_dir(root))?.port),
+            folders: own_folders(root, &server.data_dir()),
+        })
+    }
+
+    fn whose(&self) -> String {
+        match &self.name {
+            Some(name) => format!("\"{name}\""),
+            None => THE_FIRST.to_string(),
+        }
+    }
 }
 
 impl Taken {
@@ -174,50 +216,62 @@ impl Taken {
     /// whatever an older manifest says.
     pub fn by_the_first(root: &Path, data_dir: &Path) -> Self {
         let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(root));
-        let port = settings.ok().map(|settings| settings.port);
-        let the_first = || THE_FIRST.to_string();
+        let the_first = Claim {
+            name: None,
+            port: settings.ok().map(|settings| settings.port),
+            folders: own_folders(root, data_dir),
+        };
         Self {
-            ports: port.map(|port| (port, the_first())).into_iter().collect(),
-            folders: vec![(own_folders(root, data_dir), the_first())],
+            claims: vec![the_first],
         }
     }
 
     /// Looks at the folder of `server` and gives it its game port, if both are no
     /// other server's. Of two that want the same the one that asks first has it.
     pub fn take(&mut self, server: &ListedServer) -> Result<u16, String> {
-        let root = &server.root;
-        if !root.is_dir() {
-            return Err(format!("There is no folder {}.", root.display()));
-        }
+        self.add(Claim::of(server)?)
+    }
+
+    /// Gives a server what it claims, and its game port, if nobody else has any of
+    /// it. An earlier claim of the same server is forgotten.
+    pub fn add(&mut self, claim: Claim) -> Result<u16, String> {
+        let others = || self.claims.iter().filter(|other| other.name != claim.name);
         // A link would have two servers write the same world or the same mods.
-        let own = own_folders(root, &server.data_dir());
-        let shared = self.folders.iter().find(|(theirs, _)| {
-            let mut pairs = own.iter().flat_map(|a| theirs.iter().map(move |b| (a, b)));
-            pairs.any(|(a, b)| a.starts_with(b) || b.starts_with(a))
-        });
-        if let Some((_, other)) = shared {
+        if let Some(other) = others().find(|other| overlap(&claim.folders, &other.folders)) {
             return Err(format!(
-                "It shares a folder with {other}. Everything in {} has to be its own, and so has \
-                 the `home` in its tes3mp-server-default.cfg.",
-                root.display()
+                "It shares a folder with {}. Everything in its folder has to be its own, and so \
+                 has the `home` in its tes3mp-server-default.cfg.",
+                other.whose()
             ));
         }
-        let port = read_tes3mp_server_settings(&instance_tes3mp_dir(root))?.port;
-        if let Some(other) = self.ports.get(&port) {
+        let port = claim.port.ok_or("Its game port is not known.")?;
+        if let Some(other) = others().find(|other| other.port == Some(port)) {
             return Err(format!(
-                "It has the same game port as {other}, UDP {port}. Give it one of its own in its \
-                 tes3mp-server-default.cfg."
+                "It has the same game port as {}, UDP {port}. Give it one of its own in its \
+                 tes3mp-server-default.cfg.",
+                other.whose()
             ));
         }
-        let name = format!("\"{}\"", server.name);
-        self.ports.insert(port, name.clone());
-        self.folders.push((own, name));
+        self.claims.retain(|other| other.name != claim.name);
+        self.claims.push(claim);
         Ok(port)
+    }
+
+    /// What the server `name` had is free for others.
+    pub fn release(&mut self, name: &str) {
+        self.claims
+            .retain(|claim| claim.name.as_deref() != Some(name));
     }
 }
 
+/// Whether anything in one of `ours` is also in one of `theirs`.
+pub(super) fn overlap(ours: &[PathBuf], theirs: &[PathBuf]) -> bool {
+    let mut pairs = ours.iter().flat_map(|a| theirs.iter().map(move |b| (a, b)));
+    pairs.any(|(a, b)| a.starts_with(b) || b.starts_with(a))
+}
+
 /// The folders a server writes to, whatever links lead there.
-fn own_folders(root: &Path, data_dir: &Path) -> Vec<PathBuf> {
+pub(super) fn own_folders(root: &Path, data_dir: &Path) -> Vec<PathBuf> {
     let real = |path: &Path| path.canonicalize().ok();
     let root = real(root).unwrap_or_else(|| root.to_path_buf());
     let tes3mp = instance_tes3mp_dir(&root);
@@ -509,6 +563,18 @@ mod tests {
         let fates = folder.fates(&[("friday", "1"), ("again", "2")]);
         assert_eq!(fates[0], Ok(3));
         assert!(refused(&fates[1], "with \"friday\""), "{fates:?}");
+    }
+
+    /// Its folder would be deleted if that is what the co-admins ask for.
+    #[test]
+    fn a_removed_server_with_no_name_for_a_server_is_refused_too() {
+        let folder = Folder::new();
+        for name in ["../friday", "..", "", ".making", "/etc", "admin"] {
+            let mut removed = entry(name, "1");
+            removed.removed_at = Some("2026-01-01T00:00:00Z".into());
+            let fate = folder.look(vec![removed]).remove(0);
+            assert!(matches!(fate, Err(Fate::Refused(_))), "{name}: {fate:?}");
+        }
     }
 
     #[test]

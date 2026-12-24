@@ -251,6 +251,21 @@ impl Supervised {
     }
 }
 
+/// Whether the game server of `ctx` runs, or `None` where nobody can tell.
+pub fn is_running(ctx: &ServerContext) -> Option<bool> {
+    Supervised::of(ctx).ok()?.is_running().ok()
+}
+
+/// Waits until the game server has been launched once, or could not be. Blocking,
+/// for a few seconds at most: that is how long a start waits for the game port.
+pub fn wait_for_first_start(ctx: &ServerContext) {
+    let server = &ctx.game_server;
+    let tried = || server.launches.load(Ordering::SeqCst) > 0 || server.state().down.is_some();
+    while server.is_supervising() && server.should_run() && !tried() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Starts the game server of `ctx` and starts it again whenever it is down,
 /// until [`stop_for_good`]. Call [`GameServer::mark_supervising`] first.
 ///

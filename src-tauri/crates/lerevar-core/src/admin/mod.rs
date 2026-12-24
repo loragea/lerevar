@@ -35,6 +35,7 @@ pub const ADMIN_DOWNLOAD_PAGE_EVENT: &str = "admin-download-page";
 
 pub mod apply;
 pub mod capability;
+pub mod servers;
 pub mod staging;
 pub mod status;
 pub mod store;
@@ -47,6 +48,9 @@ pub use apply::{
 pub use capability::ROLE_TEST_STATUS_ONLY;
 pub use capability::{
     capabilities_for_role, known_role_names, role_grants, role_is_known, Capability, ROLE_ADMIN,
+};
+pub use servers::{
+    AdminNewServer, AdminServer, AdminServerDeleted, AdminServerState, AdminServers,
 };
 pub use staging::{
     available_package_names, clear_staging, data_package_names, load_pending, pending_path,

@@ -6,7 +6,10 @@
 
 use std::io::Write;
 
-use lerevar_core::admin::{AdminPendingChanges, AdminStatus, StagedPackage};
+use lerevar_core::admin::{
+    AdminPendingChanges, AdminServer, AdminServerDeleted, AdminServerState, AdminServers,
+    AdminStatus, StagedPackage,
+};
 use lerevar_core::admin_client::host_words;
 
 type Out<'a> = &'a mut dyn Write;
@@ -271,6 +274,72 @@ pub fn restarted(body: &serde_json::Value, out: Out) -> Result<(), String> {
     Ok(())
 }
 
+/// `GET /admin/servers`.
+pub fn servers(list: &AdminServers, base_url: &str, out: Out) -> Result<(), String> {
+    for one in &list.servers {
+        server(one, base_url, out)?;
+    }
+    match &list.cannot_make_because {
+        None => say!(
+            out,
+            "There is room for {}.",
+            plural(list.free_ports as usize, "more server", "more servers")
+        ),
+        Some(why) => say!(out, "No more servers can be made: {}", host_words(why)),
+    }
+    Ok(())
+}
+
+/// One server: its address, which players join by, and how it is doing.
+pub fn server(server: &AdminServer, base_url: &str, out: Out) -> Result<(), String> {
+    let address = match server.first {
+        true => base_url.to_string(),
+        false => format!("{base_url}/{}", host_words(&server.name)),
+    };
+    let state = match (server.state, server.game_server_running) {
+        (AdminServerState::Running, Some(false)) => "runs, but its game is DOWN",
+        (AdminServerState::Running, _) => "runs",
+        (AdminServerState::Making, _) => "is being made",
+        (AdminServerState::Starting, _) => "is starting",
+        (AdminServerState::Failed, _) => "FAILED",
+        (AdminServerState::NotStarted, _) => "is not started, `server restore` starts it",
+        (AdminServerState::Removed, _) => "is removed",
+    };
+    say!(out, "{address}");
+    say!(out, "    {} {state}", host_words(&server.display_name));
+    if let Some(error) = &server.error {
+        say!(out, "    {}", host_words(error));
+    }
+    if let Some(port) = server.game_port {
+        say!(out, "    game port {port}");
+    }
+    let by = |what: &str, at: &Option<String>, who: &Option<String>| {
+        let at = host_words(at.as_deref()?);
+        let who = who.as_deref().map(|who| format!(" by {}", host_words(who)));
+        Some(format!("{what} {at}{}", who.unwrap_or_default()))
+    };
+    let made = by("made", &server.created_at, &server.created_by);
+    let removed = by("removed", &server.removed_at, &server.removed_by);
+    for line in [made, removed].into_iter().flatten() {
+        say!(out, "    {line}");
+    }
+    match &server.deletable_from {
+        _ if server.deletable => say!(out, "    `server purge` can delete it for good"),
+        Some(from) => say!(out, "    can be deleted for good from {}", host_words(from)),
+        None => {}
+    }
+    Ok(())
+}
+
+/// What `POST /admin/servers/{name}/purge` answers with.
+pub fn server_deleted(name: &str, deleted: &AdminServerDeleted, out: Out) -> Result<(), String> {
+    say!(out, "Deleted \"{name}\" for good.");
+    if let Some(note) = &deleted.note {
+        say!(out, "{}", host_words(note));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +365,7 @@ mod tests {
     fn empty_status() -> AdminStatus {
         AdminStatus {
             hosting: false,
+            server_name: None,
             instance_id: None,
             instance_name: None,
             load_order: None,

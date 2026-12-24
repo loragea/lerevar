@@ -23,7 +23,10 @@ Tauri 2 application, three parts:
     changes, `saved_hosts.rs` for the tokens the app remembers — which never go
     to the web view, a log or an event — and `upload.rs`), the embedded HTTP server (`lerevar_server/`),
     the servers a host runs beside its first one, each below its name in the
-    address (`hosted_servers/`; `list.rs` is the format of `servers.json`),
+    address (`hosted_servers/`; `list.rs` is the format of `servers.json`,
+    `list_file.rs` writes it, `manage.rs` and `making.rs` are what co-admins do to
+    the servers, `copying.rs` copies one and `deletion.rs` is the only code that
+    deletes one),
     process management (`process_manager/`), the loop that starts a headless
     host's dead game server again (`game_server.rs`), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
@@ -118,7 +121,8 @@ repo root (see below) — not `src-tauri/bindings/`, which no longer exists.
 - `cargo run -p lerevar-cli -- admin --host <address> --token-file <path>
   status` — the co-admin surface for a headless host: `status`, `upload`,
   `remove`, `load-order get|set`, `enable`, `disable`, `order`, `apply`,
-  `discard`, `restart`, `download-page set|remove`.
+  `discard`, `restart`, `download-page set|remove`,
+  `server list|add|remove|restore|purge`.
   `docs/headless-hosting.md` is the operator guide.
 - `cargo run -p lerevar-cli -- runtime-check <install-dir>` — runs the Linux
   library check `runtime::acquire` performs after every install

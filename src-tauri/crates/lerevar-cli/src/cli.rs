@@ -100,6 +100,11 @@ pub struct AdminOptions {
     #[arg(long, global = true, value_name = "PORT", default_value_t = 25567)]
     pub port: u16,
 
+    /// The server that the command is for, on a host with more than one: the
+    /// word it has in the address. Without it, the server at the address itself.
+    #[arg(long, global = true, value_name = "NAME")]
+    pub server: Option<String>,
+
     /// The co-admin token. Prefer `--token-file` or `LEREVAR_ADMIN_TOKEN`:
     /// an argument is visible in the process list.
     #[arg(long, global = true, value_name = "TOKEN")]
@@ -179,9 +184,78 @@ pub enum AdminAction {
         action: DownloadPageAction,
     },
 
+    /// List, make, remove, restore and delete the servers of the host.
+    Server {
+        #[command(subcommand)]
+        action: ServerAction,
+    },
+
     /// Restart the host's TES3MP dedicated server so an applied plugin list
     /// takes effect. Kicks everyone connected.
     Restart {
+        /// Skip the confirmation prompt.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ServerAction {
+    /// Every server of the host, its address and how it is doing.
+    List,
+
+    /// Make a server and start it, with the TES3MP of one that runs, and its mods.
+    ///
+    /// Its password is read from --password-file or from LEREVAR_SERVER_PASSWORD.
+    Add {
+        /// Its word in the address: 1 to 32 of a-z, 0-9 and "-". It never changes.
+        name: String,
+
+        /// What players see it called.
+        #[arg(long, value_name = "TEXT")]
+        display_name: String,
+
+        /// The file with its password in it, and nothing else.
+        #[arg(long, value_name = "PATH")]
+        password_file: Option<PathBuf>,
+
+        /// How many can play at once. As many as on the server that it is made from,
+        /// without this.
+        #[arg(long, value_name = "N")]
+        max_players: Option<u32>,
+
+        /// The server that it is made from. The first, without this.
+        #[arg(long, value_name = "NAME")]
+        copy_of: Option<String>,
+
+        /// Begin without mods.
+        #[arg(long)]
+        without_mods: bool,
+    },
+
+    /// Stop a server. Players cannot get in any more, and nothing is deleted.
+    Remove {
+        /// Its word in the address, as `server list` shows it.
+        name: String,
+
+        /// Skip the confirmation prompt.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+
+    /// Start a server again that was removed or could not be started.
+    Restore {
+        /// Its word in the address, as `server list` shows it.
+        name: String,
+    },
+
+    /// Delete a removed server for good, its world too, which frees its name and
+    /// its game port. The host allows it 30 days after the removal, or at once for
+    /// a server that was made the same day.
+    Purge {
+        /// Its word in the address, as `server list` shows it.
+        name: String,
+
         /// Skip the confirmation prompt.
         #[arg(long, short = 'y')]
         yes: bool,

@@ -64,6 +64,11 @@ pub struct AdminGameServerDown {
 pub struct AdminStatus {
     /// Whether an instance is activated for sync hosting right now.
     pub hosting: bool,
+    /// Its word in the address, for a server beside the first of its host. The list
+    /// of servers is at the address without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub server_name: Option<String>,
     pub instance_id: Option<String>,
     /// From the manifest, the only place the hosting state records a name.
     pub instance_name: Option<String>,
@@ -220,6 +225,7 @@ pub fn build_admin_status(
 
     AdminStatus {
         hosting,
+        server_name: None,
         instance_id,
         instance_name,
         load_order,

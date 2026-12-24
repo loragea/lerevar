@@ -8,6 +8,10 @@
 //!
 //! Before the first is served only the list is read. A server's folder may be on a
 //! disk that does not answer, and that holds up those after it and not the first.
+//!
+//! What co-admins do to the servers while the daemon runs is in
+//! `lerevar_core::hosted_servers`, which has a server made ready, started and
+//! forgotten here ([`Host`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,7 +19,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use lerevar_core::admin::admins_file_path;
 use lerevar_core::game_server::{keep_running, stop_all_for_good};
 use lerevar_core::hosted_servers::{
-    read_server_list, server_list_path, sort_out, Fate, HostedServers, ListedServer, Taken,
+    parse_game_ports, read_server_list, server_list_path, sort_out, Claim, Fate, FirstServer,
+    HostedServers, ListedServer, Management, NoLock, NotHosted, Runner, Taken,
 };
 use lerevar_core::instance_data::{load_load_order, load_order_path};
 use lerevar_core::instance_setup::instance_tes3mp_dir;
@@ -37,6 +42,8 @@ pub enum Others {
     /// No `servers.json`, as on every host that never had a second server.
     NoList,
     Unreadable(String),
+    /// Another daemon has the list and hosts what is on it.
+    ByAnother(String),
     Listed {
         path: PathBuf,
         servers: Vec<ListedServer>,
@@ -69,6 +76,7 @@ impl Others {
                 "{error}. Only the first server runs, until the file is repaired and the daemon \
                  is started again."
             ),
+            Self::ByAnother(why) => log::error!("{why} This daemon runs its first server alone."),
             Self::Listed { servers, .. } => {
                 for ListedServer { name, fate, .. } in servers {
                     match fate {
@@ -86,7 +94,12 @@ impl Others {
     pub fn registry(&self, first: Arc<ServerContext>) -> HostedServers {
         let servers = match self {
             Self::NoList => return HostedServers::new(first),
-            Self::Unreadable(_) => return HostedServers::with_unreadable_list(first),
+            Self::Unreadable(_) => {
+                return HostedServers::without_the_others(first, NotHosted::ListUnreadable)
+            }
+            Self::ByAnother(_) => {
+                return HostedServers::without_the_others(first, NotHosted::ByAnother)
+            }
             Self::Listed { servers, .. } => servers,
         };
         let having_an_address = || {
@@ -97,8 +110,8 @@ impl Others {
         let names = having_an_address().map(|server| server.name.clone());
         let registry = HostedServers::with_others(first, names);
         for server in having_an_address() {
-            if matches!(server.fate, Fate::Refused(_)) {
-                registry.give_up(&server.name);
+            if let Fate::Refused(why) = &server.fate {
+                registry.give_up(&server.name, why);
             }
         }
         registry
@@ -122,14 +135,14 @@ fn log_not_started(name: &str, why: &str) {
 }
 
 /// What hosting another server needs and can be seen without hashing its mods.
-/// Returns its game port and its password.
+/// Returns its game port and its password. `take` gives it what it claims.
 pub fn look_over(
     resolved: &ResolvedConfig,
     server: &ListedServer,
-    taken: &mut Taken,
+    take: impl FnOnce(Claim) -> Result<u16, String>,
     sync_only: bool,
 ) -> Result<(u16, String), String> {
-    let game_port = taken.take(server)?;
+    let game_port = take(Claim::of(server)?)?;
     let password = server_password(resolved, &server.root)?;
     if !sync_only {
         find_tes3mp_server_exe(&instance_tes3mp_dir(&server.root))?;
@@ -198,13 +211,16 @@ impl Running {
             ctx.game_server.mark_supervising();
             let watching = tokio::spawn(keep_running(ctx.clone()));
             let faults = self.faults.clone();
-            let label = ctx.log_label.clone();
+            let watched = ctx.clone();
             tokio::spawn(async move {
                 let error = match watching.await {
+                    // A co-admin removed it.
+                    _ if watched.is_gone() => return,
                     Ok(Ok(())) => "it ended unasked".to_string(),
                     Ok(Err(error)) => error,
                     Err(error) => error.to_string(),
                 };
+                let label = &watched.log_label;
                 let fault = format!("{label}Can no longer look after the TES3MP server: {error}");
                 // Nobody listens any more once the daemon is ending.
                 let _ = faults.send(fault);
@@ -212,6 +228,17 @@ impl Running {
         }
         state.hosted.push(ctx);
         true
+    }
+
+    fn is_ending(&self) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.stopping
+    }
+
+    /// The server `name` has been removed, and there is nothing left to stop.
+    fn forget(&self, name: &str) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.hosted.retain(|ctx| ctx.name.as_deref() != Some(name));
     }
 
     /// Stops every game server for good and hosts nothing any more. A server that
@@ -251,16 +278,105 @@ impl Running {
     }
 }
 
+/// How this daemon hosts a server beside the first, whether that was on the list at
+/// the start or a co-admin asks for it later.
+pub struct Host {
+    resolved: ResolvedConfig,
+    wishes: Wishes,
+    running: Arc<Running>,
+    /// Filled when the first of them is looked at.
+    taken: Mutex<Option<Taken>>,
+}
+
+impl Host {
+    pub fn new(resolved: ResolvedConfig, wishes: Wishes, running: Arc<Running>) -> Self {
+        Self {
+            resolved,
+            wishes,
+            running,
+            taken: Mutex::default(),
+        }
+    }
+
+    fn with_taken<T>(&self, change: impl FnOnce(&mut Taken) -> T) -> T {
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        change(taken.get_or_insert_with(|| {
+            Taken::by_the_first(&self.wishes.first_root, &self.wishes.first_data_dir)
+        }))
+    }
+
+    /// What it takes for co-admins to change which servers there are, or why they
+    /// cannot. `others_files` are of the host and of no server.
+    pub fn management(
+        self: &Arc<Self>,
+        first_id: &str,
+        others_files: Vec<PathBuf>,
+    ) -> Result<Management, String> {
+        if !cfg!(target_os = "linux") {
+            return Err("Only a host on Linux can have servers made or removed.".to_string());
+        }
+        let config = &self.resolved.config;
+        let root_path = config.root_path.as_deref().filter(|path| !path.is_empty());
+        let root_path = root_path.ok_or(
+            "This host has no folder for more servers. Its owner names one in config.json, as in \
+             \"rootPath\": \"/srv/lerevar\", and starts the host again.",
+        )?;
+        let game_ports = config.game_ports.as_deref();
+        let game_ports = game_ports.map(parse_game_ports).transpose()?;
+
+        let mut kept = others_files;
+        kept.push(self.resolved.path.clone());
+        kept.extend(std::env::current_exe().ok());
+        kept.extend(config.morrowind_data_files.iter().map(PathBuf::from));
+        let load_order = load_load_order(&self.wishes.first_data_dir).ok();
+        let base_game = load_order.and_then(|load_order| load_order.base_game_data);
+        kept.extend(base_game.map(PathBuf::from));
+        for instance in [&config.owned_instances, &config.synced_instances]
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            kept.extend([PathBuf::from(&instance.path), (&instance.data_dir).into()]);
+        }
+        Ok(Management::new(
+            root_path.into(),
+            FirstServer {
+                id: first_id.to_string(),
+                root: self.wishes.first_root.clone(),
+                data_dir: self.wishes.first_data_dir.clone(),
+            },
+            game_ports,
+            kept,
+            self.clone(),
+        ))
+    }
+}
+
+/// Reads which servers there are beside the first. The list of a host that has one is
+/// this daemon's from then on, or else another's.
+pub fn read_others(
+    resolved: &ResolvedConfig,
+    first_id: &str,
+    management: Option<&Management>,
+) -> Others {
+    // Not on a host without a list, so that nothing is written there.
+    let in_use = management.filter(|management| management.is_in_use());
+    // Before it is read, since another daemon may be ending and still write it.
+    match in_use.map_or(Ok(()), Management::lock_list) {
+        Ok(()) => {}
+        Err(NoLock::Another(why)) => return Others::ByAnother(why),
+        Err(NoLock::Impossible(why)) => log::warn!(
+            "{why}. Co-admins cannot change which servers there are. See that no other lerevar-host \
+             runs with this rootPath: two would write the same worlds."
+        ),
+    }
+    Others::read(resolved, first_id)
+}
+
 /// Makes the listed servers ready, one after the other, since each has the disk
 /// and all processors busy with its mods. The log says which one it is at, so that
 /// an owner sees which one the rest are waiting for.
-pub async fn host_others(
-    others: Others,
-    registry: Arc<HostedServers>,
-    running: Arc<Running>,
-    resolved: Arc<ResolvedConfig>,
-    wishes: Arc<Wishes>,
-) {
+pub async fn host_others(others: Others, registry: Arc<HostedServers>, host: Arc<Host>) {
     let Others::Listed { path, mut servers } = others else {
         return;
     };
@@ -274,84 +390,98 @@ pub async fn host_others(
         path.display(),
         names.join(", ")
     );
-    let taken = Arc::new(Mutex::new(None));
     for server in servers {
         let name = server.name.clone();
-        log::info!("{}Making this server ready", log_label(&name));
-        let (resolved, wishes, taken) = (resolved.clone(), wishes.clone(), taken.clone());
-        let sync_only = wishes.sync_only;
-        let made = tokio::task::spawn_blocking(move || {
-            let mut taken = taken.lock().unwrap_or_else(PoisonError::into_inner);
-            let taken = taken.get_or_insert_with(|| {
-                Taken::by_the_first(&wishes.first_root, &wishes.first_data_dir)
-            });
-            make_ready(&resolved, &server, taken, &wishes)
-        });
+        let host = host.clone();
+        let running = host.running.clone();
+        let sync_only = host.wishes.sync_only;
+        let made = tokio::task::spawn_blocking(move || host.make_ready(&server, false));
         match made.await.unwrap_or_else(|error| Err(error.to_string())) {
-            Ok((ctx, title)) => {
+            Ok(ctx) => {
                 if !running.add(ctx.clone(), sync_only) {
                     return;
                 }
                 registry.host(&name, ctx);
-                log::info!(
-                    "{}Sync hosting active for {title} at /{name}",
-                    log_label(&name)
-                );
             }
             Err(error) => {
-                registry.give_up(&name);
+                registry.give_up(&name, &error);
                 log_not_started(&name, &error);
             }
         }
     }
 }
 
-/// Everything short of answering for it and starting its game server. Comes with
-/// what the log calls it.
-fn make_ready(
-    resolved: &ResolvedConfig,
-    server: &ListedServer,
-    taken: &mut Taken,
-    wishes: &Wishes,
-) -> Result<(Arc<ServerContext>, String), String> {
-    let label = log_label(&server.name);
-    let data_dir = server.data_dir();
-    let (_, password) = look_over(resolved, server, taken, wishes.sync_only)?;
-    manifest::prepare(
-        &server.id,
-        &server.display_name,
-        &server.root,
-        &data_dir,
-        wishes.rebuild_manifest,
-        &label,
-    )?;
+impl Runner for Host {
+    /// Everything short of answering for it and starting its game server.
+    fn make_ready(
+        &self,
+        server: &ListedServer,
+        just_made: bool,
+    ) -> Result<Arc<ServerContext>, String> {
+        let (resolved, wishes) = (&self.resolved, &self.wishes);
+        let label = log_label(&server.name);
+        log::info!("{label}Making this server ready");
+        let data_dir = server.data_dir();
+        let take = |claim| self.with_taken(|taken| taken.add(claim));
+        let (_, password) = look_over(resolved, server, take, wishes.sync_only)?;
+        manifest::prepare(
+            &server.id,
+            &server.display_name,
+            &server.root,
+            &data_dir,
+            wishes.rebuild_manifest && !just_made,
+            &label,
+        )?;
 
-    // What is advertised is where to get the build that the first server runs.
-    let build = server_build(&instance_tes3mp_dir(&server.root));
-    let same_build =
-        build.is_some() && build == server_build(&instance_tes3mp_dir(&wishes.first_root));
-    let runtime_hint = wishes.first_hint.clone().filter(|_| same_build);
+        // What is advertised is where to get the build that the first server runs.
+        let build = server_build(&instance_tes3mp_dir(&server.root));
+        let same_build =
+            build.is_some() && build == server_build(&instance_tes3mp_dir(&wishes.first_root));
+        let runtime_hint = wishes.first_hint.clone().filter(|_| same_build);
 
-    let sink = Arc::new(LogEventSink { label });
-    let ctx = ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache())
-        .with_name(&server.name)
-        .with_sink(sink.clone())
-        .with_process_manager(Arc::new(ProcessManager::ending_whole_groups()))
-        .with_open_servers_allowed(resolved.config.allow_servers_without_password)
-        // The co-admins of the first server are those of the whole host.
-        .with_admins_file(admins_file_path(&wishes.first_data_dir))
-        .shared();
-    activate_hosting(
-        &ctx.sync_host,
-        &ctx.manifest_cache,
-        server.id.clone(),
-        data_dir,
-        server.root.clone(),
-        password,
-        runtime_hint,
-        sink,
-    )?;
-    Ok((ctx, format!("\"{}\" ({})", server.display_name, server.id)))
+        let sink = Arc::new(LogEventSink {
+            label: label.clone(),
+        });
+        let ctx =
+            ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache())
+                .with_name(&server.name)
+                .with_sink(sink.clone())
+                .with_process_manager(Arc::new(ProcessManager::ending_whole_groups()))
+                .with_open_servers_allowed(resolved.config.allow_servers_without_password)
+                // The co-admins of the first server are those of the whole host.
+                .with_admins_file(admins_file_path(&wishes.first_data_dir))
+                .shared();
+        activate_hosting(
+            &ctx.sync_host,
+            &ctx.manifest_cache,
+            server.id.clone(),
+            data_dir,
+            server.root.clone(),
+            password,
+            runtime_hint,
+            sink,
+        )?;
+        log::info!(
+            "{label}Sync hosting active for \"{}\" ({}) at /{}",
+            server.display_name,
+            server.id,
+            server.name
+        );
+        Ok(ctx)
+    }
+
+    fn start(&self, ctx: Arc<ServerContext>) -> bool {
+        self.running.add(ctx, self.wishes.sync_only)
+    }
+
+    fn forget(&self, name: &str) {
+        self.running.forget(name);
+        self.with_taken(|taken| taken.release(name));
+    }
+
+    fn is_ending(&self) -> bool {
+        self.running.is_ending()
+    }
 }
 
 #[cfg(test)]
@@ -373,6 +503,21 @@ mod tests {
         let late = server("late");
         assert!(!running.add(late.clone(), false));
         assert!(!late.game_server.is_supervising());
+    }
+
+    /// Its loop ends then, and that is no fault of the daemon's.
+    #[tokio::test]
+    async fn a_server_that_was_removed_is_no_fault() {
+        let (running, mut faults) = Running::new();
+        let removed = server("friday");
+        removed
+            .gone
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        running.add(removed, false);
+        running.add(server("sunday"), false);
+        // Nothing is hosted in either, so the second is one.
+        let fault = faults.recv().await.unwrap();
+        assert!(fault.starts_with("[sunday]"), "{fault}");
     }
 
     /// Nothing is hosted in this one, so there is nothing to look after.

@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::game_server::GameServer;
@@ -48,6 +48,11 @@ pub struct ServerContext {
     /// file of whatever instance is hosted, as in the desktop app, where that
     /// changes.
     pub admins_file: Option<PathBuf>,
+    /// Its word in the address, and `None` for the first server of a host.
+    pub name: Option<String>,
+    /// Set once the server has been removed. Whoever waited for
+    /// [`Self::admin_write_lock`] meanwhile must not write to its folder any more.
+    pub gone: Arc<AtomicBool>,
     /// What this server's lines in the log begin with: `[friday] `, and nothing
     /// for the first server of a host.
     pub log_label: String,
@@ -72,6 +77,8 @@ impl ServerContext {
             game_server: Arc::new(GameServer::default()),
             open_servers_allowed: false,
             admins_file: None,
+            name: None,
+            gone: Arc::new(AtomicBool::new(false)),
             log_label: String::new(),
         }
     }
@@ -89,6 +96,7 @@ impl ServerContext {
     /// Has the log name this server, which is not the only one of its host.
     pub fn with_name(mut self, name: &str) -> Self {
         self.log_label = log_label(name);
+        self.name = Some(name.to_string());
         self
     }
 
@@ -105,6 +113,10 @@ impl ServerContext {
     pub fn with_game_server(mut self, game_server: GameServer) -> Self {
         self.game_server = Arc::new(game_server);
         self
+    }
+
+    pub fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::SeqCst)
     }
 
     pub fn shared(self) -> Arc<Self> {
