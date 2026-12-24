@@ -48,7 +48,7 @@ type UploadContextValue = {
   cancel: (id: string) => void;
   dismiss: (id: string) => void;
   /** Stops and forgets every upload to a host, or to one of its servers. */
-  abandon: (hostId: string, server?: string) => void;
+  abandon: (hostId: string, address?: string) => void;
 };
 
 const NOT_SENT = {
@@ -160,10 +160,10 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
       },
       dismiss: (id: string) =>
         setUploads((current) => current.filter((upload) => upload.id !== id)),
-      abandon: (hostId: string, server?: string) => {
+      abandon: (hostId: string, address?: string) => {
         const is = ({ place }: CoAdminUpload) =>
           place.hostId === hostId &&
-          (server === undefined || place.server === server);
+          (address === undefined || place.address === address);
         const current = uploads.find(({ id }) => id === sending.current);
         if (current && is(current)) void coAdminApi.cancelUpload(current.id);
         setUploads((all) => all.filter((upload) => !is(upload)));

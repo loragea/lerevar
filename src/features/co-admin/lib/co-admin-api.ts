@@ -23,16 +23,18 @@ export type Made = { Ok: ManagedServer } | { Err: AdminProblem };
 
 /**
  * One server of a saved host. The host is named by the id it is saved under, and
- * the server by its name in the host's address, which is empty for the first.
+ * the server by the address that is on the page: what is done there goes to that
+ * address or is refused, also if the host is saved with another one by now.
  */
-export type ServerPlace = { hostId: string; server: string };
+export type ServerPlace = { hostId: string; address: string };
 
 /** For what is kept for each server. */
-export const keyOf = ({ hostId, server }: ServerPlace) => `${hostId}/${server}`;
+export const keyOf = ({ hostId, address }: ServerPlace) =>
+  `${hostId} ${address}`;
 
 /**
- * What the co-admin page asks the backend for. The backend adds the address and
- * the token, which never come back here.
+ * What the co-admin page asks the backend for. The backend adds the token, which
+ * never comes back here.
  */
 export const coAdminApi = {
   hosts: () => invoke<SavedHost[]>("list_co_admin_hosts"),
@@ -44,9 +46,12 @@ export const coAdminApi = {
     invoke<void>("forget_co_admin_host", { hostId }),
   servers: (hostId: string) =>
     invoke<HostServers>("list_co_admin_servers", { hostId }),
-  /** Answered when the server is up, which can take minutes. */
-  makeServer: (hostId: string, server: AdminNewServer) =>
-    invoke<HostServer>("make_co_admin_server", { hostId, new: server }),
+  /**
+   * `place` is the host's own address. Answered when the server is up, which can
+   * take minutes.
+   */
+  makeServer: (place: ServerPlace, server: AdminNewServer) =>
+    invoke<HostServer>("make_co_admin_server", { ...place, new: server }),
   removeServer: (place: ServerPlace) =>
     invoke<HostServer>("remove_co_admin_server", place),
   restoreServer: (place: ServerPlace) =>

@@ -7,8 +7,9 @@
 //! server of it. That address may be a server's own. The host is then the one above
 //! it, once both have said so ([`SavedHosts::read_servers`]).
 //!
-//! The web view names a host by its id ([`SavedHost`]) and a server by its name,
-//! which is empty for the first.
+//! The web view names a host by its id ([`SavedHost`]) and a server by its address, as
+//! its page shows it. What the page asks for goes there or is refused: a saved address
+//! can turn out to be that of another server while a page is open.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -74,10 +75,8 @@ impl HostRecord {
         let hosts = std::iter::once(self.host_address()).chain(also);
         hosts
             .filter_map(|host| {
-                let below = address.strip_prefix(&host)?;
-                let name = below.strip_prefix('/').unwrap_or(below);
-                let at = server_address(&host, name).ok()?;
-                (at == address).then(|| (host.len(), name.to_string()))
+                let name = name_at(&host, address)?;
+                Some((host.len(), name.to_string()))
             })
             .max()
     }
@@ -347,12 +346,33 @@ impl SavedHosts {
         self.change(|hosts| hosts.retain(|host| host.id != id))
     }
 
-    /// The client for a server of a saved host, which carries the token there. The
-    /// first has the empty name.
-    pub fn client(&self, id: &str, server: &str) -> Result<AdminClient, AdminProblem> {
+    /// The client that carries the token to `address`, if a server of the saved host can
+    /// be there.
+    pub fn client(&self, id: &str, address: &str) -> Result<AdminClient, AdminProblem> {
         let host = self.host(id)?;
-        let address = server_address(&host.host_address(), server)?;
-        client_for(&address, &host.token)
+        name_at(&host.host_address(), address).ok_or_else(|| not_there(address))?;
+        client_for(address, &host.token)
+    }
+
+    /// The client for what is done to a whole host, if its own address is `address`.
+    pub fn host_client(&self, id: &str, address: &str) -> Result<AdminClient, AdminProblem> {
+        match self.server_on_host(id, address)? {
+            (client, name) if name.is_empty() => Ok(client),
+            _ => Err(not_there(address)),
+        }
+    }
+
+    /// The client for the host's own address, and the name there of the server at
+    /// `address`, which is empty for the first.
+    pub fn server_on_host(
+        &self,
+        id: &str,
+        address: &str,
+    ) -> Result<(AdminClient, String), AdminProblem> {
+        let host = self.host(id)?;
+        let own = host.host_address();
+        let name = name_at(&own, address).ok_or_else(|| not_there(address))?;
+        Ok((client_for(&own, &host.token)?, name.to_string()))
     }
 
     fn host(&self, id: &str) -> Result<HostRecord, AdminProblem> {
@@ -362,26 +382,29 @@ impl SavedHosts {
             .ok_or_else(|| AdminProblem::local("This host is not saved any more."))
     }
 
-    /// Reads a server of a saved host, and keeps the first one's name for the list.
-    pub async fn read_server(&self, id: &str, server: &str) -> Result<ManagedServer, AdminProblem> {
-        let read = read_server(&self.client(id, server)?).await?;
-        if server.is_empty() {
-            self.keep_name(id, read.status.instance_name.as_deref())?;
-        }
+    /// Reads the server at `address`, and keeps the first one's name for the list.
+    pub async fn read_server(
+        &self,
+        id: &str,
+        address: &str,
+    ) -> Result<ManagedServer, AdminProblem> {
+        let read = read_server(&self.client(id, address)?).await?;
+        self.keep_name(id, address, read.status.instance_name.as_deref())?;
         Ok(read)
     }
 
     /// Reads which servers a saved host has. If its address turns out to be that of one
     /// of them, the host is from now on the one above.
     pub async fn read_servers(&self, id: &str) -> Result<HostServers, AdminProblem> {
-        let problem = match read_servers(&self.client(id, "")?).await {
+        let host = self.host(id)?;
+        let own = host.host_address();
+        let problem = match read_servers(&client_for(&own, &host.token)?).await {
             Ok(servers) => {
-                self.keep_name(id, first_name(&servers).as_deref())?;
+                self.keep_name(id, &own, first_name(&servers).as_deref())?;
                 return Ok(servers);
             }
             Err(problem) => problem,
         };
-        let host = self.host(id)?;
         if host.server.is_some() || !may_be_below_the_host(&problem) {
             return Err(problem);
         }
@@ -396,8 +419,11 @@ impl SavedHosts {
         Ok(servers)
     }
 
-    fn keep_name(&self, id: &str, name: Option<&str>) -> Result<(), AdminProblem> {
-        let outdated = |host: &HostRecord| host.id == id && host.server_name.as_deref() != name;
+    /// Keeps what the server at `address` is called, if that is the host's first.
+    fn keep_name(&self, id: &str, address: &str, name: Option<&str>) -> Result<(), AdminProblem> {
+        let outdated = |host: &HostRecord| {
+            host.id == id && host.host_address() == address && host.server_name.as_deref() != name
+        };
         if !self.read()?.iter().any(outdated) {
             return Ok(());
         }
@@ -461,6 +487,20 @@ async fn find_host_above(host: &HostRecord) -> Option<(String, HostServers)> {
     let servers = servers.ok()?;
     servers.find(&name)?;
     Some((name, servers))
+}
+
+/// The name of the server that is at `address` on the host at `host`.
+fn name_at<'a>(host: &str, address: &'a str) -> Option<&'a str> {
+    let below = address.strip_prefix(host)?;
+    let name = below.strip_prefix('/').unwrap_or(below);
+    (server_address(host, name).ok()? == address).then_some(name)
+}
+
+fn not_there(address: &str) -> AdminProblem {
+    AdminProblem::local(format!(
+        "Nothing was done, since this host is not saved with {address} any more. Open it again \
+         from the co-admin page."
+    ))
 }
 
 fn first_name(servers: &HostServers) -> Option<String> {

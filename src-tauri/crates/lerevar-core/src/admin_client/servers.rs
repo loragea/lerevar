@@ -29,6 +29,8 @@ const MAX_SERVERS: usize = 1_000;
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HostServers {
+    /// The host's own.
+    pub address: String,
     pub can_make: bool,
     /// Why not, in the host's words, which are for the co-admin.
     pub cannot_make_because: Option<String>,
@@ -54,6 +56,7 @@ impl HostServers {
         let mut names = HashSet::new();
         let servers = list.servers.into_iter();
         Self {
+            address: host.to_string(),
             can_make: list.can_make,
             cannot_make_because: list.cannot_make_because.as_deref().map(host_words),
             free_ports: list.free_ports,

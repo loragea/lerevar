@@ -686,5 +686,6 @@ async fn a_joined_server_is_recognised_by_the_address_it_was_joined_at() {
     assert_eq!(again, id);
     let joined = &hosts.list(&config).unwrap()[0].joined;
     assert_eq!(joined[0].instance_id, "friday");
-    assert_eq!(hosts.client(&id, "").unwrap().base_url(), host.address);
+    assert!(hosts.client(&id, &host.address).is_ok());
+    assert!(hosts.client(&id, "http://mw.example.org").is_err());
 }

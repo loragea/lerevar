@@ -482,7 +482,7 @@ async fn the_co_admin_page_works_at_a_servers_own_address() {
         .collect();
     assert_eq!(joined, [("joined-friday", "friday"), ("joined-first", "")]);
 
-    let client = hosts.client(&id, "friday").unwrap();
+    let client = hosts.client(&id, &found.address.address).unwrap();
     let seen = async || read_server(&client).await.unwrap().seen;
     let off = LoadOrderEdit::SetPackageEnabled {
         package: "Mod of friday".to_string(),

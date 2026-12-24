@@ -184,7 +184,7 @@ function NewServerForm({
     event.preventDefault();
     setProblem(null);
     try {
-      const made = await make({
+      const made = await make(list.address, {
         name,
         displayName: displayName.trim(),
         password,
@@ -264,7 +264,7 @@ function NewServerForm({
         <p className={HELP}>
           Use a-z, 0-9 and -. It cannot be changed later. Players will enter{" "}
           <span className="inline-block max-w-full font-mono break-all">
-            {host.address}/{name || "…"}
+            {list.address}/{name || "…"}
           </span>
         </p>
       </Field>

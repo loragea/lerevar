@@ -4,7 +4,11 @@ import type { HostServer } from "./HostServer";
 /**
  * The servers of a host, and whether there can be another.
  */
-export type HostServers = { canMake: boolean, 
+export type HostServers = { 
+/**
+ * The host's own.
+ */
+address: string, canMake: boolean, 
 /**
  * Why not, in the host's words, which are for the co-admin.
  */

@@ -33,8 +33,8 @@ const underWay = new Map<
  * when the page opens, when the window is looked at again and after each
  * change. It is not polled, since it writes every request into its log.
  */
-export function useManagedServer({ hostId, server: name }: ServerPlace) {
-  const place = useMemo(() => ({ hostId, server: name }), [hostId, name]);
+export function useManagedServer({ hostId, address }: ServerPlace) {
+  const place = useMemo(() => ({ hostId, address }), [hostId, address]);
   const key = keyOf(place);
   const [server, setServer] = useState<ManagedServer | null>(null);
   const [problem, setProblem] = useState<AdminProblem | null>(null);

@@ -14,7 +14,9 @@ use lerevar_core::admin_client::servers::{
     make_server, purge_server, read_servers, remove_server, restore_server, HostServers,
 };
 use lerevar_core::admin_client::settings::{change_settings, read_settings};
-use lerevar_core::admin_client::{AdminClient, AdminProblemKind, SavedHost, SavedHosts};
+use lerevar_core::admin_client::{
+    AdminClient, AdminProblem, AdminProblemKind, SavedHost, SavedHosts,
+};
 use lerevar_core::data::LerevarConfig;
 use serde_json::{json, Value};
 
@@ -86,9 +88,15 @@ impl Profile {
         self.hosts.list(&LerevarConfig::default()).unwrap()
     }
 
-    fn goes_to(&self, id: &str, server: &str) -> String {
-        let client = self.hosts.client(id, server).unwrap();
-        client.base_url().to_string()
+    /// The address of the first server, as the page of the host shows it.
+    fn first(&self, id: &str) -> String {
+        let host = self.list().into_iter().find(|host| host.id == id);
+        host.unwrap().address.address
+    }
+
+    fn save_as_is(&self, hosts: Value) {
+        let file = self.folder.join("co-admin-hosts.json");
+        std::fs::write(file, json!({ "hosts": hosts }).to_string()).unwrap();
     }
 }
 
@@ -163,12 +171,12 @@ async fn the_token_for_one_server_is_good_for_all_of_its_host() {
     let app = Profile::new();
     let id = app.add(&at("/lerevar/friday")).await;
 
-    assert_eq!(app.goes_to(&id, ""), at("/lerevar"));
-    assert_eq!(app.goes_to(&id, "friday"), at("/lerevar/friday"));
-    assert_eq!(app.goes_to(&id, "monday"), at("/lerevar/monday"));
-    app.hosts.read_servers(&id).await.unwrap();
-    app.hosts.read_server(&id, "").await.unwrap();
-    app.hosts.read_server(&id, "friday").await.unwrap();
+    assert_eq!(app.first(&id), at("/lerevar"));
+    let list = app.hosts.read_servers(&id).await.unwrap();
+    assert_eq!(list.address, at("/lerevar"));
+    for path in ["/lerevar", "/lerevar/friday"] {
+        app.hosts.read_server(&id, &at(path)).await.unwrap();
+    }
     let asked = host.asked();
     assert!(asked.contains(&"/lerevar/admin/servers".to_string()));
     assert!(
@@ -232,7 +240,7 @@ async fn the_host_is_above_only_if_the_address_ends_with_the_servers_name() {
         let id = app.add(&address).await;
         let problem = app.hosts.read_servers(&id).await.unwrap_err();
         assert_eq!(problem.kind, AdminProblemKind::Unsupported);
-        assert_eq!(app.goes_to(&id, ""), address, "for {name}");
+        assert_eq!(app.first(&id), address, "for {name}");
         let asked = host.asked();
         assert!(
             asked
@@ -261,8 +269,8 @@ async fn an_address_whose_host_does_not_know_it_stays_on_its_own() {
         let app = Profile::new();
         let address = format!("{}/friday", host.address);
         let id = app.add(&address).await;
-        assert_eq!(app.goes_to(&id, ""), address, "for {above:?}");
-        let read = app.hosts.read_server(&id, "").await.unwrap();
+        assert_eq!(app.first(&id), address, "for {above:?}");
+        let read = app.hosts.read_server(&id, &address).await.unwrap();
         assert_eq!(read.status.server_name.as_deref(), Some("friday"));
     }
 }
@@ -303,28 +311,79 @@ async fn an_address_that_was_saved_before_leads_to_its_host() {
     ])
     .await;
     let app = Profile::new();
-    let saved = json!({"hosts": [{
-        "id": "old", "address": format!("{}/friday", host.address), "serverName": "Friday",
-        "token": TOKEN,
-    }]});
-    let file = app.folder.join("co-admin-hosts.json");
-    std::fs::write(&file, saved.to_string()).unwrap();
+    let friday = format!("{}/friday", host.address);
+    let saved = json!([{"id": "old", "address": friday, "serverName": "Friday", "token": TOKEN}]);
+    app.save_as_is(saved.clone());
 
     let found = app.hosts.read_servers("old").await.unwrap();
     assert!(found.find("friday").is_some());
-    assert_eq!(app.goes_to("old", ""), host.address);
-    assert_eq!(
-        app.goes_to("old", "friday"),
-        format!("{}/friday", host.address)
-    );
+    assert_eq!(app.first("old"), host.address);
 
     // One step from what is in the file, and a step only.
     let mut saved = saved;
     for name in ["evil.example", "monday", "127.0.0.1"] {
-        saved["hosts"][0]["server"] = name.into();
-        std::fs::write(&file, saved.to_string()).unwrap();
-        assert_eq!(app.goes_to("old", ""), format!("{}/friday", host.address));
+        saved[0]["server"] = name.into();
+        app.save_as_is(saved.clone());
+        assert_eq!(app.first("old"), friday);
     }
+}
+
+/// A page may be open while the saved address turns out to be another server's than the
+/// first. What is done there must not reach the first, with a password for instance.
+#[tokio::test]
+async fn what_a_page_asks_for_goes_to_the_address_it_shows_or_nowhere() {
+    let host = Stub::start(&[
+        ("/friday/admin/status", 200, status(json!("friday"))),
+        ("/friday/admin/load-order", 200, load_order()),
+        ("/admin/servers", 200, servers(&["", "friday"])),
+    ])
+    .await;
+    let friday = format!("{}/friday", host.address);
+    let app = Profile::new();
+    app.save_as_is(json!([{"id": "old", "address": friday, "token": TOKEN}]));
+    let shown = app.first("old");
+    assert_eq!(shown, friday);
+    // Above it is nobody yet that the host is known to be.
+    assert!(app.hosts.client("old", &host.address).is_err());
+    let made_on = |address: &str| {
+        let client = app.hosts.host_client("old", address)?;
+        Ok::<_, AdminProblem>(client.base_url().to_string())
+    };
+    assert_eq!(made_on(&friday).unwrap(), friday);
+
+    app.hosts.read_servers("old").await.unwrap();
+    assert_eq!(app.first("old"), host.address);
+    let client = app.hosts.client("old", &shown).unwrap();
+    assert_eq!(client.base_url(), friday);
+    app.hosts.read_server("old", &shown).await.unwrap();
+    let name = app.list()[0].server_name.clone();
+    assert_eq!(
+        name.as_deref(),
+        Some("On "),
+        "still that of the first server"
+    );
+    let (client, name) = app.hosts.server_on_host("old", &shown).unwrap();
+    assert_eq!((client.base_url(), &*name), (&*host.address, "friday"));
+    // A server is made on the host, and that is not at this address any more.
+    assert!(made_on(&friday).is_err());
+    assert_eq!(made_on(&host.address).unwrap(), host.address);
+
+    // Nor is there a way to anywhere else.
+    host.asked();
+    for address in [
+        "",
+        "http://evil.example",
+        &format!("{}.evil.example", host.address),
+        &format!("{}/", host.address),
+        &format!("{friday}/x"),
+        &format!("{}/admin", host.address),
+    ] {
+        assert!(app.hosts.client("old", address).is_err(), "{address}");
+        assert!(app.hosts.server_on_host("old", address).is_err());
+        assert!(made_on(address).is_err(), "{address}");
+        assert!(app.hosts.read_server("old", address).await.is_err());
+    }
+    assert_eq!(host.asked(), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -335,12 +394,13 @@ async fn an_older_host_has_one_server_and_no_settings() {
     ])
     .await;
     let app = Profile::new();
-    let id = app.add(&format!("{}/lerevar", host.address)).await;
+    let address = format!("{}/lerevar", host.address);
+    let id = app.add(&address).await;
     let problem = app.hosts.read_servers(&id).await.unwrap_err();
     // What the page takes for a host with one server.
     assert_eq!(problem.kind, AdminProblemKind::Unsupported);
-    app.hosts.read_server(&id, "").await.unwrap();
-    let settings = read_settings(&app.hosts.client(&id, "").unwrap()).await;
+    app.hosts.read_server(&id, &address).await.unwrap();
+    let settings = read_settings(&app.hosts.client(&id, &address).unwrap()).await;
     assert_eq!(settings, Ok(None), "and that is no fault");
 }
 
@@ -396,11 +456,7 @@ async fn what_a_host_lists_is_cut_short_and_leads_nowhere_else() {
 
     // Nor does anything that is done to a server.
     let client = client(&host.address);
-    let app = Profile::new();
-    let saved = json!({"hosts": [{"id": "one", "address": host.address, "token": TOKEN}]});
-    std::fs::write(app.folder.join("co-admin-hosts.json"), saved.to_string()).unwrap();
     for name in ["..", "/evil.example", "@evil", "admin", "friday/../.."] {
-        assert!(app.hosts.client("one", name).is_err(), "{name}");
         assert!(remove_server(&client, name).await.is_err(), "{name}");
         assert!(restore_server(&client, name).await.is_err(), "{name}");
         assert!(purge_server(&client, name).await.is_err(), "{name}");

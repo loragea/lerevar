@@ -14,14 +14,14 @@ const READABLE_FOR_MS = 12_000;
  * older than they are. `asOf` changes when they are to be read again.
  */
 export function useServerSettings(place: ServerPlace, asOf: unknown) {
-  const { hostId, server } = place;
+  const { hostId, address } = place;
   const [settings, setSettings] = useState<AdminServerSettings | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let gone = false;
     coAdminApi
-      .settings({ hostId, server })
+      .settings({ hostId, address })
       .then((next) => {
         if (!gone) setSettings(next);
       })
@@ -30,7 +30,7 @@ export function useServerSettings(place: ServerPlace, asOf: unknown) {
     return () => {
       gone = true;
     };
-  }, [hostId, server, asOf]);
+  }, [hostId, address, asOf]);
 
   /** Whether it was done. */
   const save = useCallback(
@@ -38,7 +38,7 @@ export function useServerSettings(place: ServerPlace, asOf: unknown) {
       setSaving(true);
       try {
         const next = await coAdminApi.changeSettings(
-          { hostId, server },
+          { hostId, address },
           change,
         );
         setSettings(next);
@@ -51,7 +51,7 @@ export function useServerSettings(place: ServerPlace, asOf: unknown) {
         setSaving(false);
       }
     },
-    [hostId, server],
+    [hostId, address],
   );
 
   return { settings, saving, save };

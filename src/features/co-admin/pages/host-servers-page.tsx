@@ -57,7 +57,7 @@ function Servers({ host }: { host: SavedHost }) {
           </h1>
           <div className="flex w-full flex-wrap items-center gap-3">
             <p className="min-w-0 flex-1 font-mono text-sm break-all text-foreground/65">
-              Co-admin at {host.address}
+              Co-admin at {list?.address ?? host.address}
             </p>
             <Button
               variant="outline"

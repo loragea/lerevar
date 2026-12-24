@@ -116,11 +116,11 @@ class HostServersStore {
   }
 
   /**
-   * Resolves when the server is up. That is so as well when the list has it being
+   * Makes `server` on the host at `address`. Resolves when it is up. That is so as well when the list has it being
    * made and then running: the answer to the request is lost if the connection
    * dies in silence.
    */
-  make = async (server: AdminNewServer) => {
+  make = async (address: string, server: AdminNewServer) => {
     const { name, displayName } = server;
     let look: (list: HostServers) => void = () => undefined;
     const up = new Promise<HostServer>((resolve) => {
@@ -134,7 +134,10 @@ class HostServersStore {
     this.onList.add(look);
     try {
       return await this.run({ kind: "make", name, displayName }, () =>
-        Promise.race([coAdminApi.makeServer(this.hostId, server), up]),
+        Promise.race([
+          coAdminApi.makeServer({ hostId: this.hostId, address }, server),
+          up,
+        ]),
       );
     } finally {
       this.onList.delete(look);
@@ -144,9 +147,11 @@ class HostServersStore {
   /** Does `kind` to a server that there is. Says how it went. */
   do = async (
     kind: "remove" | "restore" | "purge",
-    { name, displayName }: HostServer,
+    { name, displayName, address }: HostServer,
   ) => {
-    const place = { hostId: this.hostId, server: name };
+    // It has a name that no server can have.
+    if (!address) return false;
+    const place = { hostId: this.hostId, address };
     try {
       const left = await this.run({ kind, name, displayName }, async () => {
         if (kind === "purge") return coAdminApi.purgeServer(place);
@@ -210,8 +215,8 @@ export function useHostServers(
   }, [store, busy]);
 
   const find = useCallback(
-    (name: string) =>
-      state.list?.servers.find((server) => server.name === name),
+    (address: string) =>
+      state.list?.servers.find((server) => server.address === address),
     [state.list],
   );
 
@@ -219,6 +224,7 @@ export function useHostServers(
     ...state,
     /** Whether there is more to see than the first server. */
     several: (state.list?.servers.length ?? 0) > 1,
+    /** The server at an address. */
     find,
     refresh: store.refresh,
     make: store.make,

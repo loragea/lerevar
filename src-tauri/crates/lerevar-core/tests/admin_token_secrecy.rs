@@ -82,8 +82,8 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
     told += &serde_json::to_string(&list).unwrap();
 
     // Everything the page does, including what fails.
-    let client = hosts.client(&id, "").unwrap();
-    let page = hosts.read_server(&id, "").await.unwrap();
+    let client = hosts.client(&id, &host.address).unwrap();
+    let page = hosts.read_server(&id, &host.address).await.unwrap();
     told += &serde_json::to_string(&page).unwrap();
     let edit = LoadOrderEdit::SetPackageEnabled {
         package: "ModA".to_string(),
@@ -122,7 +122,7 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
     let refused = change_settings(&client, &change).await.unwrap_err();
     told += &serde_json::to_string(&refused.explained()).unwrap();
     revoke_admin(&host.data_dir, "ada").unwrap();
-    let revoked = hosts.read_server(&id, "").await.unwrap_err();
+    let revoked = hosts.read_server(&id, &host.address).await.unwrap_err();
     assert_eq!(revoked.kind, AdminProblemKind::TokenRefused);
     told += &serde_json::to_string(&revoked).unwrap();
 

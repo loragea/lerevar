@@ -45,17 +45,43 @@ export function CoAdminServerPage() {
   const { server = "" } = useParams<{ server?: string }>();
   return (
     <SavedHostPage>
-      {(host) => <ServerPage key={server} host={host} name={server} />}
+      {(host) => (
+        <ServerPage
+          key={server}
+          host={host}
+          name={server}
+          address={server ? `${host.address}/${server}` : host.address}
+        />
+      )}
     </SavedHostPage>
   );
 }
 
-function ServerPage({ host, name }: { host: SavedHost; name: string }) {
+/**
+ * `address` stays what it is while the page is open. The list may show meanwhile
+ * that it is not the host's own but that of one of its servers.
+ */
+function ServerPage({
+  host,
+  name,
+  address,
+}: {
+  host: SavedHost;
+  name: string;
+  address: string;
+}) {
   const servers = useHostServers(host.id);
-  const listed = servers.find(name);
+  const listed = servers.find(address);
   // The first server is at the host's address, whatever the host says of others.
   if (name === "" || listed?.state === "running") {
-    return <RunningServer host={host} name={name} servers={servers} />;
+    return (
+      <RunningServer
+        host={host}
+        name={name}
+        address={address}
+        servers={servers}
+      />
+    );
   }
   return (
     <ServerCard
@@ -63,7 +89,7 @@ function ServerPage({ host, name }: { host: SavedHost; name: string }) {
       name={name}
       several
       title={listed?.displayName ?? name}
-      address={listed?.address ?? host.address}
+      address={address}
       refreshing={servers.reading}
       disabled={servers.reading || servers.action !== null}
       onRefresh={() => void servers.refresh()}
@@ -100,18 +126,20 @@ function NotRunning({ server }: { server: HostServer | undefined }) {
 function RunningServer({
   host,
   name,
+  address,
   servers,
 }: {
   host: SavedHost;
   name: string;
+  address: string;
   servers: ReturnType<typeof useHostServers>;
 }) {
-  const place = { hostId: host.id, server: name };
+  const place = { hostId: host.id, address };
   const managed = useManagedServer(place);
   const { server, problem, action, refreshing } = managed;
   const [refreshes, setRefreshes] = useState(0);
   const { list, several } = servers;
-  const listed = servers.find(name);
+  const listed = servers.find(address);
 
   const refresh = () => {
     setRefreshes((count) => count + 1);
@@ -130,7 +158,7 @@ function RunningServer({
         host.serverName ??
         "Server"
       }
-      address={listed?.address ?? host.address}
+      address={address}
       refreshing={refreshing}
       disabled={refreshing || action !== null}
       onRefresh={refresh}
@@ -152,7 +180,7 @@ function RunningServer({
       {several && listed && !listed.first ? (
         <>
           <Separator className="bg-border/60" />
-          <RemoveSection hostId={host.id} server={listed} servers={servers} />
+          <RemoveSection place={place} server={listed} servers={servers} />
         </>
       ) : null}
       {several || !list ? null : (
@@ -247,19 +275,19 @@ function ServerCard({
 }
 
 function RemoveSection({
-  hostId,
+  place,
   server,
   servers,
 }: {
-  hostId: string;
+  place: ServerPlace;
   server: HostServer;
   servers: ReturnType<typeof useHostServers>;
 }) {
   const abandon = useAbandonUploads();
   const remove = async () => {
     if (!(await servers.act("remove", server))) return;
-    abandon(hostId, server.name);
-    navigate(serversHref(hostId), { replace: true });
+    abandon(place.hostId, place.address);
+    navigate(serversHref(place.hostId), { replace: true });
   };
 
   return (
