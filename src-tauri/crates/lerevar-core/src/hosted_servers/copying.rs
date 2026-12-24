@@ -6,7 +6,11 @@
 //! **A link is copied as what it leads to.** Owners put mods on another disk like
 //! that, and a new server with the same links would share them. The libraries of a
 //! TES3MP are linked to each other, and those links stay links.
+//!
+//! **Where scripts write, nothing is looked up** ([`Rules::emptied`]). A script could have
+//! put a link there, and what that leads to would be copied to where it can read it.
 
+use std::ffi::OsString;
 use std::fs::{self, Metadata};
 use std::path::{Component, Path, PathBuf};
 
@@ -54,7 +58,8 @@ impl NotCopied {
 pub(super) struct Rules<'a> {
     /// Links that lead from one place in the folder to another stay links.
     pub keeps_links_within: bool,
-    /// Of these only the folder itself is copied, and nothing in it.
+    /// The folders that scripts write to. Of these only the folder itself is copied, and
+    /// nothing in it, also not where a link from elsewhere leads to that.
     pub emptied: &'a [PathBuf],
     /// These are left out.
     pub left_out: &'a [PathBuf],
@@ -78,6 +83,10 @@ pub(super) struct Copy {
 impl Copy {
     /// Adds the folder `from`, which is to be at `to` in the new one.
     pub fn add(&mut self, from: &Path, to: &Path, rules: &Rules) -> Result<(), NotCopied> {
+        if leads_into(from, rules.emptied)? {
+            leave_out(from);
+            return Ok(());
+        }
         let top = real(from)?;
         self.add_folder(from, to, &top, &mut Vec::new(), rules)
     }
@@ -127,6 +136,15 @@ impl Copy {
         let looked = |error| NotCopied::failed("read", from, &error);
         if fs::symlink_metadata(from).map_err(looked)?.is_symlink() {
             let leads_to = fs::read_link(from).map_err(looked)?;
+            if leads_into(from, rules.emptied)? {
+                // Where it leads the new server may have something of its own one day.
+                if rules.keeps_links_within && stays_within(to, &leads_to) {
+                    self.links.push((leads_to, to.to_path_buf()));
+                } else {
+                    leave_out(from);
+                }
+                return Ok(());
+            }
             let target = from.canonicalize().map_err(|error| {
                 let why = "What is to be copied has a link that leads nowhere.";
                 let more = format!(" It leads to {}: {error}", leads_to.display());
@@ -215,6 +233,51 @@ impl Copy {
 fn real(path: &Path) -> Result<PathBuf, NotCopied> {
     path.canonicalize()
         .map_err(|error| NotCopied::failed("read", path, &error))
+}
+
+fn leave_out(link: &Path) {
+    log::warn!(
+        "Not copied, since it leads to where a game server's scripts write: {}",
+        link.display()
+    );
+}
+
+/// Whether the way from `link` to what it leads to goes through something in one of
+/// `folders`. Nothing in there is looked at to know that.
+fn leads_into(link: &Path, folders: &[PathBuf]) -> Result<bool, NotCopied> {
+    /// As many links as Linux follows.
+    const MOST_LINKS: u32 = 40;
+    fn put_before(ahead: &mut Vec<OsString>, path: &Path) {
+        let parts = path.components().rev();
+        ahead.extend(parts.map(|part| part.as_os_str().to_os_string()));
+    }
+
+    let (Some(parent), Some(name)) = (link.parent(), link.file_name()) else {
+        return Ok(false);
+    };
+    let mut here = real(parent)?;
+    // The next part is the last.
+    let mut ahead = vec![name.to_os_string()];
+    let mut links = 0;
+    while let Some(part) = ahead.pop() {
+        if part == ".." {
+            here.pop();
+            continue;
+        }
+        if folders.iter().any(|folder| here.starts_with(folder)) {
+            return Ok(true);
+        }
+        here.push(part);
+        if let Ok(leads_to) = fs::read_link(&here) {
+            links += 1;
+            if links > MOST_LINKS {
+                break;
+            }
+            here.pop();
+            put_before(&mut ahead, &leads_to);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a link at `at`, in a folder that `at` begins in, leads to a place in that
@@ -454,6 +517,58 @@ mod tests {
         assert!(!new.join("base").exists() && !new.join("database.db").exists());
         assert!(!new.join("pack/MORROWIND.bsa").exists());
         assert!(new.join("pack/own.bsa").is_file());
+    }
+
+    /// The owner's links lead into the folder, and those in it are a script's.
+    #[test]
+    fn nothing_is_looked_up_where_scripts_write() {
+        let folder = Folder::new();
+        folder.write("elsewhere/tokens", "secret");
+        folder.write("servers/friday/server/data/own.json", "a script's");
+        let elsewhere = folder.0.join("elsewhere");
+        folder.link("server/data/tokens", elsewhere.join("tokens"));
+        folder.link("server/data/folder", &elsewhere);
+        let data = folder.0.join("servers/friday/server/data");
+        folder.link("whole", "server/data");
+        folder.link("relative", "whole/tokens");
+        folder.link("in-a-folder", "server/data/folder/tokens");
+        folder.link("back", "server/data/folder/../elsewhere/tokens");
+        folder.link("absolute", data.join("tokens"));
+        folder.link("own", data.join("own.json"));
+        let emptied = [data.canonicalize().unwrap()];
+
+        let new = folder.copied_without(false, &emptied, &[]).unwrap();
+        for path in ["server/data", "whole"] {
+            assert_eq!(fs::read_dir(new.join(path)).unwrap().count(), 0, "{path}");
+        }
+        for link in ["relative", "in-a-folder", "back"] {
+            assert!(
+                is_link(new.join(link)) && !new.join(link).exists(),
+                "{link}"
+            );
+        }
+        for link in ["absolute", "own"] {
+            assert!(fs::symlink_metadata(new.join(link)).is_err(), "{link}");
+        }
+
+        fs::remove_dir_all(folder.0.join("new")).unwrap();
+        let mods = folder.copied_without(true, &emptied, &[]).unwrap();
+        for link in ["relative", "in-a-folder", "back", "absolute", "own"] {
+            assert!(fs::symlink_metadata(mods.join(link)).is_err(), "{link}");
+        }
+        // Mods are added one by one, and one can be such a link itself.
+        let rules = Rules {
+            keeps_links_within: false,
+            emptied: &emptied,
+            left_out: &[],
+            without_official_files: true,
+            root_path: &folder.0.join("servers").canonicalize().unwrap(),
+        };
+        let mut copy = Copy::default();
+        folder.link("mod", data.join("folder/mod"));
+        let its = folder.0.join("servers/friday/mod");
+        copy.add(&its, Path::new("mod"), &rules).unwrap();
+        assert!(copy.folders.is_empty() && copy.files.is_empty());
     }
 
     #[test]

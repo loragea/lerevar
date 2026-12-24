@@ -94,7 +94,16 @@ async fn a_co_admin_makes_a_server_that_is_there_after_a_restart() {
         &format!("{world}/database.db"),
         "the world of the first",
     );
-    write(&root, &format!("{world}/banlist.json"), "{}");
+    let bans = r#"{"playerNames":["mallory"],"ipAddresses":[]}"#;
+    write(&root, &format!("{world}/banlist.json"), bans);
+    // What scripts keep there besides, and what one could have put there to get at the
+    // tokens of the co-admins.
+    write(&root, &format!("{world}/scores/all.json"), "{}");
+    let admins = root.join("instance/data/.lerevar/admins.json");
+    assert!(admins.is_file());
+    for link in ["notes.json", "scores/notes.json", "cell/notes.json"] {
+        symlink(&admins, root.join(world).join(link)).unwrap();
+    }
     write(
         &root,
         "instance/tes3mp/server/scripts/custom/own.lua",
@@ -158,10 +167,25 @@ async fn a_co_admin_makes_a_server_that_is_there_after_a_restart() {
     let friday = daemon.root.join("friday");
     assert_eq!(having(&friday, "the world of the first"), [""; 0]);
     let data = friday.join("tes3mp/server/data");
-    for part in ["cell", "custom", "map", "player", "recordstore", "world"] {
-        assert!(data.join(part).is_dir(), "{part}");
+    let names = |folder: PathBuf| {
+        let entries = std::fs::read_dir(folder).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<_> = names.collect();
+        names.sort();
+        names
+    };
+    let parts = ["cell", "custom", "map", "player", "recordstore", "world"];
+    let mut expected = [&["banlist.json", "requiredDataFiles.json"], &parts[..]].concat();
+    expected.sort();
+    assert_eq!(names(data.clone()), expected);
+    for part in parts {
+        let mut there = names(data.join(part));
+        // Which the game of these tests has written since.
+        there.retain(|name| part != "world" || !["servers", "starts"].contains(&name.as_str()));
+        assert_eq!(there, [""; 0], "{part}");
     }
-    assert!(data.join("banlist.json").is_file());
+    let its_bans = std::fs::read_to_string(data.join("banlist.json")).unwrap();
+    assert_eq!(its_bans, bans);
     assert!(friday
         .join("tes3mp/server/scripts/custom/own.lua")
         .is_file());
@@ -349,6 +373,12 @@ async fn what_cannot_be_made_is_refused_and_leaves_nothing() {
     refused(409, "leads nowhere").await;
     assert_eq!(daemon.logged(&format!("{}", link.display())), 1);
     std::fs::remove_file(&link).unwrap();
+    // Nobody would notice that a new server has no bans.
+    let bans = instance.join("tes3mp/server/data/banlist.json");
+    let _ = std::fs::remove_file(&bans);
+    symlink(load_order, &bans).unwrap();
+    refused(409, "cannot read the ban list").await;
+    std::fs::remove_file(&bans).unwrap();
     // It has no blocks on the disk, and nobody hashes it.
     let huge = instance.join("data/Unlisted/huge.bsa");
     write(&instance, "data/Unlisted/huge.bsa", "");
@@ -361,6 +391,10 @@ async fn what_cannot_be_made_is_refused_and_leaves_nothing() {
     assert_eq!(daemon.get("/friday", "friday").await, (404, String::new()));
     let (code, said) = daemon.send(&ada, "POST", SERVERS, &new()).await;
     assert_eq!(code, 201, "{said}");
+    // TES3MP does not start without a list, and the other server had none.
+    let bans = daemon.root.join("friday/tes3mp/server/data/banlist.json");
+    let bans: Value = serde_json::from_slice(&std::fs::read(bans).unwrap()).unwrap();
+    assert_eq!(bans, json!({"playerNames": [], "ipAddresses": []}));
     // And now that it is there, its name is taken in any spelling.
     let (code, _) = daemon.send(&ada, "POST", SERVERS, &new()).await;
     assert_eq!(code, 409);
