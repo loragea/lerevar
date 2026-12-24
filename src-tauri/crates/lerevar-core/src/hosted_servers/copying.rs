@@ -469,8 +469,10 @@ mod tests {
         set("closed/server.cfg", 0o440);
         set("closed/server", 0o555);
         set("closed", 0o500);
-        let new = folder.copied(false).unwrap();
+        let new = folder.copied(false);
+        // Or the folder could not be removed.
         set("closed", 0o700);
+        let new = new.unwrap();
         assert_eq!(mode(new.join("closed")), 0o700);
         assert_eq!(mode(new.join("closed/server.cfg")), 0o640);
         assert_eq!(mode(new.join("closed/server")), 0o755);
