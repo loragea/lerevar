@@ -10,6 +10,12 @@ import { Link } from "wouter";
 
 const NOTE = "font-serif text-sm leading-relaxed text-foreground/75";
 
+/** What an error is about. In another state nobody has tried anything. */
+const FAILED: Partial<Record<AdminServerState, string>> = {
+  running: "The game's last start failed",
+  failed: "The host could not start it",
+};
+
 /** What is going on, or what the co-admin can do about it. */
 const STATE_NOTES: Partial<Record<AdminServerState, string>> = {
   making:
@@ -76,10 +82,9 @@ export function ServerRow({
       {STATE_NOTES[state] ? <p className={NOTE}>{STATE_NOTES[state]}</p> : null}
       {error || state === "failed" ? (
         <p className={`${NOTE} break-words`}>
-          {state === "running"
-            ? "The game's last start failed"
-            : "The host could not start it"}
-          {error ? `: ${error}` : "."}
+          {FAILED[state]
+            ? `${FAILED[state]}${error ? `: ${error}` : "."}`
+            : error}
         </p>
       ) : null}
       {state === "removed" ? <Removed server={server} /> : null}
