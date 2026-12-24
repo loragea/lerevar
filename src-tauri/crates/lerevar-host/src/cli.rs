@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 /// Headless Lerevar host: activates sync hosting for one owned instance and
-/// (unless `--sync-only`) launches its TES3MP dedicated server. Foreground
-/// process — run it under systemd for service-ification. See
+/// (unless `--sync-only`) launches its TES3MP dedicated server, and does the
+/// same for each server listed in servers.json. Foreground process — run it
+/// under systemd for service-ification. See
 /// `docs/headless-hosting.md` for the full operator guide.
 #[derive(Parser, Debug)]
 #[command(name = "lerevar-host", version, about, long_about = None)]
