@@ -494,7 +494,8 @@ by the host itself. The name is also the folder, in the config's `rootPath`. Cho
 it well: players have it in their address.
 
 **1. Make the folder.** It is laid out like [the first](#1-a-service-user-and-a-home-for-the-instances),
-and nothing in it may be shared with another server or be a link to its files:
+and nothing in it may be shared with another server or be a link to its files. A link
+to another disk is fine, if no other server uses what it leads to:
 
 ```sh
 sudo -u lerevar mkdir -p /srv/lerevar/friday/tes3mp /srv/lerevar/friday/data

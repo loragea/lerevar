@@ -221,7 +221,10 @@ fn own_folders(root: &Path, data_dir: &Path) -> Vec<PathBuf> {
     let real = |path: &Path| path.canonicalize().ok();
     let root = real(root).unwrap_or_else(|| root.to_path_buf());
     let tes3mp = instance_tes3mp_dir(&root);
-    let home = server_home(&tes3mp);
+    // The world and the scripts, either of which may be on another disk.
+    let home = server_home(&tes3mp).into_iter();
+    let home = home.flat_map(|home| [home.join("data"), home.join("scripts"), home]);
+    let home: Vec<_> = home.collect();
     [tes3mp, root.join("profile"), data_dir.to_path_buf()]
         .into_iter()
         .chain(home)
@@ -465,11 +468,40 @@ mod tests {
         );
         std::fs::write(folder.0.join("world/tes3mp/tes3mp-server-default.cfg"), cfg).unwrap();
 
+        // Copies of a first server with links to another disk.
+        let with_home = |server: &str, port: u16| {
+            folder.server(server, port);
+            let tes3mp = folder.0.join(server).join("tes3mp");
+            std::fs::create_dir_all(tes3mp.join("server")).unwrap();
+            let cfg = format!("[General]\nport = {port}\n[Plugins]\nhome = ./server\n");
+            std::fs::write(tes3mp.join("tes3mp-server-default.cfg"), cfg).unwrap();
+        };
+        let link = |server: &str, own: &str, to: &str| {
+            let disk = folder.0.join("disk").join(to);
+            std::fs::create_dir_all(&disk).unwrap();
+            symlink(disk, folder.0.join(server).join(own)).unwrap();
+        };
+        with_home("first", 25565);
+        for (server, own) in [
+            ("saves", "tes3mp/server/data"),
+            ("scripts", "tes3mp/server/scripts"),
+            ("profile", "profile"),
+        ] {
+            with_home(server, 5);
+            link("first", own, server);
+            link(server, own, server);
+        }
+        with_home("friday", 3);
+        link("friday", "tes3mp/server/data", "friday");
+
         let entries = [
             ("first", "1"),
             ("whole", "2"),
             ("mods", "3"),
             ("world", "4"),
+            ("saves", "5"),
+            ("scripts", "6"),
+            ("profile", "7"),
         ];
         for (fate, (name, _)) in folder.fates(&entries).iter().zip(entries) {
             assert!(refused(fate, "with the first server"), "{name}: {fate:?}");
