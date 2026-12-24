@@ -171,6 +171,9 @@ async fn a_server_that_cannot_be_hosted_holds_up_nobody() {
 
     let mut daemon = Daemon::hosting(root);
     daemon.ready("/friday", "friday").await;
+    until("all before friday is logged", || {
+        daemon.logged("[friday] Sync hosting active") == 1
+    });
     for (name, why) in [
         ("low", "same game port as the first server"),
         ("bare", "no load order"),
@@ -243,16 +246,20 @@ async fn an_unreadable_list_costs_only_the_servers_in_it() {
     assert_eq!(kept.unwrap(), list);
 }
 
-/// Reading `friday`'s load order takes for ever here, as hashing its mods may take
-/// many minutes.
+/// Whoever reads the load order of `name` from now on waits for somebody to write
+/// one, as for a disk that does not answer.
+fn never_answers(root: &Path, name: &str) {
+    let load_order = load_order_path(&root.join(name).join("data"));
+    std::fs::remove_file(&load_order).unwrap();
+    let made = Command::new("mkfifo").arg(&load_order).status().unwrap();
+    assert!(made.success());
+}
+
 #[tokio::test]
 async fn a_server_that_is_being_made_ready_is_not_waited_for() {
     let root = instance("slow", free_udp_port(), true);
     server(&root, "friday", free_udp_port());
-    let load_order = load_order_path(&root.join("friday/data"));
-    std::fs::remove_file(&load_order).unwrap();
-    let made = Command::new("mkfifo").arg(&load_order).status().unwrap();
-    assert!(made.success());
+    never_answers(&root, "friday");
     write_list(&root, json!([entry("friday")]));
 
     let mut daemon = Daemon::hosting(root);
@@ -268,6 +275,83 @@ async fn a_server_that_is_being_made_ready_is_not_waited_for() {
     assert_eq!(daemon.terminate(), Some(0));
     daemon.wait_until_no_game_server_is_left();
     assert!(daemon.pids_of("friday", "starts").is_empty());
+}
+
+/// So nobody looks at a folder before its turn, and least of all before the first
+/// server is served.
+#[tokio::test]
+async fn the_servers_are_made_ready_in_the_order_of_the_list() {
+    let root = instance("order", free_udp_port(), true);
+    for name in ["early", "friday"] {
+        server(&root, name, free_udp_port());
+    }
+    never_answers(&root, "friday");
+    // There is no folder for the last one.
+    let names = ["early", "friday", "missing"];
+    write_list(&root, names.map(entry).to_vec().into());
+
+    let mut daemon = Daemon::hosting(root);
+    daemon.ready("/", "swordfish").await;
+    daemon.ready("/early", "early").await;
+    let turn = |name: &str| format!("[{name}] Making this server ready");
+    until("it is friday's turn", || {
+        daemon.logged(&turn("friday")) == 1
+    });
+    for name in ["friday", "missing"] {
+        let (status, said) = daemon.get(&format!("/{name}"), name).await;
+        assert_eq!(status, 503, "{name}");
+        assert!(said.contains("is starting"), "{name}: {said}");
+    }
+    assert_eq!(daemon.logged(&turn("missing")), 0);
+
+    // It answers after all: whoever waits gets this, and the next reads a file.
+    let load_order = load_order_path(&daemon.root.join("friday/data"));
+    let waited_for = daemon.root.join("friday/waited-for");
+    std::fs::hard_link(&load_order, &waited_for).unwrap();
+    let order = std::fs::read(load_order_path(&daemon.root.join("early/data"))).unwrap();
+    let next = daemon.root.join("friday/next");
+    std::fs::write(&next, &order).unwrap();
+    std::fs::rename(next, load_order).unwrap();
+    // For ever if nobody waits, which is as good.
+    std::thread::spawn(move || std::fs::write(waited_for, order));
+    daemon.ready("/friday", "friday").await;
+    let lost = |reply: &(u16, String)| reply.1.contains(LOST);
+    daemon.get_until("/missing", "missing", lost).await;
+    assert_eq!(daemon.terminate(), Some(0));
+}
+
+/// A unit runs the check before the daemon, so one that waits for ever keeps the
+/// first server down as well.
+#[test]
+fn a_check_does_not_wait_for_a_folder_that_never_answers() {
+    let root = instance("silent", free_udp_port(), true);
+    for name in ["friday", "sunday"] {
+        server(&root, name, free_udp_port());
+    }
+    never_answers(&root, "friday");
+    write_list(&root, json!([entry("friday"), entry("sunday")]));
+    let mut check = command(&root, free_tcp_port());
+    let mut check = check
+        .arg("--check")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut status = None;
+    let begun = Instant::now();
+    while status.is_none() && begun.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(20));
+        status = check.try_wait().unwrap();
+    }
+    let _ = check.kill();
+    let said = check.wait_with_output().unwrap().stdout;
+    let said = String::from_utf8(said).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(status.is_some_and(|status| status.success()), "{said}");
+    for name in ["friday", "sunday"] {
+        let line = format!("    /{name:<12} NOT LOOKED AT");
+        assert!(said.contains(&line), "{said}");
+    }
 }
 
 #[tokio::test]

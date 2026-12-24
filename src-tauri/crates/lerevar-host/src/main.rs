@@ -29,7 +29,7 @@ use lerevar_core::sync_host::{
 };
 
 use cli::{Cli, Command};
-use servers::{first_server, host_others, Others, Running, Wishes};
+use servers::{host_others, Others, Running, Wishes};
 use sink::LogEventSink;
 
 #[tokio::main]
@@ -192,10 +192,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
 
     log::info!("LEREVAR SERVER: starting on port {sync_port}");
     let listener = bind_sync_port(sync_port).await?;
-    let others = Others::of(
-        &resolved,
-        &first_server(&instance_id, &instance_root, &data_dir),
-    );
+    let others = Others::read(&resolved, &instance_id);
     others.log_faults();
     let registry = Arc::new(others.registry(server_ctx.clone()));
     let mut web_server = tokio::spawn(transport.serve(listener, registry.router()));
@@ -209,8 +206,8 @@ async fn run(cli: Cli) -> Result<i32, String> {
         sync_only: cli.sync_only,
         rebuild_manifest: !cli.no_manifest_rebuild,
         first_hint: runtime_hint,
-        first_tes3mp: instance_tes3mp_dir(&instance_root),
-        admins_file: admins_file_path(&data_dir),
+        first_root: instance_root,
+        first_data_dir: data_dir,
     };
     let more = tokio::spawn(host_others(
         others,

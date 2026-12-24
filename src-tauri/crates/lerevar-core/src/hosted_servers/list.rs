@@ -73,15 +73,6 @@ pub fn read_server_list(path: &Path) -> Result<Option<Vec<ServerRecord>>, String
     Ok(Some(list.servers))
 }
 
-/// The first server, as far as the others must keep out of its way.
-pub struct FirstServer<'a> {
-    pub id: &'a str,
-    pub root: &'a Path,
-    pub data_dir: &'a Path,
-    /// `None` when its cfg does not say.
-    pub game_port: Option<u16>,
-}
-
 /// An entry of the list and what is to become of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedServer {
@@ -92,17 +83,18 @@ pub struct ListedServer {
     pub fate: Fate,
 }
 
+/// What an entry says of its server, before anybody has looked at the folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fate {
-    Host {
-        game_port: u16,
-    },
+    /// Unless [`Taken::take`] finds something against it.
+    ToHost,
     /// Its address answers as if it had never been.
     Removed,
     /// Its address says that it could not be started, and this is why.
     Refused(String),
-    /// As `Refused`, but an earlier entry has the address.
-    NameTaken(String),
+    /// An earlier entry has the name, and with it the address. This one counts for
+    /// nothing.
+    NameTaken,
 }
 
 impl ListedServer {
@@ -111,62 +103,40 @@ impl ListedServer {
     }
 }
 
-/// Which of `records` can be hosted beside `first` and beside each other. Of two
-/// that want the same thing the earlier has it.
+/// What becomes of each of `records`, as far as the list alone says. Of two that
+/// want the same name or id the earlier has it.
 ///
-/// Reads the game ports from the servers' cfgs.
-pub fn look_through(
-    records: Vec<ServerRecord>,
-    root_path: &Path,
-    first: &FirstServer,
-) -> Vec<ListedServer> {
-    let the_first = || "the first server".to_string();
+/// Reads nothing from the disk, so that a server whose folder does not answer
+/// holds up nobody.
+pub fn sort_out(records: Vec<ServerRecord>, root_path: &Path, first_id: &str) -> Vec<ListedServer> {
     let mut names = HashSet::new();
-    let mut ids = HashMap::from([(first.id.to_string(), the_first())]);
-    let mut ports: HashMap<u16, String> = HashMap::new();
-    ports.extend(first.game_port.map(|port| (port, the_first())));
-    let mut folders = vec![(own_folders(first.root, first.data_dir), the_first())];
-
-    let mut listed = Vec::new();
-    for record in records {
-        let ServerRecord { name, id, .. } = &record;
-        let root = root_path.join(name);
-        let same_id = ids.get(id).cloned();
-        ids.entry(id.clone()).or_insert(format!("\"{name}\""));
-
-        let fate = if !names.insert(name.clone()) {
-            Fate::NameTaken("an earlier entry of the list has the same name".to_string())
-        } else if record.removed_at.is_some() {
-            Fate::Removed
+    let mut ids = HashMap::from([(first_id.to_string(), THE_FIRST.to_string())]);
+    let sorted = records.into_iter().map(|record| {
+        let same_id = ids.get(&record.id).cloned();
+        ids.entry(record.id.clone())
+            .or_insert(format!("\"{}\"", record.name));
+        let fate = if names.insert(record.name.clone()) {
+            fate_of(&record, same_id).unwrap_or_else(Fate::Refused)
         } else {
-            let own = own_folders(&root, &root.join("data"));
-            let port = may_be_hosted(&record, &root, &own, same_id, &ports, &folders);
-            if let Ok(port) = &port {
-                ports.insert(*port, format!("\"{name}\""));
-                folders.push((own, format!("\"{name}\"")));
-            }
-            port.map_or_else(Fate::Refused, |game_port| Fate::Host { game_port })
+            Fate::NameTaken
         };
-        listed.push(ListedServer {
+        ListedServer {
+            root: root_path.join(&record.name),
             name: record.name,
             id: record.id,
             display_name: record.display_name,
-            root,
             fate,
-        });
-    }
-    listed
+        }
+    });
+    sorted.collect()
 }
 
-/// The game port of a server that can be hosted.
-fn may_be_hosted(
-    record: &ServerRecord,
-    root: &Path,
-    own: &[PathBuf],
-    same_id: Option<String>,
-    ports: &HashMap<u16, String>,
-    folders: &[(Vec<PathBuf>, String)],
-) -> Result<u16, String> {
+const THE_FIRST: &str = "the first server";
+
+fn fate_of(record: &ServerRecord, same_id: Option<String>) -> Result<Fate, String> {
+    if record.removed_at.is_some() {
+        return Ok(Fate::Removed);
+    }
     check_server_name(&record.name)?;
     if record.id.trim().is_empty() {
         return Err("Its entry has an empty id.".to_string());
@@ -174,29 +144,60 @@ fn may_be_hosted(
     if let Some(other) = same_id {
         return Err(format!("It has the same id as {other}."));
     }
-    if !root.is_dir() {
-        return Err(format!("There is no folder {}.", root.display()));
+    Ok(Fate::ToHost)
+}
+
+/// The game ports and folders that servers of this host have for themselves.
+pub struct Taken {
+    ports: HashMap<u16, String>,
+    folders: Vec<(Vec<PathBuf>, String)>,
+}
+
+impl Taken {
+    /// By the first server. Its port is the one that its next start reads,
+    /// whatever an older manifest says.
+    pub fn by_the_first(root: &Path, data_dir: &Path) -> Self {
+        let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(root));
+        let port = settings.ok().map(|settings| settings.port);
+        let the_first = || THE_FIRST.to_string();
+        Self {
+            ports: port.map(|port| (port, the_first())).into_iter().collect(),
+            folders: vec![(own_folders(root, data_dir), the_first())],
+        }
     }
-    // A link would have two servers write the same world or the same mods.
-    let shared = folders.iter().find(|(theirs, _)| {
-        let mut pairs = own.iter().flat_map(|a| theirs.iter().map(move |b| (a, b)));
-        pairs.any(|(a, b)| a.starts_with(b) || b.starts_with(a))
-    });
-    if let Some((_, other)) = shared {
-        return Err(format!(
-            "It shares a folder with {other}. Everything in {} has to be its own, and so has the \
-             `home` in its tes3mp-server-default.cfg.",
-            root.display()
-        ));
+
+    /// Looks at the folder of `server` and gives it its game port, if both are no
+    /// other server's. Of two that want the same the one that asks first has it.
+    pub fn take(&mut self, server: &ListedServer) -> Result<u16, String> {
+        let root = &server.root;
+        if !root.is_dir() {
+            return Err(format!("There is no folder {}.", root.display()));
+        }
+        // A link would have two servers write the same world or the same mods.
+        let own = own_folders(root, &server.data_dir());
+        let shared = self.folders.iter().find(|(theirs, _)| {
+            let mut pairs = own.iter().flat_map(|a| theirs.iter().map(move |b| (a, b)));
+            pairs.any(|(a, b)| a.starts_with(b) || b.starts_with(a))
+        });
+        if let Some((_, other)) = shared {
+            return Err(format!(
+                "It shares a folder with {other}. Everything in {} has to be its own, and so has \
+                 the `home` in its tes3mp-server-default.cfg.",
+                root.display()
+            ));
+        }
+        let port = read_tes3mp_server_settings(&instance_tes3mp_dir(root))?.port;
+        if let Some(other) = self.ports.get(&port) {
+            return Err(format!(
+                "It has the same game port as {other}, UDP {port}. Give it one of its own in its \
+                 tes3mp-server-default.cfg."
+            ));
+        }
+        let name = format!("\"{}\"", server.name);
+        self.ports.insert(port, name.clone());
+        self.folders.push((own, name));
+        Ok(port)
     }
-    let port = read_tes3mp_server_settings(&instance_tes3mp_dir(root))?.port;
-    if let Some(other) = ports.get(&port) {
-        return Err(format!(
-            "It has the same game port as {other}, UDP {port}. Give it one of its own in its \
-             tes3mp-server-default.cfg."
-        ));
-    }
-    Ok(port)
 }
 
 /// The folders a server writes to, whatever links lead there.
@@ -204,10 +205,10 @@ fn own_folders(root: &Path, data_dir: &Path) -> Vec<PathBuf> {
     let real = |path: &Path| path.canonicalize().ok();
     let root = real(root).unwrap_or_else(|| root.to_path_buf());
     let tes3mp = instance_tes3mp_dir(&root);
-    let world = server_home(&tes3mp);
+    let home = server_home(&tes3mp);
     [tes3mp, root.join("profile"), data_dir.to_path_buf()]
         .into_iter()
-        .chain(world)
+        .chain(home)
         .map(|folder| real(&folder).unwrap_or(folder))
         .collect()
 }
@@ -261,21 +262,21 @@ mod tests {
         }
 
         /// What becomes of entries `(name, id)`.
-        fn fates(&self, entries: &[(&str, &str)]) -> Vec<Fate> {
+        fn fates(&self, entries: &[(&str, &str)]) -> Vec<Result<u16, Fate>> {
             let entries = entries.iter().map(|(name, id)| entry(name, id)).collect();
             self.look(entries)
         }
 
-        fn look(&self, records: Vec<ServerRecord>) -> Vec<Fate> {
+        /// The game port of each that can be hosted, and what becomes of the rest.
+        fn look(&self, records: Vec<ServerRecord>) -> Vec<Result<u16, Fate>> {
             let root = self.0.join("first");
-            let first = FirstServer {
-                id: "first-id",
-                root: &root,
-                data_dir: &root.join("data"),
-                game_port: Some(25565),
+            let mut taken = Taken::by_the_first(&root, &root.join("data"));
+            let sorted = sort_out(records, &self.0, "first-id").into_iter();
+            let look = |server: ListedServer| match server.fate {
+                Fate::ToHost => taken.take(&server).map_err(Fate::Refused),
+                fate => Err(fate),
             };
-            let listed = look_through(records, &self.0, &first);
-            listed.into_iter().map(|server| server.fate).collect()
+            sorted.map(look).collect()
         }
     }
 
@@ -284,8 +285,8 @@ mod tests {
         serde_json::from_value(entry).unwrap()
     }
 
-    fn refused(fate: &Fate, why: &str) -> bool {
-        matches!(fate, Fate::Refused(reason) if reason.contains(why))
+    fn refused(fate: &Result<u16, Fate>, why: &str) -> bool {
+        matches!(fate, Err(Fate::Refused(reason)) if reason.contains(why))
     }
 
     #[test]
@@ -325,12 +326,12 @@ mod tests {
             ("low", "5"),
             ("sunday", "6"),
         ]);
-        assert_eq!(fates[0], Fate::Host { game_port: 1 });
-        assert!(matches!(fates[1], Fate::NameTaken(_)));
+        assert_eq!(fates[0], Ok(1));
+        assert_eq!(fates[1], Err(Fate::NameTaken));
         assert!(refused(&fates[2], "same id as \"friday\""), "{fates:?}");
         assert!(refused(&fates[3], "same game port as \"friday\""));
         assert!(refused(&fates[4], "same game port as the first server"));
-        assert!(matches!(fates[5], Fate::NameTaken(_)));
+        assert_eq!(fates[5], Err(Fate::NameTaken));
         assert!(refused(
             &folder.fates(&[("sunday", "first-id")])[0],
             "same id as the first server"
@@ -344,11 +345,11 @@ mod tests {
         folder.server("friday", 1);
         folder.server("sunday", 1);
         let mut removed = entry("friday", "1");
-        removed.removed_at = Some("2026-01-01T00:00:00Z".to_string());
+        removed.removed_at = Some("2026-01-01T00:00:00Z".into());
         let fates = folder.look(vec![removed, entry("sunday", "2"), entry("friday", "3")]);
-        assert_eq!(fates[0], Fate::Removed);
-        assert_eq!(fates[1], Fate::Host { game_port: 1 });
-        assert!(matches!(fates[2], Fate::NameTaken(_)));
+        assert_eq!(fates[0], Err(Fate::Removed));
+        assert_eq!(fates[1], Ok(1));
+        assert_eq!(fates[2], Err(Fate::NameTaken));
     }
 
     #[test]
@@ -412,7 +413,7 @@ mod tests {
             assert!(refused(fate, "with the first server"), "{name}: {fate:?}");
         }
         let fates = folder.fates(&[("friday", "1"), ("again", "2")]);
-        assert_eq!(fates[0], Fate::Host { game_port: 3 });
+        assert_eq!(fates[0], Ok(3));
         assert!(refused(&fates[1], "with \"friday\""), "{fates:?}");
     }
 

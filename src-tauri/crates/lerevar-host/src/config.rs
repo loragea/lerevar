@@ -22,6 +22,7 @@ const SYSTEM_CONFIG_PATH: &str = "/etc/lerevar/config.json";
 /// 3. `/etc/lerevar/config.json`.
 /// Returns the loaded config, the path it came from, and (for `--check`)
 /// every path that was tried.
+#[derive(Clone)]
 pub struct ResolvedConfig {
     pub config: LerevarConfig,
     pub path: PathBuf,

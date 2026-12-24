@@ -1,12 +1,16 @@
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use lerevar_core::data::InstanceConfig;
-use lerevar_core::hosted_servers::{parse_game_ports, Fate, FirstServer, ListedServer};
+use lerevar_core::hosted_servers::{parse_game_ports, Fate, Taken};
 use lerevar_core::instance_data::{
     load_load_order, load_manifest, load_order_path, manifest_path, resolve_load_order,
     resolve_package_data_dir,
 };
-use lerevar_core::instance_setup::{instance_tes3mp_dir, password_to_host_with};
+use lerevar_core::instance_setup::{
+    instance_tes3mp_dir, password_to_host_with, read_tes3mp_server_settings,
+};
 use lerevar_core::process_manager::find_tes3mp_server_exe;
 use lerevar_core::runtime::{
     inspect, load_download_page, normalize_runtime_hint, server_build, RuntimeHint, RuntimeSource,
@@ -14,7 +18,7 @@ use lerevar_core::runtime::{
 
 use crate::config::ResolvedConfig;
 use crate::manifest::missing_game_files_warning;
-use crate::servers::{first_server, look_over, Others};
+use crate::servers::{look_over, Others, REPEATED};
 use crate::tls::TlsSettings;
 
 /// Resolves everything a run would need (paths, exe, mod list, manifest) and
@@ -183,8 +187,7 @@ pub fn run_check(
     }
 
     let ports_ok = check_game_ports(resolved.config.game_ports.as_deref());
-    let first = first_server(&instance.id, instance_root, &data_dir);
-    print_servers(resolved, &first, sync_only);
+    print_servers(resolved, &instance.id, instance_root, &data_dir, sync_only);
 
     let ok = root_ok && data_ok && has_load_order && tls_ok && ports_ok && password.is_ok();
     println!("  result:         {}", if ok { "OK" } else { "FAILED" });
@@ -209,9 +212,20 @@ fn check_game_ports(game_ports: Option<&str>) -> bool {
     }
 }
 
+/// How long the other servers' folders may take to answer, all together. A unit
+/// runs the check before the daemon, and one of those servers must not keep the
+/// first from running.
+const LOOK_LIMIT: Duration = Duration::from_secs(10);
+
 /// Prints what a run would do with each server of a host that has a list of them.
-fn print_servers(resolved: &ResolvedConfig, first: &FirstServer, sync_only: bool) {
-    let (path, servers) = match Others::of(resolved, first) {
+fn print_servers(
+    resolved: &ResolvedConfig,
+    first_id: &str,
+    first_root: &Path,
+    first_data_dir: &Path,
+    sync_only: bool,
+) {
+    let (path, servers) = match Others::read(resolved, first_id) {
         Others::NoList => return,
         Others::Unreadable(error) => {
             println!("  servers:        UNREADABLE, only the first would run ({error})");
@@ -220,27 +234,60 @@ fn print_servers(resolved: &ResolvedConfig, first: &FirstServer, sync_only: bool
         Others::Listed { path, servers } => (path, servers),
     };
     println!("  servers:        listed in {}", path.display());
-    let port = match first.game_port {
-        Some(port) => format!("game port {port}"),
-        None => "game port not known".to_string(),
+    let port = match read_tes3mp_server_settings(&instance_tes3mp_dir(first_root)) {
+        Ok(settings) => format!("game port {}", settings.port),
+        Err(_) => "game port not known".to_string(),
     };
     println!("    /             the first server, {port}");
+
+    let (tell, told) = mpsc::channel();
+    let to_look_at = servers.iter().filter(|server| server.fate == Fate::ToHost);
+    let to_look_at: Vec<_> = to_look_at.cloned().collect();
+    let (first_root, first_data_dir) = (first_root.to_path_buf(), first_data_dir.to_path_buf());
+    let resolved = resolved.clone();
+    // Left behind if a folder never answers. The check ends the process.
+    std::thread::spawn(move || {
+        let mut taken = Taken::by_the_first(&first_root, &first_data_dir);
+        for server in to_look_at {
+            let state = match look_over(&resolved, &server, &mut taken, sync_only) {
+                Ok((port, _)) => format!("\"{}\", game port {port}", server.display_name),
+                Err(why) => would_not_run(&why),
+            };
+            if tell.send(state).is_err() {
+                return;
+            }
+        }
+    });
+    let deadline = Instant::now() + LOOK_LIMIT;
+    let mut unanswered = false;
     for server in &servers {
-        let state = expected_state(resolved, server, sync_only);
+        let state = match &server.fate {
+            Fate::ToHost => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let state = if unanswered {
+                    None
+                } else {
+                    told.recv_timeout(left).ok()
+                };
+                unanswered = state.is_none();
+                state.unwrap_or_else(|| {
+                    format!(
+                        "NOT LOOKED AT (its folder, or that of a server before it, did not answer \
+                         within {} seconds)",
+                        LOOK_LIMIT.as_secs()
+                    )
+                })
+            }
+            Fate::Refused(why) => would_not_run(why),
+            Fate::Removed => "removed".to_string(),
+            Fate::NameTaken => would_not_run(REPEATED),
+        };
         println!("    /{:<12} {state}", server.name);
     }
 }
 
-fn expected_state(resolved: &ResolvedConfig, server: &ListedServer, sync_only: bool) -> String {
-    let refused = |why: &str| format!("WOULD NOT RUN ({why})");
-    match &server.fate {
-        Fate::Host { game_port } => match look_over(resolved, server, sync_only) {
-            Ok(_) => format!("\"{}\", game port {game_port}", server.display_name),
-            Err(why) => refused(&why),
-        },
-        Fate::Refused(why) | Fate::NameTaken(why) => refused(why),
-        Fate::Removed => "removed".to_string(),
-    }
+fn would_not_run(why: &str) -> String {
+    format!("WOULD NOT RUN ({why})")
 }
 
 /// The password this instance is hosted with. An error says what the owner of a

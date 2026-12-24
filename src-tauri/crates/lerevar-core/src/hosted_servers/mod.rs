@@ -20,8 +20,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 use axum::Router;
 
 pub use list::{
-    look_through, parse_game_ports, read_server_list, server_list_path, Fate, FirstServer,
-    ListedServer, ServerRecord,
+    parse_game_ports, read_server_list, server_list_path, sort_out, Fate, ListedServer,
+    ServerRecord, Taken,
 };
 pub use name::{check_server_name, is_route};
 

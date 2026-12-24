@@ -5,17 +5,20 @@
 //! are made ready here, one after the other while the first is played on, and a
 //! fault of one is its own: its address says that it could not be started, and the
 //! log says why.
+//!
+//! Before the first is served only the list is read. A server's folder may be on a
+//! disk that does not answer, and that holds up those after it and not the first.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use lerevar_core::admin::admins_file_path;
 use lerevar_core::game_server::{keep_running, stop_all_for_good};
 use lerevar_core::hosted_servers::{
-    look_through, read_server_list, server_list_path, Fate, FirstServer, HostedServers,
-    ListedServer,
+    read_server_list, server_list_path, sort_out, Fate, HostedServers, ListedServer, Taken,
 };
 use lerevar_core::instance_data::{load_load_order, load_order_path};
-use lerevar_core::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
+use lerevar_core::instance_setup::instance_tes3mp_dir;
 use lerevar_core::lerevar_server::state::{log_label, ServerContext};
 use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
 use lerevar_core::runtime::{server_build, RuntimeHint};
@@ -29,18 +32,6 @@ use crate::config::ResolvedConfig;
 use crate::manifest;
 use crate::sink::LogEventSink;
 
-/// The first server as [`look_through`] wants it. The port is the one that the
-/// next start reads, whatever an older manifest says.
-pub fn first_server<'a>(id: &'a str, root: &'a Path, data_dir: &'a Path) -> FirstServer<'a> {
-    let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(root));
-    FirstServer {
-        id,
-        root,
-        data_dir,
-        game_port: settings.ok().map(|settings| settings.port),
-    }
-}
-
 /// What this host has beside its first server.
 pub enum Others {
     /// No `servers.json`, as on every host that never had a second server.
@@ -53,7 +44,8 @@ pub enum Others {
 }
 
 impl Others {
-    pub fn of(resolved: &ResolvedConfig, first: &FirstServer) -> Self {
+    /// Reads the list and looks at none of the servers in it.
+    pub fn read(resolved: &ResolvedConfig, first_id: &str) -> Self {
         let root_path = resolved.config.root_path.as_deref();
         let Some(root_path) = root_path.filter(|path| !path.is_empty()).map(Path::new) else {
             return Self::NoList;
@@ -63,7 +55,7 @@ impl Others {
             Ok(None) => Self::NoList,
             Ok(Some(records)) => Self::Listed {
                 path,
-                servers: look_through(records, root_path, first),
+                servers: sort_out(records, root_path, first_id),
             },
             Err(error) => Self::Unreadable(error),
         }
@@ -78,9 +70,11 @@ impl Others {
                  is started again."
             ),
             Self::Listed { servers, .. } => {
-                for server in servers {
-                    if let Fate::Refused(why) | Fate::NameTaken(why) = &server.fate {
-                        log_not_started(&server.name, why);
+                for ListedServer { name, fate, .. } in servers {
+                    match fate {
+                        Fate::Refused(why) => log_not_started(name, why),
+                        Fate::NameTaken => log_not_started(name, REPEATED),
+                        Fate::ToHost | Fate::Removed => {}
                     }
                 }
             }
@@ -98,7 +92,7 @@ impl Others {
         let having_an_address = || {
             servers
                 .iter()
-                .filter(|server| !matches!(server.fate, Fate::Removed | Fate::NameTaken(_)))
+                .filter(|server| !matches!(server.fate, Fate::Removed | Fate::NameTaken))
         };
         let names = having_an_address().map(|server| server.name.clone());
         let registry = HostedServers::with_others(first, names);
@@ -109,17 +103,9 @@ impl Others {
         }
         registry
     }
-
-    fn into_hostable(self) -> Vec<ListedServer> {
-        match self {
-            Self::NoList | Self::Unreadable(_) => Vec::new(),
-            Self::Listed { mut servers, .. } => {
-                servers.retain(|server| matches!(server.fate, Fate::Host { .. }));
-                servers
-            }
-        }
-    }
 }
+
+pub const REPEATED: &str = "an earlier entry of the list has the same name";
 
 fn log_not_started(name: &str, why: &str) {
     log::error!(
@@ -130,12 +116,14 @@ fn log_not_started(name: &str, why: &str) {
 }
 
 /// What hosting another server needs and can be seen without hashing its mods.
-/// Returns its password.
+/// Returns its game port and its password.
 pub fn look_over(
     resolved: &ResolvedConfig,
     server: &ListedServer,
+    taken: &mut Taken,
     sync_only: bool,
-) -> Result<String, String> {
+) -> Result<(u16, String), String> {
+    let game_port = taken.take(server)?;
     let password = server_password(resolved, &server.root)?;
     if !sync_only {
         find_tes3mp_server_exe(&instance_tes3mp_dir(&server.root))?;
@@ -154,19 +142,17 @@ pub fn look_over(
             load_order.display()
         )
     })?;
-    Ok(password)
+    Ok((game_port, password))
 }
 
 /// What the daemon was asked for that holds for every server.
 pub struct Wishes {
     pub sync_only: bool,
     pub rebuild_manifest: bool,
-    /// What the first server's players are told about their TES3MP, and which
-    /// build it runs.
+    /// What the first server's players are told about their TES3MP.
     pub first_hint: Option<RuntimeHint>,
-    pub first_tes3mp: PathBuf,
-    /// The co-admins of the first server are those of the whole host.
-    pub admins_file: PathBuf,
+    pub first_root: PathBuf,
+    pub first_data_dir: PathBuf,
 }
 
 /// The servers that are hosted, and the loop that keeps each game server running.
@@ -260,7 +246,8 @@ impl Running {
 }
 
 /// Makes the listed servers ready, one after the other, since each has the disk
-/// and all processors busy with its mods.
+/// and all processors busy with its mods. The log says which one it is at, so that
+/// an owner sees which one the rest are waiting for.
 pub async fn host_others(
     others: Others,
     registry: Arc<HostedServers>,
@@ -268,11 +255,32 @@ pub async fn host_others(
     resolved: Arc<ResolvedConfig>,
     wishes: Arc<Wishes>,
 ) {
-    for server in others.into_hostable() {
+    let Others::Listed { path, mut servers } = others else {
+        return;
+    };
+    servers.retain(|server| server.fate == Fate::ToHost);
+    if servers.is_empty() {
+        return;
+    }
+    let names: Vec<_> = servers.iter().map(|server| server.name.as_str()).collect();
+    log::info!(
+        "Making the servers in {} ready, one after the other: {}",
+        path.display(),
+        names.join(", ")
+    );
+    let taken = Arc::new(Mutex::new(None));
+    for server in servers {
         let name = server.name.clone();
-        let (resolved, wishes) = (resolved.clone(), wishes.clone());
+        log::info!("{}Making this server ready", log_label(&name));
+        let (resolved, wishes, taken) = (resolved.clone(), wishes.clone(), taken.clone());
         let sync_only = wishes.sync_only;
-        let made = tokio::task::spawn_blocking(move || make_ready(&resolved, &server, &wishes));
+        let made = tokio::task::spawn_blocking(move || {
+            let mut taken = taken.lock().unwrap_or_else(PoisonError::into_inner);
+            let taken = taken.get_or_insert_with(|| {
+                Taken::by_the_first(&wishes.first_root, &wishes.first_data_dir)
+            });
+            make_ready(&resolved, &server, taken, &wishes)
+        });
         match made.await.unwrap_or_else(|error| Err(error.to_string())) {
             Ok((ctx, title)) => {
                 if !running.add(ctx.clone(), sync_only) {
@@ -297,11 +305,12 @@ pub async fn host_others(
 fn make_ready(
     resolved: &ResolvedConfig,
     server: &ListedServer,
+    taken: &mut Taken,
     wishes: &Wishes,
 ) -> Result<(Arc<ServerContext>, String), String> {
     let label = log_label(&server.name);
     let data_dir = server.data_dir();
-    let password = look_over(resolved, server, wishes.sync_only)?;
+    let (_, password) = look_over(resolved, server, taken, wishes.sync_only)?;
     manifest::prepare(
         &server.id,
         &server.display_name,
@@ -313,7 +322,8 @@ fn make_ready(
 
     // What is advertised is where to get the build that the first server runs.
     let build = server_build(&instance_tes3mp_dir(&server.root));
-    let same_build = build.is_some() && build == server_build(&wishes.first_tes3mp);
+    let same_build =
+        build.is_some() && build == server_build(&instance_tes3mp_dir(&wishes.first_root));
     let runtime_hint = wishes.first_hint.clone().filter(|_| same_build);
 
     let sink = Arc::new(LogEventSink { label });
@@ -322,7 +332,8 @@ fn make_ready(
         .with_sink(sink.clone())
         .with_process_manager(Arc::new(ProcessManager::ending_whole_groups()))
         .with_open_servers_allowed(resolved.config.allow_servers_without_password)
-        .with_admins_file(wishes.admins_file.clone())
+        // The co-admins of the first server are those of the whole host.
+        .with_admins_file(admins_file_path(&wishes.first_data_dir))
         .shared();
     activate_hosting(
         &ctx.sync_host,

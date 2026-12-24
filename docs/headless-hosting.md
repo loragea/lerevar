@@ -552,14 +552,17 @@ stays.
     /friday       "Friday evenings", game port 25566
 ```
 
-The first server is up first. The others follow one by one, as their mods are hashed,
-and until then their addresses answer that they are starting.
+The first server is up first. The others follow one by one, in the order of the list,
+as their mods are hashed, and until then their addresses answer that they are starting.
+So a server on a disk that does not answer holds up those after it on the list. The log
+says whose turn it is: `[friday] Making this server ready`. `--check` looks at the other
+servers for 10 seconds at most, and then says which it has not looked at and passes.
 
 **A server that cannot be started** does not keep the rest from running: one without a
-password, a load order or a TES3MP, with the port or the `id` of another, or with a
-name that will not do. Its address says that it could not be started, and the log and
-`--check` say why. Repair it and restart the daemon. If `servers.json` itself cannot be
-read, the first server runs alone. Only a fault of the first server
+password, a TES3MP or a load order that can be read, with the port, the `id` or a
+folder of another, or with a name that will not do. Its address says that it could not
+be started, and the log and `--check` say why. Repair it and restart the daemon. If
+`servers.json` itself cannot be read, the first server runs alone. Only a fault of the first server
 [ends the daemon](#run-it).
 
 In the log, every line of another server begins with its name: `[friday] …`.
