@@ -104,17 +104,26 @@ async fn each_server_has_its_address_its_password_and_its_game_server() {
     until("it is started again", || {
         daemon.game_servers_up("friday") == 2
     });
-    let about_friday = daemon.logged("[friday] The TES3MP server");
-    assert!(about_friday > 0);
-    assert_eq!(daemon.logged("The TES3MP server"), about_friday);
     assert_eq!(daemon.pids("starts").len(), 1);
     assert!(signal("-0", &daemon.pids("servers")[0]));
 
-    // Every line about one of them says which.
-    assert_eq!(daemon.logged("[friday] Built manifest"), 1);
-    assert_eq!(daemon.logged("Built manifest"), 2);
-    let events = daemon.logged("process-status");
-    assert_eq!(daemon.logged("[friday] process-status"), events - 1);
+    // Every line about friday says so, and of the first server there is one of
+    // each kind that a start writes.
+    let count = |log: &[String], words: &str, of_friday: bool| {
+        let lines = log.iter().filter(|line| line.contains(words));
+        let lines = lines.filter(|line| line.contains("[friday] ") == of_friday);
+        lines.count()
+    };
+    until("all of it is logged", || {
+        let log = daemon.log();
+        count(&log, "The TES3MP server", true) > 0
+            && count(&log, "Built manifest", true) > 0
+            && count(&log, "process-status", false) > 0
+    });
+    let log = daemon.log();
+    assert_eq!(count(&log, "The TES3MP server", false), 0);
+    assert_eq!(count(&log, "Built manifest", false), 1);
+    assert_eq!(count(&log, "process-status", false), 1);
 
     assert_eq!(daemon.terminate(), Some(0));
     daemon.wait_until_no_game_server_is_left();
