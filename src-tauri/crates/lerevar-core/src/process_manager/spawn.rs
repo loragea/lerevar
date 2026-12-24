@@ -133,6 +133,20 @@ fn missing_library_diagnosis(tes3mp_dir: &Path) -> Option<String> {
     health.is_failed().then(|| health.summary())
 }
 
+/// A TES3MP server writes down the password that a refused player gave. After a change
+/// that is the server's old one, or the new one of somebody who is early.
+fn without_a_password(line: String) -> String {
+    const BEFORE: &str = "Wrong server password ";
+    const AFTER: &str = " used by client at ";
+    let Some(from) = line.find(BEFORE).map(|at| at + BEFORE.len()) else {
+        return line;
+    };
+    match line.rfind(AFTER).filter(|to| *to >= from) {
+        Some(to) => format!("{}(not shown){}", &line[..from], &line[to..]),
+        None => format!("{}(not shown)", &line[..from]),
+    }
+}
+
 fn pipe_process_output(
     sink: Arc<dyn EventSink>,
     instance_id: String,
@@ -151,7 +165,7 @@ fn pipe_process_output(
         {
             let text = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
             let text = text.strip_suffix(b"\r").unwrap_or(text);
-            let line = String::from_utf8_lossy(text).into_owned();
+            let line = without_a_password(String::from_utf8_lossy(text).into_owned());
             bytes.clear();
             emit_event(
                 &*sink,
@@ -507,5 +521,38 @@ mod tests {
 
         let found = find_executable(&dir, SERVER_EXE_NAMES, 5).unwrap();
         assert_eq!(found, nested.join("tes3mp-server.x86_64"));
+    }
+
+    #[test]
+    fn the_password_of_a_refused_player_is_not_passed_on() {
+        let output = "Wrong server password s3cret used by client at 10.0.0.1 used by client at \
+                      10.0.0.2\nWrong server password s3cret\nada: the password is s3cret\n";
+        let sink = Arc::new(crate::reporter::CollectingEventSink::default());
+        pipe_process_output(
+            sink.clone(),
+            "friday".to_string(),
+            ProcessRole::Server,
+            ProcessStream::Stdout,
+            std::io::Cursor::new(output),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while sink.events().len() < 3 {
+            assert!(std::time::Instant::now() < deadline, "{:?}", sink.events());
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let lines: Vec<_> = sink
+            .events()
+            .into_iter()
+            .map(|(_, e)| e["line"].clone())
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "Wrong server password (not shown) used by client at 10.0.0.2",
+                "Wrong server password (not shown)",
+                // Only TES3MP's own words tell us where one is.
+                "ada: the password is s3cret",
+            ]
+        );
     }
 }

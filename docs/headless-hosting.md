@@ -881,8 +881,9 @@ publicly; and whether a server may be without a password (`allowServersWithoutPa
 It answers `400` to a value that will not do and to a field that it does not know, and `409` to
 a new name for the first server and while another change is made. Then nothing is changed. On a
 server that the desktop app hosts it is `409` too. No answer has the password and nor does the
-log, which says who changed the one of which server. It travels in the request, so use
-[HTTPS](#https).
+log, which says who changed the one of which server. TES3MP's own log file in the server's
+`profile/` is another matter: TES3MP writes there what a refused player gave as the password,
+which after a change is often the old one. The new one travels in the request, so use [HTTPS](#https).
 
 ### Making a server
 
