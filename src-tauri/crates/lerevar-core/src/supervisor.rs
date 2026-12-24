@@ -37,10 +37,11 @@ pub async fn probe_startup_port_conflicts(config: LerevarConfig, sink: Arc<dyn E
 ///
 /// `app` is served as it is given, so what it holds outlives a change of port.
 ///
-/// `transport` decides what the bound listener speaks. The desktop app passes
-/// [`lerevar_server::PlainHttp`]; `lerevar-host` passes its rustls transport
-/// when the operator configured a certificate. Binding, port-conflict
-/// reporting, and the restart logic below are the same either way.
+/// `transport` decides what the bound listener speaks.
+///
+/// This is the desktop app's, where a port that is taken is told to the user,
+/// who can free it and try again. `lerevar-host` binds its port itself and ends
+/// when it cannot have it.
 pub async fn run_server_supervisor(
     mut port_rx: watch::Receiver<i32>,
     mut retry_rx: watch::Receiver<u64>,

@@ -18,11 +18,11 @@ use lerevar_core::game_server::{keep_running, stop_for_good};
 use lerevar_core::instance_data::resolve_package_data_dir;
 use lerevar_core::instance_setup::instance_tes3mp_dir;
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{HostedServers, PlainHttp, Transport};
+use lerevar_core::lerevar_server::{try_bind, HostedServers, PlainHttp, Transport};
+use lerevar_core::port_conflict::{find_listening_process, is_addr_in_use_error};
 use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
 use lerevar_core::reporter::EventSink;
 use lerevar_core::runtime::normalize_runtime_hint;
-use lerevar_core::supervisor::run_server_supervisor;
 use lerevar_core::sync_host::{
     activate_hosting, deactivate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
 };
@@ -90,6 +90,10 @@ async fn run(cli: Cli) -> Result<i32, String> {
             .map_err(|error| format!("{error} To host the mods alone, use --sync-only."))?;
     }
 
+    // Looked at before the mods are hashed, which can take minutes: a service
+    // manager starts a daemon that ended like this again every few seconds.
+    drop(bind_sync_port(sync_port).await?);
+
     // Rebuild the manifest before hosting, exactly like the GUI's
     // set_hosting_instance: activating hosting without this served whatever
     // manifest happened to be on disk — and 404s when nothing ever built one,
@@ -134,14 +138,6 @@ async fn run(cli: Cli) -> Result<i32, String> {
 
     let sync_host = new_shared_sync_host();
     let manifest_cache = new_shared_hosting_manifest_cache();
-
-    // The supervisor loop runs until one of these three channels' senders
-    // drops; hold them for the daemon's lifetime even though this first cut
-    // never sends on them again after startup (no runtime port/enable
-    // changes — that's config hot-reload, explicitly deferred).
-    let (_port_tx, port_rx) = tokio::sync::watch::channel(sync_port);
-    let (_retry_tx, retry_rx) = tokio::sync::watch::channel(0u64);
-    let (_enabled_tx, enabled_rx) = tokio::sync::watch::channel(true);
 
     let sink: Arc<dyn EventSink> = Arc::new(LogEventSink);
     let process_manager = Arc::new(ProcessManager::ending_whole_groups());
@@ -188,20 +184,20 @@ async fn run(cli: Cli) -> Result<i32, String> {
     // itself from here on would leave the game server behind.
     let mut shutdown = signal::ShutdownSignal::install()?;
 
-    let supervisor_handle = tokio::spawn(run_server_supervisor(
-        port_rx,
-        retry_rx,
-        enabled_rx,
-        HostedServers::new(server_ctx.clone()).router(),
-        sink.clone(),
-        transport,
-    ));
+    log::info!("LEREVAR SERVER: starting on port {sync_port}");
+    let listener = bind_sync_port(sync_port).await?;
+    let app = HostedServers::new(server_ctx.clone()).router();
+    let mut web_server = tokio::spawn(transport.serve(listener, app));
 
     let exit_code = if cli.sync_only {
         log::info!("--sync-only: not launching the TES3MP dedicated server");
-        shutdown.received().await;
-        log::info!("Shutting down...");
-        0
+        tokio::select! {
+            () = shutdown.received() => {
+                log::info!("Shutting down...");
+                0
+            }
+            ended = &mut web_server => sync_port_closed(ended),
+        }
     } else {
         server_ctx.game_server.mark_supervising();
         let mut game_server = tokio::spawn(keep_running(server_ctx.clone()));
@@ -221,6 +217,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
                 log::error!("Can no longer look after the TES3MP server: {error}");
                 1
             }
+            ended = &mut web_server => sync_port_closed(ended),
         };
 
         let stopping = server_ctx.clone();
@@ -237,7 +234,32 @@ async fn run(cli: Cli) -> Result<i32, String> {
         log::error!("Failed to deactivate hosting: {err}");
     }
 
-    supervisor_handle.abort();
+    web_server.abort();
     log::info!("lerevar-host exiting with code {exit_code}");
     Ok(exit_code)
+}
+
+/// Without its sync port the daemon serves nobody, and a service that goes on
+/// without it looks healthy. So a port that cannot be had ends it.
+async fn bind_sync_port(port: i32) -> Result<tokio::net::TcpListener, String> {
+    try_bind(port).await.map_err(|error| {
+        let holder = u16::try_from(port)
+            .ok()
+            .filter(|_| is_addr_in_use_error(&error))
+            .and_then(|port| find_listening_process(port).ok().flatten())
+            .map(|(pid, name, _)| format!(" It is used by {name} (process {pid})."))
+            .unwrap_or_default();
+        format!("Cannot open the sync port {port}: {error}.{holder}")
+    })
+}
+
+/// The exit code once the sync port is no longer served, which nobody asked for.
+fn sync_port_closed(ended: Result<Result<(), String>, tokio::task::JoinError>) -> i32 {
+    let error = match ended {
+        Ok(Ok(())) => "it ended unasked".to_string(),
+        Ok(Err(error)) => error,
+        Err(error) => error.to_string(),
+    };
+    log::error!("The sync port is no longer served: {error}");
+    1
 }

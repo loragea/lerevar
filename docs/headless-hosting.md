@@ -435,9 +435,11 @@ it — a fast restart, at the price of possibly serving a stale mod list, which
 the daemon warns about when the load order is newer than the manifest.
 
 Exit codes: `0` asked to stop, `1` startup or config failure. A bad config or
-certificate, a missing load order, a server without a password and a TES3MP server
-program that is missing or not executable all end the daemon at its start. A game server that dies or
-does not start does not.
+certificate, a sync port that is taken, a missing load order, a server without a
+password and a TES3MP server program that is missing or not executable all end the
+daemon at its start, with the reason in the log. The example systemd unit then starts it
+again every five seconds, so a port that comes free is enough. A game server that dies or
+does not start does not end it.
 
 ### When the game server goes down
 

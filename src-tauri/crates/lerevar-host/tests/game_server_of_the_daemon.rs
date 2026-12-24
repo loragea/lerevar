@@ -118,7 +118,10 @@ impl Daemon {
     }
 
     fn hosting(root: PathBuf) -> Self {
-        let sync_port = free_tcp_port();
+        Self::on_port(root, free_tcp_port())
+    }
+
+    fn on_port(root: PathBuf, sync_port: u16) -> Self {
         let mut child = command(&root, sync_port).spawn().unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
         let lines = BufReader::new(child.stderr.take().unwrap()).lines();
@@ -253,4 +256,20 @@ fn a_game_server_program_that_may_not_be_run_ends_the_daemon_too() {
     let mut daemon = Daemon::hosting(root);
     assert_eq!(daemon.ended(), Some(1));
     until("the reason is logged", || daemon.logged("chmod +x") == 1);
+}
+
+/// The service manager starts it again until the port is free. A daemon that
+/// went on without it would look healthy and serve nobody.
+#[test]
+fn a_sync_port_that_is_taken_ends_the_daemon_with_the_reason() {
+    let taken = TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let root = instance("sync-port", free_udp_port(), true);
+    let mut daemon = Daemon::on_port(root, port);
+    assert_eq!(daemon.ended(), Some(1));
+    until("the reason is logged", || {
+        daemon.logged(&format!("Cannot open the sync port {port}")) == 1
+    });
+    assert_eq!(daemon.logged("Built manifest"), 0, "it is noticed first");
+    assert!(daemon.pids("starts").is_empty());
 }
