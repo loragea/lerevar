@@ -679,6 +679,8 @@ async fn the_servers_of_a_host_are_stopped_at_the_same_time() {
         "one waited for the other"
     );
     for host in &hosts {
-        assert_eq!((host.starts(), host.servers_alive()), (1, 0));
+        // One that was killed takes a moment to be gone.
+        until("no server is left", || host.servers_alive() == 0).await;
+        assert_eq!(host.starts(), 1);
     }
 }
