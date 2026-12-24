@@ -655,6 +655,31 @@ mod tests {
         assert_eq!(named.written_into(cfg), cfg.replace("A # b", "B"));
     }
 
+    /// A game that starts meanwhile, or a host that is stopped, finds the old one or the
+    /// new one and never the half of it.
+    #[test]
+    fn a_cfg_is_replaced_and_not_overwritten() {
+        let name = format!("lerevar-server-cfg-{}", uuid::Uuid::new_v4());
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, old) = (dir.join("tes3mp-server-default.cfg"), dir.join("old"));
+        let before = "[General]\nport = 1\npassword = a\n";
+        std::fs::write(&path, before).unwrap();
+        std::fs::hard_link(&path, &old).unwrap();
+        let changed = ServerCfg {
+            password: Some("b"),
+            ..ServerCfg::default()
+        };
+        let written = changed.write(&dir);
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        let (now, linked) = (read(&path), read(&old));
+        let files = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(written, Ok(()));
+        assert_eq!(now, before.replace("= a", "= b"));
+        assert_eq!((linked.as_str(), files), (before, 2));
+    }
+
     #[test]
     fn settings_shown_in_a_log_have_no_password() {
         let cfg = "[General]\nport = 1\npassword = s3cret\n";
