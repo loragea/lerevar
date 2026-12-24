@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod instance;
 mod manifest;
+mod servers;
 mod signal;
 mod sink;
 mod tls;
@@ -14,8 +15,7 @@ use std::sync::Arc;
 use clap::Parser;
 
 use lerevar_core::admin::admins_file_path;
-use lerevar_core::game_server::{keep_running, stop_for_good};
-use lerevar_core::hosted_servers::HostedServers;
+use lerevar_core::hosted_servers::parse_game_ports;
 use lerevar_core::instance_data::resolve_package_data_dir;
 use lerevar_core::instance_setup::instance_tes3mp_dir;
 use lerevar_core::lerevar_server::state::ServerContext;
@@ -25,10 +25,11 @@ use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
 use lerevar_core::reporter::EventSink;
 use lerevar_core::runtime::normalize_runtime_hint;
 use lerevar_core::sync_host::{
-    activate_hosting, deactivate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
+    activate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
 };
 
 use cli::{Cli, Command};
+use servers::{first_server, host_others, Others, Running, Wishes};
 use sink::LogEventSink;
 
 #[tokio::main]
@@ -77,10 +78,13 @@ async fn run(cli: Cli) -> Result<i32, String> {
     }
 
     if cli.check {
-        let ok = check::run_check(&resolved, instance, sync_port, tls.as_ref());
+        let ok = check::run_check(&resolved, instance, sync_port, tls.as_ref(), cli.sync_only);
         return Ok(if ok { 0 } else { 1 });
     }
 
+    if let Some(ports) = &resolved.config.game_ports {
+        parse_game_ports(ports)?;
+    }
     let sync_password = check::server_password(&resolved, &instance_root)?;
 
     // A game server that does not start is tried again, but a program that is
@@ -105,6 +109,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         &instance_root,
         &data_dir,
         !cli.no_manifest_rebuild,
+        "",
     )?;
 
     // Clients dial the game port the manifest carries (read from the
@@ -140,7 +145,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
     let sync_host = new_shared_sync_host();
     let manifest_cache = new_shared_hosting_manifest_cache();
 
-    let sink: Arc<dyn EventSink> = Arc::new(LogEventSink);
+    let sink: Arc<dyn EventSink> = Arc::new(LogEventSink::default());
     let process_manager = Arc::new(ProcessManager::ending_whole_groups());
 
     // The HTTP server's `/admin` routes need both: the sink so every
@@ -172,7 +177,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         data_dir.clone(),
         instance_root.clone(),
         sync_password,
-        runtime_hint,
+        runtime_hint.clone(),
         sink.clone(),
     )?;
     log::info!(
@@ -187,54 +192,48 @@ async fn run(cli: Cli) -> Result<i32, String> {
 
     log::info!("LEREVAR SERVER: starting on port {sync_port}");
     let listener = bind_sync_port(sync_port).await?;
-    let app = Arc::new(HostedServers::new(server_ctx.clone())).router();
-    let mut web_server = tokio::spawn(transport.serve(listener, app));
+    let others = Others::of(
+        &resolved,
+        &first_server(&instance_id, &instance_root, &data_dir),
+    );
+    others.log_faults();
+    let registry = Arc::new(others.registry(server_ctx.clone()));
+    let mut web_server = tokio::spawn(transport.serve(listener, registry.router()));
 
-    let exit_code = if cli.sync_only {
+    if cli.sync_only {
         log::info!("--sync-only: not launching the TES3MP dedicated server");
-        tokio::select! {
-            () = shutdown.received() => {
-                log::info!("Shutting down...");
-                0
-            }
-            ended = &mut web_server => sync_port_closed(ended),
-        }
-    } else {
-        server_ctx.game_server.mark_supervising();
-        let mut game_server = tokio::spawn(keep_running(server_ctx.clone()));
-        let exit_code = tokio::select! {
-            () = shutdown.received() => {
-                log::info!("Shutting down...");
-                0
-            }
-            // Only for a fault of the daemon itself, never for a game server
-            // that dies or does not start.
-            ended = &mut game_server => {
-                let error = match ended {
-                    Ok(Ok(())) => "it ended unasked".to_string(),
-                    Ok(Err(error)) => error,
-                    Err(error) => error.to_string(),
-                };
-                log::error!("Can no longer look after the TES3MP server: {error}");
-                1
-            }
-            ended = &mut web_server => sync_port_closed(ended),
-        };
-
-        let stopping = server_ctx.clone();
-        match tokio::task::spawn_blocking(move || stop_for_good(&stopping)).await {
-            Ok(Ok(true)) => log::info!("TES3MP dedicated server stopped"),
-            Ok(Ok(false)) => log::info!("TES3MP dedicated server was not running at shutdown"),
-            Ok(Err(err)) => log::error!("Failed to stop TES3MP dedicated server: {err}"),
-            Err(err) => log::error!("Failed to stop TES3MP dedicated server: {err}"),
-        }
-        exit_code
-    };
-
-    if let Err(err) = deactivate_hosting(&sync_host, &manifest_cache, sink.clone()) {
-        log::error!("Failed to deactivate hosting: {err}");
     }
+    let (running, mut faults) = Running::new();
+    running.add(server_ctx, cli.sync_only);
+    let wishes = Wishes {
+        sync_only: cli.sync_only,
+        rebuild_manifest: !cli.no_manifest_rebuild,
+        first_hint: runtime_hint,
+        first_tes3mp: instance_tes3mp_dir(&instance_root),
+        admins_file: admins_file_path(&data_dir),
+    };
+    let more = tokio::spawn(host_others(
+        others,
+        registry,
+        running.clone(),
+        Arc::new(resolved),
+        Arc::new(wishes),
+    ));
 
+    let exit_code = tokio::select! {
+        () = shutdown.received() => {
+            log::info!("Shutting down...");
+            0
+        }
+        Some(fault) = faults.recv() => {
+            log::error!("{fault}");
+            1
+        }
+        ended = &mut web_server => sync_port_closed(ended),
+    };
+    running.stop().await;
+
+    more.abort();
     web_server.abort();
     log::info!("lerevar-host exiting with code {exit_code}");
     Ok(exit_code)

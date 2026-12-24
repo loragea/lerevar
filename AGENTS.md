@@ -23,7 +23,7 @@ Tauri 2 application, three parts:
     changes, `saved_hosts.rs` for the tokens the app remembers — which never go
     to the web view, a log or an event — and `upload.rs`), the embedded HTTP server (`lerevar_server/`),
     the servers a host runs beside its first one, each below its name in the
-    address (`hosted_servers/`),
+    address (`hosted_servers/`; `list.rs` is the format of `servers.json`),
     process management (`process_manager/`), the loop that starts a headless
     host's dead game server again (`game_server.rs`), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
@@ -52,7 +52,8 @@ Tauri 2 application, three parts:
     `app_update.rs` for self-update, `co_admin.rs` for the co-admin page in
     `src/features/co-admin/`, `TauriEventSink`).
   - `crates/lerevar-host` (`lerevar-host`) — headless daemon: hosts one owned
-    instance (manifest rebuild, sync server, TES3MP dedicated server) with no
+    instance (manifest rebuild, sync server, TES3MP dedicated server), and the
+    servers that `servers.json` lists beside it (`servers.rs`), with no
     GUI, for dedicated Linux servers. Depends on `lerevar-core` plus
     clap/env_logger/tokio and — for native HTTPS on the sync port
     (`--tls-cert`/`--tls-key`) — axum-server/rustls/x509-parser; it must never

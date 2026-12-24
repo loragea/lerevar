@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use lerevar_core::data::InstanceConfig;
+use lerevar_core::hosted_servers::{parse_game_ports, Fate, FirstServer, ListedServer};
 use lerevar_core::instance_data::{
     load_load_order, load_manifest, load_order_path, manifest_path, resolve_load_order,
     resolve_package_data_dir,
@@ -13,6 +14,7 @@ use lerevar_core::runtime::{
 
 use crate::config::ResolvedConfig;
 use crate::manifest::missing_game_files_warning;
+use crate::servers::{first_server, look_over, Others};
 use crate::tls::TlsSettings;
 
 /// Resolves everything a run would need (paths, exe, mod list, manifest) and
@@ -26,6 +28,9 @@ use crate::tls::TlsSettings;
 /// would refuse to guess a mod list, and a client hitting a manifest-less host
 /// gets 404s rather than an empty-but-valid sync.
 ///
+/// So does a `gamePorts` that is no range. A server beside the first never fails
+/// the check: a run hosts the rest without it, and this must not keep it from that.
+///
 /// TLS *does* fail the check when it is configured and unloadable, for the
 /// same reason: a run would exit 1 on it, and `--check` exists to find that
 /// out before the unit starts.
@@ -34,6 +39,7 @@ pub fn run_check(
     instance: &InstanceConfig,
     sync_port: i32,
     tls: Option<&TlsSettings>,
+    sync_only: bool,
 ) -> bool {
     let instance_root = Path::new(&instance.path);
     let data_dir = resolve_package_data_dir(instance);
@@ -176,9 +182,65 @@ pub fn run_check(
         println!("  ERROR: no load order to build a manifest from");
     }
 
-    let ok = root_ok && data_ok && has_load_order && tls_ok && password.is_ok();
+    let ports_ok = check_game_ports(resolved.config.game_ports.as_deref());
+    let first = first_server(&instance.id, instance_root, &data_dir);
+    print_servers(resolved, &first, sync_only);
+
+    let ok = root_ok && data_ok && has_load_order && tls_ok && ports_ok && password.is_ok();
     println!("  result:         {}", if ok { "OK" } else { "FAILED" });
     ok
+}
+
+/// Prints the range of ports for more servers. `true` when it is one, or is not
+/// set.
+fn check_game_ports(game_ports: Option<&str>) -> bool {
+    let Some(game_ports) = game_ports else {
+        return true;
+    };
+    match parse_game_ports(game_ports) {
+        Ok(ports) => {
+            println!("  game ports:     {} to {}", ports.start(), ports.end());
+            true
+        }
+        Err(error) => {
+            println!("  ERROR: {error}");
+            false
+        }
+    }
+}
+
+/// Prints what a run would do with each server of a host that has a list of them.
+fn print_servers(resolved: &ResolvedConfig, first: &FirstServer, sync_only: bool) {
+    let (path, servers) = match Others::of(resolved, first) {
+        Others::NoList => return,
+        Others::Unreadable(error) => {
+            println!("  servers:        UNREADABLE, only the first would run ({error})");
+            return;
+        }
+        Others::Listed { path, servers } => (path, servers),
+    };
+    println!("  servers:        listed in {}", path.display());
+    let port = match first.game_port {
+        Some(port) => format!("game port {port}"),
+        None => "game port not known".to_string(),
+    };
+    println!("    /             the first server, {port}");
+    for server in &servers {
+        let state = expected_state(resolved, server, sync_only);
+        println!("    /{:<12} {state}", server.name);
+    }
+}
+
+fn expected_state(resolved: &ResolvedConfig, server: &ListedServer, sync_only: bool) -> String {
+    let refused = |why: &str| format!("WOULD NOT RUN ({why})");
+    match &server.fate {
+        Fate::Host { game_port } => match look_over(resolved, server, sync_only) {
+            Ok(_) => format!("\"{}\", game port {game_port}", server.display_name),
+            Err(why) => refused(&why),
+        },
+        Fate::Refused(why) | Fate::NameTaken(why) => refused(why),
+        Fate::Removed => "removed".to_string(),
+    }
 }
 
 /// The password this instance is hosted with. An error says what the owner of a
@@ -304,7 +366,7 @@ mod tests {
         write_server_cfg(&dir.0.join("instance"), "");
         let instance = resolved.config.owned_instances.as_ref().unwrap()[0].clone();
 
-        assert!(!run_check(&resolved, &instance, 25567, None));
+        assert!(!run_check(&resolved, &instance, 25567, None, false));
         let error = server_password(&resolved, Path::new(&instance.path)).unwrap_err();
         assert!(
             error.contains(&resolved.path.display().to_string()),
@@ -312,7 +374,7 @@ mod tests {
         );
 
         resolved.config.allow_servers_without_password = true;
-        assert!(run_check(&resolved, &instance, 25567, None));
+        assert!(run_check(&resolved, &instance, 25567, None, false));
     }
 
     #[test]
@@ -337,13 +399,13 @@ mod tests {
         let instance = &resolved.config.owned_instances.as_ref().unwrap()[0];
 
         assert!(
-            run_check(&resolved, instance, 25567, None),
+            run_check(&resolved, instance, 25567, None, false),
             "the fixture must pass without TLS, or the TLS assertions mean nothing"
         );
 
         let (settings, _) = self_signed_pair(&dir.0);
         assert!(
-            run_check(&resolved, instance, 25567, Some(&settings)),
+            run_check(&resolved, instance, 25567, Some(&settings), false),
             "a loadable certificate and key must not fail the check"
         );
 
@@ -352,7 +414,7 @@ mod tests {
             key_path: settings.key_path.clone(),
         };
         assert!(
-            !run_check(&resolved, instance, 25567, Some(&broken)),
+            !run_check(&resolved, instance, 25567, Some(&broken), false),
             "a certificate that cannot be loaded must fail the check"
         );
     }

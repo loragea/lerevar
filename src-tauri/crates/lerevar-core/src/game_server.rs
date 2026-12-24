@@ -384,6 +384,28 @@ pub fn stop_for_good(ctx: &ServerContext) -> Result<bool, String> {
         .stop_blocking(Some(ctx.sink.clone()), &supervised.id, ProcessRole::Server)
 }
 
+/// [`stop_for_good`] for every server of a host, all at the same time, so that the
+/// slowest one alone decides how long the host takes to end. None of them is
+/// started again from the first moment on.
+///
+/// Blocking. The outcomes are in the order of `servers`.
+pub fn stop_all_for_good(servers: &[Arc<ServerContext>]) -> Vec<Result<bool, String>> {
+    for ctx in servers {
+        ctx.game_server.should_run.store(false, Ordering::SeqCst);
+    }
+    std::thread::scope(|scope| {
+        let stopping: Vec<_> = servers
+            .iter()
+            .map(|ctx| scope.spawn(|| stop_for_good(ctx)))
+            .collect();
+        let outcomes = stopping.into_iter().map(|stopped| {
+            let stopped = stopped.join();
+            stopped.unwrap_or_else(|_| Err("Stopping it failed".to_string()))
+        });
+        outcomes.collect()
+    })
+}
+
 /// Everything that starting the daemon does for its game server. `_held` shows
 /// that the caller has the lock.
 fn start(

@@ -113,8 +113,8 @@ You can also **launch the client from the same owned instance** to connect to yo
 ## Headless hosting
 
 A dedicated server usually has no desktop. `lerevar-host` is a small daemon that
-hosts one owned instance without the app: it rebuilds the instance's manifest,
-serves it and the mod files to Lerevar clients, and runs the TES3MP dedicated
+hosts one owned instance, and more servers beside it if you like, without the
+app: it rebuilds the instance's manifest, serves it and the mod files to Lerevar clients, and runs the TES3MP dedicated
 server — the same `lerevar-core` code paths the app uses, the same config file
 and manifest format.
 

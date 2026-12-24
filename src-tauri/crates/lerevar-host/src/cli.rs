@@ -36,7 +36,7 @@ pub struct Cli {
     /// load-order.json before hosting: new package folders are added
     /// (enabled), vanished ones dropped. Run this after dropping mods onto
     /// the host. Combines with --check to preview the result without
-    /// starting anything.
+    /// starting anything. Leaves the servers in servers.json alone.
     #[arg(long)]
     pub scan: bool,
 

@@ -1,0 +1,366 @@
+//! The servers of this daemon: the first, which the config names, and those that
+//! `servers.json` lists beside it.
+//!
+//! The first is made ready in `main`, and its faults end the daemon. The others
+//! are made ready here, one after the other while the first is played on, and a
+//! fault of one is its own: its address says that it could not be started, and the
+//! log says why.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use lerevar_core::game_server::{keep_running, stop_all_for_good};
+use lerevar_core::hosted_servers::{
+    look_through, read_server_list, server_list_path, Fate, FirstServer, HostedServers,
+    ListedServer,
+};
+use lerevar_core::instance_data::load_order_path;
+use lerevar_core::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
+use lerevar_core::lerevar_server::state::{log_label, ServerContext};
+use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
+use lerevar_core::runtime::{server_build, RuntimeHint};
+use lerevar_core::sync_host::{
+    activate_hosting, deactivate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
+};
+use tokio::sync::mpsc;
+
+use crate::check::server_password;
+use crate::config::ResolvedConfig;
+use crate::manifest;
+use crate::sink::LogEventSink;
+
+/// The first server as [`look_through`] wants it. The port is the one that the
+/// next start reads, whatever an older manifest says.
+pub fn first_server<'a>(id: &'a str, root: &'a Path, data_dir: &'a Path) -> FirstServer<'a> {
+    let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(root));
+    FirstServer {
+        id,
+        root,
+        data_dir,
+        game_port: settings.ok().map(|settings| settings.port),
+    }
+}
+
+/// What this host has beside its first server.
+pub enum Others {
+    /// No `servers.json`, as on every host that never had a second server.
+    NoList,
+    Unreadable(String),
+    Listed {
+        path: PathBuf,
+        servers: Vec<ListedServer>,
+    },
+}
+
+impl Others {
+    pub fn of(resolved: &ResolvedConfig, first: &FirstServer) -> Self {
+        let root_path = resolved.config.root_path.as_deref();
+        let Some(root_path) = root_path.filter(|path| !path.is_empty()).map(Path::new) else {
+            return Self::NoList;
+        };
+        let path = server_list_path(root_path);
+        match read_server_list(&path) {
+            Ok(None) => Self::NoList,
+            Ok(Some(records)) => Self::Listed {
+                path,
+                servers: look_through(records, root_path, first),
+            },
+            Err(error) => Self::Unreadable(error),
+        }
+    }
+
+    /// Says in the log what is wrong with the list.
+    pub fn log_faults(&self) {
+        match self {
+            Self::NoList => {}
+            Self::Unreadable(error) => log::error!(
+                "{error}. Only the first server runs, until the file is repaired and the daemon \
+                 is started again."
+            ),
+            Self::Listed { servers, .. } => {
+                for server in servers {
+                    if let Fate::Refused(why) | Fate::NameTaken(why) = &server.fate {
+                        log_not_started(&server.name, why);
+                    }
+                }
+            }
+        }
+    }
+
+    /// What is answered below the address of `first`, before any other server is
+    /// ready.
+    pub fn registry(&self, first: Arc<ServerContext>) -> HostedServers {
+        let servers = match self {
+            Self::NoList => return HostedServers::new(first),
+            Self::Unreadable(_) => return HostedServers::with_unreadable_list(first),
+            Self::Listed { servers, .. } => servers,
+        };
+        let having_an_address = || {
+            servers
+                .iter()
+                .filter(|server| !matches!(server.fate, Fate::Removed | Fate::NameTaken(_)))
+        };
+        let names = having_an_address().map(|server| server.name.clone());
+        let registry = HostedServers::with_others(first, names);
+        for server in having_an_address() {
+            if matches!(server.fate, Fate::Refused(_)) {
+                registry.give_up(&server.name);
+            }
+        }
+        registry
+    }
+
+    fn into_hostable(self) -> Vec<ListedServer> {
+        match self {
+            Self::NoList | Self::Unreadable(_) => Vec::new(),
+            Self::Listed { mut servers, .. } => {
+                servers.retain(|server| matches!(server.fate, Fate::Host { .. }));
+                servers
+            }
+        }
+    }
+}
+
+fn log_not_started(name: &str, why: &str) {
+    log::error!(
+        "{}This server could not be started, and turns its players away until that is repaired and \
+         the daemon is started again: {why}",
+        log_label(name)
+    );
+}
+
+/// What hosting another server needs and can be seen at a glance. Returns its
+/// password.
+pub fn look_over(
+    resolved: &ResolvedConfig,
+    server: &ListedServer,
+    sync_only: bool,
+) -> Result<String, String> {
+    let password = server_password(resolved, &server.root)?;
+    if !sync_only {
+        find_tes3mp_server_exe(&instance_tes3mp_dir(&server.root))?;
+    }
+    let load_order = load_order_path(&server.data_dir());
+    if !load_order.exists() {
+        return Err(format!(
+            "There is no load order at {}. Copy the one of another server, or write \
+             {{\"version\": 1, \"entries\": []}} there and have a co-admin add the mods.",
+            load_order.display()
+        ));
+    }
+    Ok(password)
+}
+
+/// What the daemon was asked for that holds for every server.
+pub struct Wishes {
+    pub sync_only: bool,
+    pub rebuild_manifest: bool,
+    /// What the first server's players are told about their TES3MP, and which
+    /// build it runs.
+    pub first_hint: Option<RuntimeHint>,
+    pub first_tes3mp: PathBuf,
+    /// The co-admins of the first server are those of the whole host.
+    pub admins_file: PathBuf,
+}
+
+/// The servers that are hosted, and the loop that keeps each game server running.
+pub struct Running {
+    state: Mutex<State>,
+    /// Where a loop says why it ended.
+    faults: mpsc::UnboundedSender<String>,
+}
+
+#[derive(Default)]
+struct State {
+    /// From then on no server is added, so that none is left behind.
+    stopping: bool,
+    hosted: Vec<Arc<ServerContext>>,
+}
+
+impl Running {
+    /// And where the faults of the loops arrive. A game server that dies or does
+    /// not start is none.
+    pub fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<String>) {
+        let (faults, arriving) = mpsc::unbounded_channel();
+        let running = Self {
+            state: Mutex::default(),
+            faults,
+        };
+        (Arc::new(running), arriving)
+    }
+
+    /// Takes in a server that players can sync with, and starts its game server
+    /// unless there is to be none. `false` when the daemon is ending.
+    pub fn add(&self, ctx: Arc<ServerContext>, sync_only: bool) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.stopping {
+            return false;
+        }
+        if !sync_only {
+            ctx.game_server.mark_supervising();
+            let watching = tokio::spawn(keep_running(ctx.clone()));
+            let faults = self.faults.clone();
+            let label = ctx.log_label.clone();
+            tokio::spawn(async move {
+                let error = match watching.await {
+                    Ok(Ok(())) => "it ended unasked".to_string(),
+                    Ok(Err(error)) => error,
+                    Err(error) => error.to_string(),
+                };
+                let fault = format!("{label}Can no longer look after the TES3MP server: {error}");
+                // Nobody listens any more once the daemon is ending.
+                let _ = faults.send(fault);
+            });
+        }
+        state.hosted.push(ctx);
+        true
+    }
+
+    /// Stops every game server for good and hosts nothing any more. A server that
+    /// is still being made ready is not started behind this.
+    pub async fn stop(&self) {
+        let hosted = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.stopping = true;
+            state.hosted.clone()
+        };
+        let supervised = hosted.iter().filter(|ctx| ctx.game_server.is_supervising());
+        let supervised: Vec<_> = supervised.cloned().collect();
+        let stopping = supervised.clone();
+        match tokio::task::spawn_blocking(move || stop_all_for_good(&stopping)).await {
+            Ok(outcomes) => {
+                for (ctx, outcome) in supervised.iter().zip(outcomes) {
+                    let label = &ctx.log_label;
+                    match outcome {
+                        Ok(true) => log::info!("{label}TES3MP dedicated server stopped"),
+                        Ok(false) => {
+                            log::info!("{label}TES3MP dedicated server was not running at shutdown")
+                        }
+                        Err(error) => {
+                            log::error!("{label}Failed to stop TES3MP dedicated server: {error}")
+                        }
+                    }
+                }
+            }
+            Err(error) => log::error!("Failed to stop TES3MP dedicated server: {error}"),
+        }
+        for ctx in hosted {
+            let ended = deactivate_hosting(&ctx.sync_host, &ctx.manifest_cache, ctx.sink.clone());
+            if let Err(error) = ended {
+                log::error!("{}Failed to deactivate hosting: {error}", ctx.log_label);
+            }
+        }
+    }
+}
+
+/// Makes the listed servers ready, one after the other, since each has the disk
+/// and all processors busy with its mods.
+pub async fn host_others(
+    others: Others,
+    registry: Arc<HostedServers>,
+    running: Arc<Running>,
+    resolved: Arc<ResolvedConfig>,
+    wishes: Arc<Wishes>,
+) {
+    for server in others.into_hostable() {
+        let name = server.name.clone();
+        let (resolved, wishes) = (resolved.clone(), wishes.clone());
+        let sync_only = wishes.sync_only;
+        let made = tokio::task::spawn_blocking(move || make_ready(&resolved, &server, &wishes));
+        match made.await.unwrap_or_else(|error| Err(error.to_string())) {
+            Ok((ctx, title)) => {
+                if !running.add(ctx.clone(), sync_only) {
+                    return;
+                }
+                registry.host(&name, ctx);
+                log::info!(
+                    "{}Sync hosting active for {title} at /{name}",
+                    log_label(&name)
+                );
+            }
+            Err(error) => {
+                registry.give_up(&name);
+                log_not_started(&name, &error);
+            }
+        }
+    }
+}
+
+/// Everything short of answering for it and starting its game server. Comes with
+/// what the log calls it.
+fn make_ready(
+    resolved: &ResolvedConfig,
+    server: &ListedServer,
+    wishes: &Wishes,
+) -> Result<(Arc<ServerContext>, String), String> {
+    let label = log_label(&server.name);
+    let data_dir = server.data_dir();
+    let password = look_over(resolved, server, wishes.sync_only)?;
+    manifest::prepare(
+        &server.id,
+        &server.display_name,
+        &server.root,
+        &data_dir,
+        wishes.rebuild_manifest,
+        &label,
+    )?;
+
+    // What is advertised is where to get the build that the first server runs.
+    let build = server_build(&instance_tes3mp_dir(&server.root));
+    let same_build = build.is_some() && build == server_build(&wishes.first_tes3mp);
+    let runtime_hint = wishes.first_hint.clone().filter(|_| same_build);
+
+    let sink = Arc::new(LogEventSink { label });
+    let ctx = ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache())
+        .with_name(&server.name)
+        .with_sink(sink.clone())
+        .with_process_manager(Arc::new(ProcessManager::ending_whole_groups()))
+        .with_open_servers_allowed(resolved.config.allow_servers_without_password)
+        .with_admins_file(wishes.admins_file.clone())
+        .shared();
+    activate_hosting(
+        &ctx.sync_host,
+        &ctx.manifest_cache,
+        server.id.clone(),
+        data_dir,
+        server.root.clone(),
+        password,
+        runtime_hint,
+        sink,
+    )?;
+    Ok((ctx, format!("\"{}\" ({})", server.display_name, server.id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(name: &str) -> Arc<ServerContext> {
+        ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache())
+            .with_name(name)
+            .shared()
+    }
+
+    /// Its mods were still being hashed when the daemon was asked to end.
+    #[tokio::test]
+    async fn no_server_is_started_behind_the_stop() {
+        let (running, _faults) = Running::new();
+        assert!(running.add(server("friday"), true));
+        running.stop().await;
+        let late = server("late");
+        assert!(!running.add(late.clone(), false));
+        assert!(!late.game_server.is_supervising());
+    }
+
+    /// Nothing is hosted in this one, so there is nothing to look after.
+    #[tokio::test]
+    async fn a_fault_in_watching_any_server_is_reported() {
+        let (running, mut faults) = Running::new();
+        assert!(running.add(server("friday"), false));
+        let fault = faults.recv().await.unwrap();
+        assert!(
+            fault.starts_with("[friday] Can no longer look after"),
+            "{fault}"
+        );
+    }
+}
