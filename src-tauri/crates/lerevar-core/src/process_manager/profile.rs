@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-use crate::instance_setup::{instance_tes3mp_dir, openmw_runtime_version};
+use crate::instance_setup::{instance_tes3mp_dir, openmw_runtime_version, OpenFolder};
 use crate::openmw_ini_importer::{copy_file, resolve_openmw_global_paths, OpenMwPaths};
 use crate::runtime::TargetPlatform;
 
@@ -166,14 +166,34 @@ pub(super) fn direct_server(command: &mut Command, instance_root: &Path) -> Resu
         return Ok(());
     }
     let dir = profile_dir(instance_root)?;
-    create_dir(&config_dir(&dir))?;
-    create_dir(&data_dir(&dir))?;
+    make_server_folders(&dir)?;
     command
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_DATA_HOME", dir.join("data"))
         // The start script of official TES3MP goes by this one. When it finds a server
         // config of the player's own there, it edits it and copies server scripts beside it.
         .env("HOME", dir);
+    Ok(())
+}
+
+/// Makes the folders that a server gets in its `profile`. It writes in there itself, and
+/// its scripts could have put a link in their place, so none is made behind one. What is
+/// not made here the game makes as it starts, with no other rights than its own.
+fn make_server_folders(profile: &Path) -> Result<(), String> {
+    create_dir(profile)?;
+    for folder in [config_dir(profile), data_dir(profile)] {
+        if folder.is_dir() {
+            continue;
+        }
+        let below = folder.strip_prefix(profile).unwrap_or(&folder);
+        let made = OpenFolder::open(profile).and_then(|profile| {
+            let mut parts = below.iter();
+            parts.try_fold(profile, |folder, part| folder.make_folder(part))
+        });
+        if let Err(error) = made {
+            log::warn!("Did not make {}: {error}", folder.display());
+        }
+    }
     Ok(())
 }
 
@@ -259,6 +279,26 @@ mod tests {
             assert_eq!(reach(version, Windows), elsewhere, "{version:?}");
             assert_eq!(reach(version, MacOs), elsewhere, "{version:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_folder_is_made_for_a_server_where_a_link_in_its_profile_leads() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("lerevar-links-{}", uuid::Uuid::new_v4()));
+        let (profile, elsewhere) = (dir.join("profile"), dir.join("elsewhere"));
+        fs::create_dir_all(&profile).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        symlink(&elsewhere, profile.join("config")).unwrap();
+        let made = make_server_folders(&profile);
+        let own = data_dir(&profile).is_dir();
+        let there = fs::read_dir(&elsewhere).unwrap().count();
+        fs::remove_dir_all(&dir).unwrap();
+        // The game itself may still start.
+        assert_eq!(made, Ok(()));
+        assert!(own);
+        assert_eq!(there, 0);
     }
 
     #[test]
