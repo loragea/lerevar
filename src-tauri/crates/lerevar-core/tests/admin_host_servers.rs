@@ -149,6 +149,21 @@ fn new(name: &str) -> AdminNewServer {
     }
 }
 
+/// The settings of a player who has joined servers, each with its id and address.
+fn joined(servers: &[(&str, String)]) -> LerevarConfig {
+    let instance = |(id, address): &(&str, String)| {
+        serde_json::from_value(json!({
+            "id": id, "name": id, "description": "", "path": "", "dataDir": "",
+            "remoteHost": address, "remoteSyncPort": 25567,
+        }))
+        .unwrap()
+    };
+    LerevarConfig {
+        synced_instances: Some(servers.iter().map(instance).collect()),
+        ..LerevarConfig::default()
+    }
+}
+
 fn client(address: &str) -> AdminClient {
     AdminClient::new(address, 0, TOKEN.to_string())
         .unwrap()
@@ -185,24 +200,14 @@ async fn the_token_for_one_server_is_good_for_all_of_its_host() {
     );
 
     // The players' servers are found again by their addresses.
-    let joined = |id: &str, address: String| {
-        serde_json::from_value(json!({
-            "id": id, "name": id, "description": "", "path": "", "dataDir": "",
-            "remoteHost": address, "remoteSyncPort": 25567,
-        }))
-        .unwrap()
-    };
-    let config = LerevarConfig {
-        synced_instances: Some(vec![
-            joined("first", at("/lerevar")),
-            joined("friday", at("/lerevar/friday")),
-            joined("monday", at("/lerevar/monday")),
-            joined("above", at("")),
-            joined("beside", at("/lerevar2")),
-            joined("deeper", at("/lerevar/friday/x")),
-        ]),
-        ..LerevarConfig::default()
-    };
+    let config = joined(&[
+        ("first", at("/lerevar")),
+        ("friday", at("/lerevar/friday")),
+        ("monday", at("/lerevar/monday")),
+        ("above", at("")),
+        ("beside", at("/lerevar2")),
+        ("deeper", at("/lerevar/friday/x")),
+    ]);
     let saved = app.hosts.list(&config).unwrap().remove(0);
     assert_eq!(saved.address.address, at("/lerevar"));
     let found = saved.joined.iter();
@@ -326,6 +331,74 @@ async fn an_address_that_was_saved_before_leads_to_its_host() {
         app.save_as_is(saved.clone());
         assert_eq!(app.first("old"), friday);
     }
+}
+
+/// The app from before has saved a server with a token that is revoked by now, so that
+/// nothing shows that it is one of a host's.
+#[tokio::test]
+async fn a_new_token_takes_the_place_of_a_revoked_one() {
+    let host = Stub::start(&[
+        ("/admin/status", 200, status(json!(null))),
+        ("/admin/load-order", 200, load_order()),
+        ("/friday/admin/status", 200, status(json!("friday"))),
+        ("/friday/admin/load-order", 200, load_order()),
+        ("/monday/admin/status", 200, status(json!("monday"))),
+        ("/apart/admin/status", 401, json!({"error": "Who are you?"})),
+        (
+            "/admin/servers",
+            200,
+            servers(&["", "friday", "monday", "apart"]),
+        ),
+    ])
+    .await;
+    let at = |path: &str| format!("{}{path}", host.address);
+    let config = joined(&[
+        ("friday", at("/friday")),
+        ("monday", at("/monday")),
+        ("apart", at("/apart")),
+        ("elsewhere", "http://mw.example.org/friday".to_string()),
+    ]);
+    for entered in ["/friday", ""] {
+        let app = Profile::new();
+        app.save_as_is(json!([
+            {"id": "friday", "address": at("/friday"), "token": "revoked",
+             "alsoAt": ["http://mw.example.org/friday"]},
+            {"id": "monday", "address": at("/monday"), "token": "revoked"},
+            // Listed, but what answers there does not take the host's token.
+            {"id": "apart", "address": at("/apart"), "token": "of another host"},
+        ]));
+        assert!(app.hosts.read_servers("friday").await.is_err());
+        assert_eq!(app.add(&at(entered)).await, "friday", "at {entered:?}");
+        let hosts = app.hosts.list(&config).unwrap();
+        let found: Vec<_> = hosts
+            .iter()
+            .map(|host| (&*host.id, host.joined.iter().map(|one| &*one.instance_id)))
+            .map(|(id, joined)| (id, joined.collect::<Vec<_>>()))
+            .collect();
+        let expected = [
+            ("friday", vec!["friday", "monday", "elsewhere"]),
+            ("apart", vec!["apart"]),
+        ];
+        assert_eq!(found, expected, "at {entered:?}");
+        assert_eq!(app.first("friday"), host.address);
+        app.hosts.read_servers("friday").await.unwrap();
+    }
+
+    // Nor are there two of a server whose host cannot say now which it has.
+    let host = Stub::start(&[
+        ("/friday/admin/status", 200, status(json!("friday"))),
+        ("/friday/admin/load-order", 200, load_order()),
+        ("/friday/admin/servers", 502, json!("")),
+    ])
+    .await;
+    let friday = format!("{}/friday", host.address);
+    let app = Profile::new();
+    app.save_as_is(json!([
+        {"id": "old", "address": friday, "server": "friday", "token": "revoked"}
+    ]));
+    assert_eq!(app.add(&friday).await, "old");
+    assert_eq!(app.list().len(), 1);
+    app.hosts.read_server("old", &friday).await.unwrap();
 }
 
 /// A page may be open while the saved address turns out to be another server's than the

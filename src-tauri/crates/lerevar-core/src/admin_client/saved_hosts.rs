@@ -80,6 +80,28 @@ impl HostRecord {
             })
             .max()
     }
+
+    /// The one entry for this host, which `others` are for as well. The token is this
+    /// one's, and joined servers are recognised by what each of them knew.
+    fn instead_of(mut self, others: &[HostRecord]) -> Self {
+        let own = self.host_address();
+        let mut also_at: Vec<String> = Vec::new();
+        for entry in others.iter().chain([&self]) {
+            let name = name_at(&own, &entry.address).filter(|name| !name.is_empty());
+            let entry = HostRecord {
+                server: name.map(str::to_string),
+                ..entry.clone()
+            };
+            for also in &entry.also_at {
+                let also = entry.without_server(also);
+                if also != own && !also_at.contains(&also) {
+                    also_at.push(also);
+                }
+            }
+        }
+        self.also_at = also_at;
+        self
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -261,7 +283,7 @@ impl SavedHosts {
         Ok(hosts)
     }
 
-    /// Saves `token` for `address`, once the host there has accepted it. An
+    /// Saves `token` for `address`, once the host there has accepted it. A
     /// host that is saved already keeps its id and gets the new token.
     /// `looked_for` is [`FoundAddress::looked_for`].
     pub async fn add(
@@ -301,44 +323,56 @@ impl SavedHosts {
             server_name,
             token: token.to_string(),
         };
-        if let Some((server, servers)) = find_host_above(&new).await {
-            new.server = Some(server);
-            new.server_name = first_name(&servers);
-        }
+        let servers = match servers_of(&new).await {
+            Ok((server, servers)) => {
+                if server.is_some() {
+                    new.server_name = first_name(&servers);
+                }
+                new.server = server;
+                Some(servers)
+            }
+            Err(_) => None,
+        };
         if looked_for != new.address {
             new.also_at.push(looked_for);
         }
 
+        let known = self.saved_as_well(&new, servers.as_ref()).await?;
+        if let Some(first) = known.first() {
+            new.id = first.id.clone();
+        }
+        let id = new.id.clone();
+        let host = new.instead_of(&known);
         self.change(|hosts| {
-            let own_address = new.host_address();
-            let known = hosts
-                .iter_mut()
-                .find(|host| host.host_address() == own_address);
-            let Some(known) = known else {
-                let id = new.id.clone();
-                hosts.push(new);
-                return id;
-            };
-            let others = std::mem::take(&mut known.also_at);
-            let others = others.iter().map(|also| known.without_server(also));
-            let mut also_at: Vec<_> = others.collect();
-            for also in &new.also_at {
-                let also = new.without_server(also);
-                if !also_at.contains(&also) {
-                    also_at.push(also);
-                }
+            match hosts.iter_mut().find(|saved| saved.id == host.id) {
+                Some(saved) => *saved = host,
+                None => hosts.push(host),
             }
-            // The address of the host itself is good for all of its servers.
-            if known.server.is_some() {
-                known.address = new.address;
-                known.server = new.server;
+            let double = |saved: &HostRecord| known.iter().skip(1).any(|one| one.id == saved.id);
+            hosts.retain(|saved| !double(saved));
+        })?;
+        Ok(id)
+    }
+
+    /// The other entries that are for `host`, which has `servers`. An app from before a
+    /// host was known to have several has one for each address that was entered.
+    async fn saved_as_well(
+        &self,
+        host: &HostRecord,
+        servers: Option<&HostServers>,
+    ) -> Result<Vec<HostRecord>, AdminProblem> {
+        let own = host.host_address();
+        let mut same = Vec::new();
+        for other in self.read()? {
+            if other.id != host.id
+                && (other.address == host.address
+                    || other.host_address() == own
+                    || is_server_of(&other, host, servers).await)
+            {
+                same.push(other);
             }
-            known.also_at = also_at;
-            known.also_at.retain(|also| *also != own_address);
-            known.server_name = new.server_name;
-            known.token = new.token;
-            known.id.clone()
-        })
+        }
+        Ok(same)
     }
 
     /// Forgets the host and its token.
@@ -397,22 +431,16 @@ impl SavedHosts {
     /// of them, the host is from now on the one above.
     pub async fn read_servers(&self, id: &str) -> Result<HostServers, AdminProblem> {
         let host = self.host(id)?;
-        let own = host.host_address();
-        let problem = match read_servers(&client_for(&own, &host.token)?).await {
-            Ok(servers) => {
-                self.keep_name(id, &own, first_name(&servers).as_deref())?;
-                return Ok(servers);
-            }
-            Err(problem) => problem,
-        };
-        if host.server.is_some() || !may_be_below_the_host(&problem) {
-            return Err(problem);
+        let (server, servers) = servers_of(&host).await?;
+        if server == host.server {
+            let own = host.host_address();
+            self.keep_name(id, &own, first_name(&servers).as_deref())?;
+            return Ok(servers);
         }
-        let (server, servers) = find_host_above(&host).await.ok_or(problem)?;
         self.change(|hosts| {
             let same = |known: &&mut HostRecord| known.id == id && known.address == host.address;
             if let Some(known) = hosts.iter_mut().find(same) {
-                known.server = Some(server);
+                known.server = server;
                 known.server_name = first_name(&servers);
             }
         })?;
@@ -474,6 +502,42 @@ impl SavedHosts {
         write_private(&self.path, contents.as_bytes()).map_err(AdminProblem::local)?;
         Ok(result)
     }
+}
+
+/// The servers of `host`, and the name of the one that its address is, if it is not the
+/// host's own.
+async fn servers_of(host: &HostRecord) -> Result<(Option<String>, HostServers), AdminProblem> {
+    let own = client_for(&host.host_address(), &host.token)?;
+    let problem = match read_servers(&own).await {
+        Ok(servers) => return Ok((host.server.clone(), servers)),
+        Err(problem) => problem,
+    };
+    if host.server.is_some() || !may_be_below_the_host(&problem) {
+        return Err(problem);
+    }
+    let (server, servers) = find_host_above(host).await.ok_or(problem)?;
+    Ok((Some(server), servers))
+}
+
+/// Whether `other` was saved for one of the `servers` of `host`. If it has another
+/// token, the server is asked with the host's: something else may have been put at an
+/// address below the host's, and what it takes is not to be thrown away.
+async fn is_server_of(
+    other: &HostRecord,
+    host: &HostRecord,
+    servers: Option<&HostServers>,
+) -> bool {
+    let listed = name_at(&host.host_address(), &other.address)
+        .filter(|name| servers.is_some_and(|servers| servers.find(name).is_some()));
+    let Some(name) = listed else { return false };
+    if other.token == host.token {
+        return true;
+    }
+    let Ok(client) = client_for(&other.address, &host.token) else {
+        return false;
+    };
+    let status = read_status(&client).await;
+    status.is_ok_and(|status| status.server_name.as_deref() == Some(name))
 }
 
 /// The name of the server that `host.address` is, and the servers of the host above,
