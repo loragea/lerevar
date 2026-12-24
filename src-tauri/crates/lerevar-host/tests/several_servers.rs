@@ -288,6 +288,8 @@ fn a_check_does_not_wait_for_a_folder_that_never_answers() {
     let said = String::from_utf8(said).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
     assert!(status.is_some_and(|status| status.success()), "{said}");
+    // Its owner has listed them by hand, and is told what co-admins would need.
+    assert!(said.contains("can make none"), "{said}");
     for name in ["friday", "sunday"] {
         let line = format!("    /{name:<12} NOT LOOKED AT");
         assert!(said.contains(&line), "{said}");
@@ -435,6 +437,7 @@ fn ports_for_more_servers_that_are_no_range_end_the_daemon() {
     let (code, said) = checked("25566-25570");
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("game ports:     25566 to 25570"), "{said}");
+    assert!(!said.contains("can make none"), "{said}");
     let (code, said) = checked("25570-25566");
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("gamePorts"), "{said}");

@@ -9,8 +9,8 @@ mod daemon;
 use std::path::Path;
 use std::process::Stdio;
 
-use daemon::Daemon;
 use daemon::{co_admin, command, edit_config, free_tcp_port, free_udp_port, instance, until};
+use daemon::{new_server, Daemon};
 use serde_json::Value;
 
 /// All files below `folder`, sorted.
@@ -101,6 +101,9 @@ async fn a_host_without_a_list_answers_as_it_always_did() {
         let (status, said) = daemon.ask(&ada, method, &path).await;
         assert_eq!(status, 404, "{path}: {said}");
     }
+    let friday = new_server("friday");
+    let (status, said) = daemon.send(&ada, "POST", "/admin/servers", &friday).await;
+    assert_eq!((status, &said["error"]), (409, &why.into()));
 
     // Nothing is written beside the server, and no line names one.
     let beside: Vec<_> = files(&daemon.root)

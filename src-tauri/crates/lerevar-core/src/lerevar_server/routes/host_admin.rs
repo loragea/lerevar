@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::middleware;
@@ -14,7 +15,7 @@ use axum::{Json, Router};
 use serde::Serialize;
 
 use super::admin::{authenticate, blocking, error_response, require_capability, AdminIdentity};
-use crate::admin::Capability;
+use crate::admin::{AdminNewServer, Capability};
 use crate::hosted_servers::{HostedServers, Refusal, Why};
 use crate::lerevar_server::state::ServerContext;
 
@@ -24,6 +25,7 @@ pub fn router(first: Arc<ServerContext>, servers: Arc<HostedServers>) -> Router 
         .route("/admin/servers", get(list))
         .route_layer(needs(Capability::Status));
     let changing = Router::new()
+        .route("/admin/servers", post(make))
         .route("/admin/servers/{name}", delete(remove))
         .route("/admin/servers/{name}/restore", post(restore))
         .route("/admin/servers/{name}/purge", post(purge))
@@ -43,6 +45,30 @@ async fn list(State(servers): State<Arc<HostedServers>>) -> Response {
         Ok(list) => Json(list).into_response(),
         Err(error) => error.into_response(),
     }
+}
+
+/// `POST /admin/servers`. Answered when the new server is hosted.
+///
+/// Its body is not taken as `Json`, whose refusal quotes what it cannot read, and that
+/// may be the password.
+async fn make(
+    State(servers): State<Arc<HostedServers>>,
+    Extension(identity): Extension<AdminIdentity>,
+    body: Bytes,
+) -> Response {
+    let Ok(new) = serde_json::from_slice::<AdminNewServer>(&body) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "A new server is JSON with \"name\", \"displayName\" and \"password\", which are text, \
+             and \"withMods\", which is true or false. It may have \"maxPlayers\", a number, and \
+             \"copyOf\", the name of a server, and nothing else.",
+        );
+    };
+    let mut made = answer(move || servers.make(new, &identity.name)).await;
+    if made.status() == StatusCode::OK {
+        *made.status_mut() = StatusCode::CREATED;
+    }
+    made
 }
 
 async fn remove(
@@ -98,6 +124,8 @@ struct TooNew {
 
 fn refused(refusal: Refusal) -> Response {
     let status = match refusal.why {
+        Why::BadRequest => StatusCode::BAD_REQUEST,
+        Why::NoRoom => StatusCode::INSUFFICIENT_STORAGE,
         Why::NoSuchServer => StatusCode::NOT_FOUND,
         Why::NotNow => StatusCode::CONFLICT,
         Why::HostIsEnding => StatusCode::SERVICE_UNAVAILABLE,

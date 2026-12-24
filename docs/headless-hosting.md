@@ -493,6 +493,37 @@ a digit. `admin`, `health`, `ping`, `manifest`, `download` and `packages` are ta
 by the host itself. The name is also the folder, in the config's `rootPath`. Choose
 it well: players have it in their address.
 
+### Let co-admins make servers
+
+You do this once, on Linux. After that, [co-admins make servers](#making-a-server) and
+[remove them](#removing-a-server) without you and without a restart.
+
+1. Open some UDP ports in the firewall, one for each server that there may be beside the
+   first. The sync port stays the only TCP port.
+2. Name them in the config, and a folder for the servers if there is none yet:
+
+   ```json
+   "rootPath": "/srv/lerevar",
+   "gamePorts": "25566-25570"
+   ```
+
+   The daemon's user has to be allowed to write in the `rootPath`. The daemon does not
+   start with a range that is none.
+3. Restart the daemon. `--check` says what is missing, if anything is.
+
+The number of ports is the limit on servers, removed ones included. The other limit is the
+disk: each server has its own copy of TES3MP and of the mods. Without `gamePorts` nobody
+can make a server, and everything else works as before.
+
+Behind a reverse proxy, see that it waits long enough: making a server is one request that
+takes as long as copying and hashing the mods, and so does [applying](#changing-the-mod-list-over-http)
+a change to them. If the proxy gives up, the host finishes all the same, and the list of
+servers shows it.
+
+### Set up another server by hand
+
+You can also do it yourself, for example for a server with another TES3MP than the first.
+
 **1. Make the folder.** It is laid out like [the first](#1-a-service-user-and-a-home-for-the-instances),
 and nothing in it may be shared with another server or be a link to its files. A link
 to another disk is fine, if no other server uses what it leads to:
@@ -592,14 +623,11 @@ you copy into their folders by hand have to be put into `load-order.json` by han
 A [`runtimeHint`](#suggesting-a-tes3mp-runtime-to-players-optional) is given to the
 players of another server as long as it runs the same TES3MP build as the first.
 
-`"gamePorts": "25566-25570"` in the config names the UDP ports that you have opened for
-more servers. Nothing uses it yet, but it has to be a range, or the daemon does not start.
-
 ## Co-admins
 
 A co-admin is somebody you let change the host's mod list, and
-[remove servers](#removing-a-server) beside the first, without giving them a
-shell. On a host with [several servers](#more-than-one-server) they are co-admins of all
+[make](#making-a-server) and [remove](#removing-a-server) servers beside the first, without
+giving them a shell. On a host with [several servers](#more-than-one-server) they are co-admins of all
 of them. They do it [in the desktop app](#in-the-desktop-app), with
 [`lerevar-cli`](#the-lerevar-cli-command), or with plain HTTP requests. They
 authenticate with a **named bearer token**, separate
@@ -789,6 +817,62 @@ manifest rebuild takes. A restart is serialized with apply: a `409` means one
 of the two is already running. It is also a `409` on a `--sync-only` daemon,
 which has no game server to restart.
 
+### Making a server
+
+A co-admin can make a server on a host whose owner has [opened ports for
+that](#let-co-admins-make-servers). It is a request to the host's own address, not to that
+of a server:
+
+```
+curl -X POST -H "$A" -H 'Content-Type: application/json' --data @friday.json "$H/admin/servers"
+```
+
+with this in `friday.json`:
+
+```json
+{
+  "name": "friday",
+  "displayName": "Friday evenings",
+  "password": "...",
+  "maxPlayers": 8,
+  "copyOf": null,
+  "withMods": true
+}
+```
+
+`copyOf` is the server that the new one is made from, and `null` is the first. `maxPlayers`
+and `copyOf` may be left out. The answer is `201` with the server as the list has it, once
+players can sync and its game has been started. That can take minutes, and
+`GET /admin/servers` shows it as `making` until then. The address for players is the host's
+with the name behind it, `https://mw.example.org/friday`.
+
+**What it gets:**
+
+- The TES3MP of the other server, with its scripts, `config.lua` and ban list. So nothing is
+  downloaded, and nobody brings a program to the host. **It begins with an empty world:** what
+  is in `cell`, `custom`, `map`, `player`, `recordstore` and `world` in `server/data` is not
+  copied, nor is `database.db`. A script that writes to a full path writes there for both.
+- With `withMods`, a copy of the other server's mods, its load order and its settings.
+  Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
+  their path in the load order (`baseGameData`) and never copied.
+- The lowest of the `gamePorts` that no server has, and the password and the display name
+  from the request. It is not listed publicly. Only the owner can change that, in its cfg.
+- The page where players find the TES3MP, if there is one.
+
+Links are copied as what they lead to, so the new server shares no file with the other.
+While the mods are copied nobody can change those of the other server. Its players notice
+nothing, and nor does anybody on the rest.
+
+**What is refused,** before anything is written: a name that is taken, also by a removed
+server or another folder in the `rootPath`; a server without a password, unless
+`allowServersWithoutPassword` is set; no port left; mods with a link that leads nowhere, whose
+path is in the log; a server that keeps its world outside its folder; and `507` when there is
+no room for the copy and 2 GiB besides. If it fails later, or the daemon is stopped, nothing
+is left of it.
+
+The password is in the cfg of the server and in its manifest, as with every server, and
+nowhere in the log or an answer. It travels in the request, so use [HTTPS](#https).
+
 ### Removing a server
 
 On a host with [several servers](#more-than-one-server), on Linux, co-admins can stop one,
@@ -804,9 +888,10 @@ curl -X POST -H "$A" "$H/admin/servers/friday/purge"       # deletes it for good
 
 **The list** has for each server its `name`, which is empty for the first, its
 `displayName`, `gamePort`, `state` and `error`, and whether its game runs
-(`gameServerRunning`). The states are `starting`, `running`, `failed`, `notStarted` and
+(`gameServerRunning`). The states are `making`, `starting`, `running`, `failed`, `notStarted` and
 `removed`. `deletable` and `deletableFrom` say whether and from when on a removed server
-may be deleted.
+may be deleted. `canMake`, `cannotMakeBecause` and `freePorts` say whether there can be
+another server.
 
 **Remove** stops the game and turns its players away at once. Nothing is deleted: the
 folder, the name and the game port stay the server's. It answers `409` while the server
@@ -1215,7 +1300,7 @@ curl http://localhost:25567/health      # no password needed; "ok" if hosting is
 | Port | Protocol | Who connects | Notes |
 | --- | --- | --- | --- |
 | `syncPort` (e.g. 25567) | TCP | Lerevar clients, co-admins | HTTP, or HTTPS when `--tls-cert`/`--tls-key` are set (never both on one port). Manifest + mod-file downloads, password-protected when the server password is set; also the `/admin` routes, which take a bearer token instead. |
-| `[General] port` (e.g. 25565) | UDP | TES3MP game clients | The game itself. Each [server](#more-than-one-server) has its own. |
+| `[General] port` (e.g. 25565) | UDP | TES3MP game clients | The game itself. Each [server](#more-than-one-server) has its own, those that co-admins make out of the config's `gamePorts`. |
 
 All of them need to be reachable from the internet (or your VPN) for friends to sync
 and play; `/health` on the sync port is a cheap external liveness check.

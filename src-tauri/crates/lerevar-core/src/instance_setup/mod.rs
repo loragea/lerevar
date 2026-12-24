@@ -21,5 +21,7 @@ pub use server_cfg::{
     write_owned_client_connection, write_tes3mp_client_connection, Tes3mpClientSettings,
     Tes3mpServerSettings, INSTANCE_TES3MP_DIR,
 };
-pub(crate) use server_cfg::{find_client_defaults_cfg, find_server_defaults_cfg, server_home};
+pub(crate) use server_cfg::{
+    find_client_defaults_cfg, find_server_defaults_cfg, server_home, written_server_home, ServerCfg,
+};
 pub use server_password::{password_to_host_with, require_server_password};

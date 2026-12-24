@@ -114,7 +114,6 @@ impl ListFile {
         Ok((list, records))
     }
 
-    #[cfg(test)]
     pub fn add(&self, entry: Value) -> Result<(), String> {
         self.change(|entries, _| {
             entries.push(entry);

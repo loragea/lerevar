@@ -883,7 +883,7 @@ async fn change_download_page(
         Err((status, message)) => return error_response(status, message),
     };
 
-    let _guard = match write_lock(&ctx).await {
+    let _guard = match write_lock(ctx).await {
         Ok(guard) => guard,
         Err((status, message)) => return error_response(status, message),
     };

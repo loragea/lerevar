@@ -617,6 +617,75 @@ async fn players_and_co_admins_read_the_hosts_own_words() {
     assert_eq!(page, "Lerevar server ping failed (HTTP 404 Not Found)");
 }
 
+/// A host that cannot make a server ready, or that is ending when it has.
+struct Unlucky {
+    ready: Option<Arc<ServerContext>>,
+    root: PathBuf,
+}
+
+impl Runner for Unlucky {
+    fn make_ready(&self, server: &ListedServer, _: bool) -> Result<Arc<ServerContext>, String> {
+        // By now it is where it is to stay.
+        assert!(server.root.join("data/.lerevar/manifest.json").is_file());
+        assert_eq!(list_on(&self.root), ["monday"]);
+        self.ready.clone().ok_or("no luck".to_string())
+    }
+
+    fn start(&self, _: Arc<ServerContext>) -> bool {
+        false
+    }
+
+    fn forget(&self, _: &str) {}
+
+    fn is_ending(&self) -> bool {
+        false
+    }
+}
+
+/// The names in the list of the host at `root`.
+fn list_on(root: &Path) -> Vec<String> {
+    let list = std::fs::read(root.join("servers.json")).unwrap();
+    let list: Value = serde_json::from_slice(&list).unwrap();
+    let servers = list["servers"].as_array().unwrap().iter();
+    let names = servers.map(|server| server["name"].as_str().unwrap().to_string());
+    names.collect()
+}
+
+/// One that is made cannot be made ready, or the host is ending by then.
+#[tokio::test]
+async fn a_server_that_is_not_hosted_in_the_end_is_not_there() {
+    for (can_be_ready, status) in [
+        (false, StatusCode::INTERNAL_SERVER_ERROR),
+        (true, StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        let host = Host::start().await;
+        let ready = can_be_ready.then(|| host.friday.ctx.clone());
+        let first = FirstServer {
+            id: "first".to_string(),
+            root: host.first.root.clone(),
+            data_dir: host.first.root.join("data"),
+        };
+        let runner = Arc::new(Unlucky {
+            ready,
+            root: host.root.clone(),
+        });
+        let ports = Some(20000..=30000);
+        let management = Management::new(host.root.clone(), first, ports, vec![], runner);
+        let servers = HostedServers::new(host.first.ctx.clone()).with_management(Ok(management));
+        let address = listen(Arc::new(servers).router()).await;
+        let make = format!("{address}/admin/servers");
+        let token = Some(host.token.as_str());
+        let reply = ask(Method::POST, &make, None, token, new_server()).await;
+        assert_eq!(reply.status, status, "{reply:?}");
+        assert_eq!(list_on(&host.root), [""; 0]);
+        assert!(!host.root.join("monday").exists());
+        let making = std::fs::read_dir(host.root.join(".making")).unwrap();
+        assert_eq!(making.count(), 0);
+        let monday = get(&format!("{address}/monday"), "a").await;
+        assert_eq!(monday.status, StatusCode::NOT_FOUND);
+    }
+}
+
 /// A host that takes as long over making a server ready as the test wants.
 struct Patient {
     ready: Arc<ServerContext>,
@@ -626,7 +695,7 @@ struct Patient {
 }
 
 impl Runner for Patient {
-    fn make_ready(&self, _: &ListedServer) -> Result<Arc<ServerContext>, String> {
+    fn make_ready(&self, _: &ListedServer, _: bool) -> Result<Arc<ServerContext>, String> {
         self.asked.send(()).unwrap();
         let _ = self.go_on.lock().unwrap().recv();
         Ok(self.ready.clone())
@@ -672,6 +741,11 @@ async fn changeable(host: &Host) -> (String, mpsc::Receiver<()>, mpsc::Sender<()
     (listen(servers.router()).await, asking, go_on)
 }
 
+fn new_server() -> Vec<u8> {
+    let new = json!({"name": "monday", "displayName": "Monday", "password": "a", "withMods": true});
+    new.to_string().into_bytes()
+}
+
 #[tokio::test]
 async fn servers_are_changed_by_whom_that_is_granted_to() {
     let host = Host::start().await;
@@ -682,6 +756,7 @@ async fn servers_are_changed_by_whom_that_is_granted_to() {
         ask(method, &address, None, token, vec![]).await.status
     };
     let changes = [
+        (Method::POST, ""),
         (Method::DELETE, "/friday"),
         (Method::POST, "/friday/restore"),
         (Method::POST, "/friday/purge"),
@@ -766,6 +841,10 @@ async fn one_server_is_changed_at_a_time() {
         assert_eq!(reply.status, StatusCode::CONFLICT, "{below}: {reply:?}");
         assert!(reply.body.contains("Another server"), "{reply:?}");
     }
+    let make = format!("{address}/admin/servers");
+    let reply = ask(Method::POST, &make, None, token, new_server()).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{reply:?}");
+    assert!(reply.body.contains("Another server"), "{reply:?}");
     let list = format!("{address}/admin/servers");
     let listed = ask(Method::GET, &list, None, token, vec![]).await;
     let listed: Value = serde_json::from_str(&listed.body).unwrap();
@@ -798,5 +877,8 @@ async fn a_host_that_can_have_one_server_only_says_so() {
     assert_eq!(removed.status, StatusCode::CONFLICT);
     let why = listed["cannotMakeBecause"].as_str().unwrap();
     assert!(removed.body.contains(why), "{removed:?}");
+    let made = ask(Method::POST, &list, None, token, new_server()).await;
+    assert_eq!(made.status, StatusCode::CONFLICT);
+    assert!(made.body.contains(why), "{made:?}");
     assert!(why.contains("lerevar-host"), "{why}");
 }

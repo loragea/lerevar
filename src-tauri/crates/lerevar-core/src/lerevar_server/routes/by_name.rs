@@ -68,6 +68,10 @@ async fn by_name(State(servers): State<Arc<HostedServers>>, mut request: Request
             "There is no such server at this address.".to_string(),
         ),
         // Everybody can read these, so they name no path and no setting.
+        Found::Making => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The server \"{name}\" is being made. Try again in a few minutes."),
+        ),
         Found::Starting => (
             StatusCode::SERVICE_UNAVAILABLE,
             format!("The server \"{name}\" is starting. Try again in a few minutes."),

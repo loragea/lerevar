@@ -350,7 +350,11 @@ async fn a_wrong_token_and_an_unreachable_host_fail_differently() {
 struct AtOnce;
 
 impl Runner for AtOnce {
-    fn make_ready(&self, server: &ListedServer) -> Result<Arc<ServerContext>, String> {
+    fn make_ready(
+        &self,
+        server: &ListedServer,
+        _just_made: bool,
+    ) -> Result<Arc<ServerContext>, String> {
         let ctx =
             ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache());
         Ok(ctx.with_name(&server.name).shared())

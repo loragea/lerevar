@@ -11,12 +11,15 @@
 //!
 //! Which servers there are is in `servers.json`: `list.rs` reads it and
 //! `list_file.rs` writes it. Co-admins change that while the host runs
-//! (`manage.rs`), and `deletion.rs` has the rules for what they may delete.
+//! (`manage.rs`), make new ones (`making.rs`, `copying.rs`), and `deletion.rs` has the
+//! rules for what they may delete.
 
+mod copying;
 mod deletion;
 mod facts;
 mod list;
 mod list_file;
+mod making;
 mod manage;
 mod name;
 
@@ -66,6 +69,8 @@ pub enum NotHosted {
 /// A server beside the first.
 #[derive(Clone)]
 enum Server {
+    /// It is being copied, and there is nothing at its address yet.
+    Making { display_name: String },
     /// Its mods are being hashed, or it waits for its turn.
     Starting,
     /// It could not be made ready, and this is why.
@@ -80,6 +85,7 @@ enum Server {
 pub(crate) enum Found {
     Server(Router),
     NoSuchServer,
+    Making,
     Starting,
     Failed,
     NotHosted(NotHosted),
@@ -162,6 +168,7 @@ impl HostedServers {
         };
         match others {
             None => Found::NoSuchServer,
+            Some(Server::Making { .. }) => Found::Making,
             Some(Server::Starting) => Found::Starting,
             Some(Server::Failed(_)) => Found::Failed,
             Some(Server::Hosted { router, .. }) => Found::Server(router),

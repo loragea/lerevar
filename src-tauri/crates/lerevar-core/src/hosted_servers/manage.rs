@@ -1,5 +1,5 @@
 //! What co-admins do to the servers of a running host: see which there are, remove
-//! one, take that back, and delete one for good.
+//! one, take that back, and delete one for good. `making.rs` has how they make one.
 //!
 //! **One change at a time.** Whoever comes while another is under way is refused and
 //! does not wait. Players, and changes to the mods of other servers, wait for none.
@@ -39,8 +39,13 @@ use crate::sync_host::deactivate_hosting;
 /// What the host does with a server that core has no part in.
 pub trait Runner: Send + Sync {
     /// Everything short of answering for the server and starting its game. What
-    /// it has for itself, as its game port, is its own from then on.
-    fn make_ready(&self, server: &ListedServer) -> Result<Arc<ServerContext>, String>;
+    /// it has for itself, as its game port, is its own from then on. One that has just
+    /// been made has a manifest that needs no building.
+    fn make_ready(
+        &self,
+        server: &ListedServer,
+        just_made: bool,
+    ) -> Result<Arc<ServerContext>, String>;
 
     /// Has the game of a server that is ready run from now on. `false` when the host
     /// is ending, and then nothing was started.
@@ -62,15 +67,15 @@ pub struct FirstServer {
 
 /// What it takes to change which servers a host has.
 pub struct Management {
-    root_path: PathBuf,
+    pub(super) root_path: PathBuf,
     first: FirstServer,
     /// The UDP ports that the owner has opened for more servers.
-    game_ports: Option<RangeInclusive<u16>>,
+    pub(super) game_ports: Option<RangeInclusive<u16>>,
     /// Files and folders of the host that no server's folder can have in it.
     kept: Vec<PathBuf>,
-    runner: Arc<dyn Runner>,
-    list: ListFile,
-    making: MakingFolder,
+    pub(super) runner: Arc<dyn Runner>,
+    pub(super) list: ListFile,
+    pub(super) making: MakingFolder,
     clock: Clock,
     changing: Mutex<()>,
 }
@@ -86,15 +91,19 @@ pub(crate) struct Refusal {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Why {
+    /// What was asked for can never be.
+    BadRequest,
     NoSuchServer,
     NotNow,
     HostIsEnding,
+    /// The disk is full.
+    NoRoom,
     /// The host could not do it.
     Failed,
 }
 
 impl Refusal {
-    fn new(why: Why, message: impl Into<String>) -> Self {
+    pub(super) fn new(why: Why, message: impl Into<String>) -> Self {
         Self {
             why,
             message: message.into(),
@@ -102,15 +111,15 @@ impl Refusal {
         }
     }
 
-    fn not_now(message: impl Into<String>) -> Self {
+    pub(super) fn not_now(message: impl Into<String>) -> Self {
         Self::new(Why::NotNow, message)
     }
 
-    fn failed(message: impl Into<String>) -> Self {
+    pub(super) fn failed(message: impl Into<String>) -> Self {
         Self::new(Why::Failed, message)
     }
 
-    fn ending() -> Self {
+    pub(super) fn ending() -> Self {
         Self::new(Why::HostIsEnding, "The host is being stopped.")
     }
 }
@@ -168,22 +177,24 @@ impl Management {
         Ok(())
     }
 
-    fn own_the_list(&self) -> Result<(), Refusal> {
+    pub(super) fn own_the_list(&self) -> Result<(), Refusal> {
         let locked = self.lock_list();
         locked.map_err(|error| Refusal::not_now(error.why()))
     }
 
-    fn sorted(&self, records: Vec<ServerRecord>) -> Vec<(ServerRecord, ListedServer)> {
+    pub(super) fn sorted(&self, records: Vec<ServerRecord>) -> Vec<(ServerRecord, ListedServer)> {
         let sorted = sort_out(records.clone(), &self.root_path, &self.first.id);
         records.into_iter().zip(sorted).collect()
     }
 }
 
 /// A change under way, during which there is no other.
-struct Change<'a> {
-    management: &'a Management,
-    /// Every entry of the list that has its name to itself.
-    entries: Vec<(ServerRecord, ListedServer)>,
+pub(super) struct Change<'a> {
+    pub management: &'a Management,
+    /// How many entries the list had.
+    pub listed: usize,
+    /// Every one of them that has its name to itself.
+    pub entries: Vec<(ServerRecord, ListedServer)>,
     _alone: MutexGuard<'a, ()>,
 }
 
@@ -237,13 +248,13 @@ fn only_the_owner(name: &str, why: &str) -> Refusal {
     ))
 }
 
-fn now_rfc3339() -> String {
+pub(super) fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 impl HostedServers {
     /// Begins a change, or says why there can be none now.
-    fn begin(&self) -> Result<Change<'_>, Refusal> {
+    pub(super) fn begin(&self) -> Result<Change<'_>, Refusal> {
         let management = self.management.as_ref().map_err(Refusal::not_now)?;
         if management.runner.is_ending() {
             return Err(Refusal::ending());
@@ -266,9 +277,11 @@ impl HostedServers {
         }
         let records = management.list.records().map_err(Refusal::not_now)?;
         let mut entries = management.sorted(records);
+        let listed = entries.len();
         entries.retain(|(_, server)| server.fate != Fate::NameTaken);
         Ok(Change {
             management,
+            listed,
             entries,
             _alone: alone,
         })
@@ -457,7 +470,7 @@ impl HostedServers {
         let server = change.find(self, name)?;
         let list = &change.management.list;
         let ctx = match self.get(name) {
-            Some(Server::Starting) => return Err(still_starting(name)),
+            Some(Server::Making { .. } | Server::Starting) => return Err(still_starting(name)),
             Some(Server::Hosted { ctx, .. }) => Some(ctx),
             None if server.fate == Fate::Removed => return self.entry(change.management, name),
             Some(Server::Failed(_)) | None => None,
@@ -499,13 +512,13 @@ impl HostedServers {
         let Change { management, .. } = change;
         let server = change.find(self, name)?;
         let before = match self.get(name) {
-            Some(Server::Starting) => return Err(still_starting(name)),
+            Some(Server::Making { .. } | Server::Starting) => return Err(still_starting(name)),
             Some(Server::Hosted { .. }) => return self.entry(management, name),
             before => before,
         };
         change.refuse_to_host(name)?;
         self.set(name, Some(Server::Starting));
-        let ready = management.runner.make_ready(server).and_then(|ctx| {
+        let ready = management.runner.make_ready(server, false).and_then(|ctx| {
             let restored = management.list.edit(name, |entry| {
                 entry.shift_remove("removedAt");
                 entry.shift_remove("removedBy");
@@ -531,7 +544,7 @@ impl HostedServers {
     }
 
     /// Answers for a server that is ready, and has its game run.
-    fn begin_hosting(
+    pub(super) fn begin_hosting(
         &self,
         management: &Management,
         name: &str,
@@ -552,7 +565,7 @@ impl HostedServers {
         let Change { management, .. } = change;
         let server = change.find(self, name)?;
         let hosted = self.get(name);
-        if let Some(Server::Starting) = hosted {
+        if let Some(Server::Making { .. } | Server::Starting) = hosted {
             return Err(still_starting(name));
         }
         let folders = change.entries.iter();
@@ -608,7 +621,11 @@ impl HostedServers {
     }
 
     /// The entry of `name` as [`Self::list`] has it.
-    fn entry(&self, management: &Management, name: &str) -> Result<AdminServer, Refusal> {
+    pub(super) fn entry(
+        &self,
+        management: &Management,
+        name: &str,
+    ) -> Result<AdminServer, Refusal> {
         let records = management.list.records().map_err(Refusal::failed)?;
         let entry = management
             .sorted(records)
@@ -717,11 +734,12 @@ impl Management {
     }
 }
 
-const NO_GAME_PORTS: &str = "The host has no ports for more servers. Its owner opens some in the \
+pub(super) const NO_GAME_PORTS: &str =
+    "The host has no ports for more servers. Its owner opens some in the \
     firewall and names them in config.json, as in \"gamePorts\": \"25566-25570\", and starts the \
     host again.";
 
-fn no_port_left(range: &RangeInclusive<u16>) -> String {
+pub(super) fn no_port_left(range: &RangeInclusive<u16>) -> String {
     format!(
         "Every game port that the owner has opened, {} to {}, is a server's. Deleting a removed \
          server for good frees its port.",
@@ -762,6 +780,10 @@ fn with_state(name: &str, state: AdminServerState, error: Option<String>) -> Adm
 
 fn describe_hosted(name: &str, server: &Server) -> AdminServer {
     match server {
+        Server::Making { display_name } => AdminServer {
+            display_name: display_name.clone(),
+            ..with_state(name, AdminServerState::Making, None)
+        },
         Server::Starting => with_state(name, AdminServerState::Starting, None),
         Server::Failed(why) => with_state(name, AdminServerState::Failed, Some(why.clone())),
         Server::Hosted { ctx, .. } => running(name, ctx),

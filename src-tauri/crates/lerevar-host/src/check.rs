@@ -186,7 +186,10 @@ pub fn run_check(
         println!("  ERROR: no load order to build a manifest from");
     }
 
-    let ports_ok = check_game_ports(resolved.config.game_ports.as_deref());
+    let ports_ok = check_game_ports(
+        resolved.config.game_ports.as_deref(),
+        resolved.config.root_path.as_deref(),
+    );
     print_servers(resolved, &instance.id, instance_root, &data_dir, sync_only);
 
     let ok = root_ok && data_ok && has_load_order && tls_ok && ports_ok && password.is_ok();
@@ -196,13 +199,23 @@ pub fn run_check(
 
 /// Prints the range of ports for more servers. `true` when it is one, or is not
 /// set.
-fn check_game_ports(game_ports: Option<&str>) -> bool {
+fn check_game_ports(game_ports: Option<&str>, root_path: Option<&str>) -> bool {
     let Some(game_ports) = game_ports else {
         return true;
     };
     match parse_game_ports(game_ports) {
         Ok(ports) => {
-            println!("  game ports:     {} to {}", ports.start(), ports.end());
+            println!(
+                "  game ports:     {} to {}, for the servers that co-admins make",
+                ports.start(),
+                ports.end()
+            );
+            if root_path.is_none_or(str::is_empty) {
+                println!(
+                    "  more servers:   co-admins can make none, until the config names a folder \
+                     for them, as in \"rootPath\": \"/srv/lerevar\""
+                );
+            }
             true
         }
         Err(error) => {
@@ -234,6 +247,12 @@ fn print_servers(
         Others::Listed { path, servers } => (path, servers),
     };
     println!("  servers:        listed in {}", path.display());
+    if resolved.config.game_ports.is_none() {
+        println!(
+            "  more servers:   co-admins can make none, until the ports for them are open and in \
+             the config, as in \"gamePorts\": \"25566-25570\""
+        );
+    }
     let port = match read_tes3mp_server_settings(&instance_tes3mp_dir(first_root)) {
         Ok(settings) => format!("game port {}", settings.port),
         Err(_) => "game port not known".to_string(),

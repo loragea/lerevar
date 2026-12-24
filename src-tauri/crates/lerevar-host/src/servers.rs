@@ -395,7 +395,7 @@ pub async fn host_others(others: Others, registry: Arc<HostedServers>, host: Arc
         let host = host.clone();
         let running = host.running.clone();
         let sync_only = host.wishes.sync_only;
-        let made = tokio::task::spawn_blocking(move || host.make_ready(&server));
+        let made = tokio::task::spawn_blocking(move || host.make_ready(&server, false));
         match made.await.unwrap_or_else(|error| Err(error.to_string())) {
             Ok(ctx) => {
                 if !running.add(ctx.clone(), sync_only) {
@@ -413,7 +413,11 @@ pub async fn host_others(others: Others, registry: Arc<HostedServers>, host: Arc
 
 impl Runner for Host {
     /// Everything short of answering for it and starting its game server.
-    fn make_ready(&self, server: &ListedServer) -> Result<Arc<ServerContext>, String> {
+    fn make_ready(
+        &self,
+        server: &ListedServer,
+        just_made: bool,
+    ) -> Result<Arc<ServerContext>, String> {
         let (resolved, wishes) = (&self.resolved, &self.wishes);
         let label = log_label(&server.name);
         log::info!("{label}Making this server ready");
@@ -425,7 +429,7 @@ impl Runner for Host {
             &server.display_name,
             &server.root,
             &data_dir,
-            wishes.rebuild_manifest,
+            wishes.rebuild_manifest && !just_made,
             &label,
         )?;
 

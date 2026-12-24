@@ -9,7 +9,7 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use daemon::{co_admin, days_ago, entry, free_udp_port, instance, left_alone_for, never_answers};
-use daemon::{server, signal, until, write_list, Daemon};
+use daemon::{new_server, server, signal, until, write_list, Daemon};
 use serde_json::{json, Value};
 
 /// A host with a server beside its first one, and the token of a co-admin.
@@ -177,6 +177,42 @@ async fn a_world_is_deleted_only_after_thirty_days() {
     assert_eq!(left, ["friday", "recent", "played", "early"]);
     let making = std::fs::read_dir(daemon.root.join(".making")).unwrap();
     assert_eq!(making.count(), 0);
+}
+
+/// An owner who edits the list does not stop a server with that.
+#[tokio::test]
+async fn a_server_that_still_runs_is_not_deleted_whatever_the_list_says() {
+    let (root, ada) = host_with_friday("still-runs");
+    // Too long ago for its days to count.
+    left_alone_for(&root.join("friday"), 60);
+    write_list(&root, json!([entry("friday"), entry("ghost")]));
+    let daemon = Daemon::hosting(root);
+    daemon.ready("/friday", "friday").await;
+    until("friday's game is up", || {
+        daemon.game_servers_up("friday") == 1
+    });
+    until("ghost has failed", || {
+        daemon.logged("[ghost] This server could not be started") == 1
+    });
+    left_alone_for(&daemon.root.join("friday"), 60);
+    let friday = removed("friday", 60);
+    write_list(&daemon.root, json!([friday, entry("ghost")]));
+    let (code, said) = daemon
+        .ask(&ada, "POST", "/admin/servers/friday/purge")
+        .await;
+    assert_eq!(code, 409, "{said}");
+    assert_eq!(
+        daemon.ready("/friday", "friday").await["instanceName"],
+        "On friday"
+    );
+    // It can be removed, which stops it.
+    let (code, gone) = daemon.ask(&ada, "DELETE", "/admin/servers/friday").await;
+    assert_eq!((code, &gone["state"]), (200, &"removed".into()));
+
+    // One whose folder never was, or is gone, is on the list for nothing.
+    assert_eq!(daemon.listed(&ada, "ghost").await["state"], "failed");
+    let (code, said) = daemon.ask(&ada, "POST", "/admin/servers/ghost/purge").await;
+    assert_eq!(code, 200, "{said}");
 }
 
 /// Whoever typed the wrong name puts it right the same evening.
@@ -488,6 +524,9 @@ async fn a_second_daemon_on_the_same_folder_hosts_the_first_server_alone() {
             .contains("Another lerevar-host"),
         "{said}"
     );
+    let monday = new_server("monday");
+    let (code, said) = two.send(&ada, "POST", "/admin/servers", &monday).await;
+    assert_eq!(code, 409, "{said}");
     let (_, list) = two.ask(&ada, "GET", "/admin/servers").await;
     assert_eq!(list["canMake"], false);
     assert_eq!(list["servers"].as_array().unwrap().len(), 1, "{list}");

@@ -63,6 +63,29 @@ pub struct AdminServer {
     pub deletable_from: Option<String>,
 }
 
+/// What `POST /admin/servers` is sent. It has the server's password, so it is not to be
+/// had as text for a log: there is no `Debug`.
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct AdminNewServer {
+    /// Its word in the address, which never changes.
+    pub name: String,
+    /// What players' apps and TES3MP call it.
+    pub display_name: String,
+    pub password: String,
+    /// As many as the server it is made from with `null`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub max_players: Option<u32>,
+    /// The server whose TES3MP, and mods, it gets. `null` is the first.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub copy_of: Option<String>,
+    /// Whether it gets the mods too, or begins without any.
+    pub with_mods: bool,
+}
+
 /// `POST /admin/servers/{name}/purge`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

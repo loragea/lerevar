@@ -1,5 +1,5 @@
 //! The daemon in a process of its own, on a host whose game servers are stand-ins
-//! for TES3MP that write down their pids.
+//! for TES3MP that write down their pids, where the real one keeps its world.
 
 // Each test takes what it needs of this.
 #![allow(dead_code)]
@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader};
 use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,8 @@ use serde_json::{json, Value};
 
 pub const STAND_IN: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
+mkdir -p server/data/world
+cd server/data/world
 echo $$ >> starts
 sleep 600 &
 echo $! >> servers
@@ -124,6 +127,22 @@ pub fn free_tcp_port() -> u16 {
     free.local_addr().unwrap().port()
 }
 
+/// So many UDP ports in a row that nothing uses, and none of which
+/// [`free_udp_port`] gives to anybody.
+pub fn free_udp_ports(many: u16) -> std::ops::RangeInclusive<u16> {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    // Tests in other processes begin somewhere else.
+    let start = (std::process::id() % 100) as u16 * 100;
+    loop {
+        let from = 12000 + (start + NEXT.fetch_add(many, Ordering::SeqCst)) % 18000;
+        let ports = from..=from + many - 1;
+        let is_free = |port| UdpSocket::bind(("0.0.0.0", port)).is_ok();
+        if ports.clone().all(is_free) {
+            return ports;
+        }
+    }
+}
+
 pub fn free_udp_port() -> u16 {
     let free = UdpSocket::bind("0.0.0.0:0").unwrap();
     free.local_addr().unwrap().port()
@@ -146,8 +165,24 @@ impl Daemon {
         Self::run(root, free_tcp_port(), args)
     }
 
+    pub fn without_a_scan(root: PathBuf) -> Self {
+        let port = free_tcp_port();
+        let with_a_scan = command(&root, port);
+        let args = with_a_scan.get_args().filter(|arg| *arg != "--scan");
+        let mut command = Command::new(with_a_scan.get_program());
+        command.args(args).env_remove("RUST_LOG");
+        command.stdout(Stdio::null()).stderr(Stdio::piped());
+        Self::started(root, port, command)
+    }
+
     fn run(root: PathBuf, sync_port: u16, args: &[&str]) -> Self {
-        let mut child = command(&root, sync_port).args(args).spawn().unwrap();
+        let mut command = command(&root, sync_port);
+        command.args(args);
+        Self::started(root, sync_port, command)
+    }
+
+    fn started(root: PathBuf, sync_port: u16, mut command: Command) -> Self {
+        let mut child = command.spawn().unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
         let lines = BufReader::new(child.stderr.take().unwrap()).lines();
         let kept = log.clone();
@@ -168,6 +203,11 @@ impl Daemon {
     /// Ends this daemon and starts the next one on the same host.
     pub fn restarted(mut self) -> Self {
         assert_eq!(self.terminate(), Some(0));
+        self.restarted_after_its_end()
+    }
+
+    /// The next one on the same host, now that this one has ended.
+    pub fn restarted_after_its_end(mut self) -> Self {
         self.wait_until_no_game_server_is_left();
         self.handed_on = true;
         Self::on_port(self.root.clone(), self.sync_port)
@@ -191,7 +231,8 @@ impl Daemon {
     }
 
     pub fn pids_of(&self, server: &str, file: &str) -> Vec<String> {
-        std::fs::read_to_string(self.root.join(server).join("tes3mp").join(file))
+        let world = self.root.join(server).join("tes3mp/server/data/world");
+        std::fs::read_to_string(world.join(file))
             .unwrap_or_default()
             .lines()
             .map(str::to_string)
@@ -341,6 +382,18 @@ impl Daemon {
     pub fn game_servers_up(&self, server: &str) -> usize {
         self.pids_of(server, "servers").len()
     }
+}
+
+/// What `POST /admin/servers` is sent for a server `name`, whose password is its name.
+pub fn new_server(name: &str) -> Value {
+    json!({
+        "name": name,
+        "displayName": format!("On {name}"),
+        "password": name,
+        "maxPlayers": 7,
+        "copyOf": null,
+        "withMods": true,
+    })
 }
 
 /// The token of a new co-admin of the host.
