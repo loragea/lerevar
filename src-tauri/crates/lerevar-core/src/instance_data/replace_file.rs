@@ -1,67 +1,126 @@
-use std::io::Write as _;
-use std::path::Path;
+use std::fs::{File, Metadata, OpenOptions};
+use std::io::{ErrorKind, Write as _};
+use std::path::{Path, PathBuf};
 
 /// Puts a file with `contents` at `path` in one step: it is written beside and
 /// then renamed. A disk that is full, or a host that is stopped halfway,
 /// leaves what was there, and nobody reads half a file.
+///
+/// Otherwise it is as if the file were written over: a link stays one and the
+/// file it leads to is replaced, a file that may not be written to is refused,
+/// and who owns it and who can read it stay the same.
 pub(crate) fn replace_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    replace(path, contents).map_err(|error| error.to_string())
+}
+
+fn replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let path = behind_links(path)?;
+    let before = match OpenOptions::new().write(true).open(&path) {
+        Ok(file) => Some(file.metadata()?),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     // Two writers at once each have a file of their own.
     let beside = path.with_file_name(format!("{name}.{}.tmp", uuid::Uuid::new_v4()));
     let written = write_through(&beside, contents)
-        .and_then(|()| {
-            // An owner may have changed who can read it.
-            if let Ok(now) = std::fs::metadata(path) {
-                std::fs::set_permissions(&beside, now.permissions())?;
-            }
-            std::fs::rename(&beside, path)
-        })
-        .map_err(|error| error.to_string());
+        .and_then(|()| before.map_or(Ok(()), |before| make_alike(&beside, &before)))
+        .and_then(|()| std::fs::rename(&beside, &path));
     if written.is_err() {
         let _ = std::fs::remove_file(&beside);
     }
     written
 }
 
+/// Where `path` leads if it is a link. There need not be a file yet.
+fn behind_links(path: &Path) -> std::io::Result<PathBuf> {
+    let mut path = path.to_path_buf();
+    // As many as Linux follows.
+    for _ in 0..40 {
+        let Ok(to) = std::fs::read_link(&path) else {
+            return Ok(path);
+        };
+        path = path.parent().unwrap_or(Path::new("")).join(to);
+    }
+    Err(std::io::Error::other(format!(
+        "{} is a link that leads nowhere",
+        path.display()
+    )))
+}
+
+/// Gives the file at `path` the permissions of the one it replaces, and its
+/// owner and group as far as this user may.
+fn make_alike(path: &Path, before: &Metadata) -> std::io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{chown, MetadataExt as _};
+
+    #[cfg(unix)]
+    let _ = chown(path, None, Some(before.gid()));
+    std::fs::set_permissions(path, before.permissions())?;
+    // Last, since only its owner may change the permissions.
+    #[cfg(unix)]
+    let _ = chown(path, Some(before.uid()), None);
+    Ok(())
+}
+
 fn write_through(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut file = std::fs::File::create(path)?;
+    let mut file = File::create(path)?;
     file.write_all(contents)?;
     file.sync_all()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::instance_data::{
         build_manifest, load_order_path, manifest_path, save_load_order, LoadOrder,
     };
     use crate::sync_client::download::persist_manifest;
-    use std::io::Read as _;
-    use std::os::unix::fs::PermissionsExt as _;
 
-    /// Whoever has the old file open still reads all of it, which holds only
-    /// when the new one is another file.
+    /// A folder for one test.
+    struct Folder(PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Folder {
+        fn new() -> Self {
+            let name = format!("lerevar-replace-{}", uuid::Uuid::new_v4());
+            let folder = Self(std::env::temp_dir().join(name));
+            std::fs::create_dir_all(&folder.0).unwrap();
+            folder
+        }
+
+        fn names(&self) -> Vec<String> {
+            let files = std::fs::read_dir(&self.0).unwrap();
+            let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+            let mut names: Vec<_> = names.collect();
+            names.sort();
+            names
+        }
+    }
+
+    /// The old file can still be reached by another name of its own, which holds
+    /// only when the new one is another file.
     fn is_replaced(path: &Path, write: impl FnOnce()) {
+        let old = path.with_file_name("old");
         std::fs::write(path, "the old one").unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o640)).unwrap();
-        let mut open = std::fs::File::open(path).unwrap();
+        std::fs::hard_link(path, &old).unwrap();
         write();
-
-        let mut read = String::new();
-        open.read_to_string(&mut read).unwrap();
-        assert_eq!(read, "the old one", "{}", path.display());
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "the old one");
         assert_ne!(std::fs::read_to_string(path).unwrap(), "the old one");
-        let mode = std::fs::metadata(path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o640);
-        let beside = std::fs::read_dir(path.parent().unwrap()).unwrap();
-        let left = |name: String| name.ends_with(".tmp").then_some(name);
-        let left = beside.filter_map(|file| left(file.unwrap().file_name().into_string().unwrap()));
-        assert_eq!(left.collect::<Vec<_>>(), Vec::<String>::new());
+        std::fs::remove_file(old).unwrap();
+        let mut beside = std::fs::read_dir(path.parent().unwrap()).unwrap();
+        assert!(!beside.any(|file| file.unwrap().path().extension() == Some("tmp".as_ref())));
     }
 
     #[test]
     fn the_load_order_and_the_manifest_are_replaced_and_not_overwritten() {
-        let root = std::env::temp_dir().join(format!("lerevar-replace-{}", uuid::Uuid::new_v4()));
+        let folder = Folder::new();
+        let root = &folder.0;
         let data_dir = root.join("data");
         std::fs::create_dir_all(root.join("tes3mp/server/data")).unwrap();
         std::fs::create_dir_all(root.join("tes3mp/server/scripts")).unwrap();
@@ -77,7 +136,7 @@ mod tests {
         .unwrap();
         let order = LoadOrder::default();
         save_load_order(&data_dir, &order).unwrap();
-        let build = || build_manifest("a", "a", &root, &data_dir, &order, &mut None).unwrap();
+        let build = || build_manifest("a", "a", root, &data_dir, &order, &mut None).unwrap();
         let manifest = build();
 
         is_replaced(&load_order_path(&data_dir), || {
@@ -89,18 +148,88 @@ mod tests {
         is_replaced(&manifest_path(&data_dir), || {
             persist_manifest(&data_dir, &manifest).unwrap();
         });
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn a_write_that_fails_leaves_the_old_file_and_nothing_beside_it() {
-        let dir = std::env::temp_dir().join(format!("lerevar-replace-{}", uuid::Uuid::new_v4()));
-        // Nothing can be renamed over a folder with something in it.
-        let path = dir.join("manifest.json");
+        let folder = Folder::new();
+        let path = folder.0.join("manifest.json");
         std::fs::create_dir_all(path.join("in the way")).unwrap();
         assert!(replace_file(&path, b"new").is_err());
         assert!(path.join("in the way").is_dir());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(folder.names(), ["manifest.json"]);
+    }
+
+    /// Whoever made it so wants it to stay as it is. A rename asks only the
+    /// folder.
+    #[test]
+    fn a_file_that_may_not_be_written_to_is_not_replaced() {
+        let folder = Folder::new();
+        let path = folder.0.join("load-order.json");
+        std::fs::write(&path, "kept").unwrap();
+        let before = std::fs::metadata(&path).unwrap().permissions();
+        let mut read_only = before.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&path, read_only).unwrap();
+
+        let refused = replace_file(&path, b"new");
+        let kept = std::fs::read_to_string(&path).unwrap();
+        // Windows removes no file that is read-only.
+        std::fs::set_permissions(&path, before).unwrap();
+        assert!(refused.is_err());
+        assert_eq!(kept, "kept");
+        assert_eq!(folder.names(), ["load-order.json"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stays_one_and_what_it_leads_to_is_replaced() {
+        use std::os::unix::fs::symlink;
+
+        let folder = Folder::new();
+        let elsewhere = Folder::new();
+        std::fs::write(elsewhere.0.join("real.json"), "old").unwrap();
+        symlink(elsewhere.0.join("real.json"), elsewhere.0.join("second")).unwrap();
+        symlink(elsewhere.0.join("second"), folder.0.join("to-a-link")).unwrap();
+        symlink("not-there-yet", folder.0.join("to-nothing")).unwrap();
+        for link in ["to-a-link", "to-nothing"] {
+            let link = folder.0.join(link);
+            replace_file(&link, b"new").unwrap();
+            assert!(link.is_symlink(), "{}", link.display());
+            assert_eq!(std::fs::read_to_string(link).unwrap(), "new");
+        }
+        assert_eq!(elsewhere.names(), ["real.json", "second"]);
+        assert_eq!(folder.names(), ["not-there-yet", "to-a-link", "to-nothing"]);
+
+        symlink("round", folder.0.join("round")).unwrap();
+        assert!(replace_file(&folder.0.join("round"), b"new").is_err());
+        assert!(folder.0.join("round").is_symlink());
+    }
+
+    /// The group is another one only where this user is in more than one.
+    #[cfg(unix)]
+    #[test]
+    fn who_can_read_and_write_the_file_stays_the_same() {
+        use std::os::unix::fs::{chown, MetadataExt as _, PermissionsExt as _};
+
+        let folder = Folder::new();
+        let path = folder.0.join("manifest.json");
+        std::fs::write(&path, "old").unwrap();
+        let mut groups = [0; 256];
+        let count = unsafe { libc::getgroups(256, groups.as_mut_ptr()) };
+        let groups = &groups[..usize::try_from(count).unwrap_or(0)];
+        let own = std::fs::metadata(&path).unwrap().gid();
+        if let Some(group) = groups.iter().find(|group| **group != own) {
+            let _ = chown(&path, None, Some(*group));
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let who = |path: &Path| {
+            let file = std::fs::metadata(path).unwrap();
+            (file.uid(), file.gid(), file.mode() & 0o777)
+        };
+        let before = who(&path);
+        replace_file(&path, b"new").unwrap();
+        assert_eq!(who(&path), before);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     }
 }
