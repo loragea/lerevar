@@ -44,6 +44,16 @@ pub struct Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
+        // A game server that has just been started has not written down its pid yet,
+        // and only the daemon knows it.
+        let begun = Instant::now();
+        if let Ok(None) = self.child.try_wait() {
+            signal("-TERM", &self.child.id().to_string());
+        }
+        while matches!(self.child.try_wait(), Ok(None)) && begun.elapsed() < Duration::from_secs(10)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
         if self.handed_on {
