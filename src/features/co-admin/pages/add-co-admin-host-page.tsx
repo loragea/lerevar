@@ -10,6 +10,7 @@ import {
 } from "@/features/co-admin/components/co-admin-ui";
 import { useSavedHosts } from "@/features/co-admin/hooks/use-saved-hosts";
 import { coAdminApi, problemOf } from "@/features/co-admin/lib/co-admin-api";
+import { hostHref, joinedHref } from "@/features/co-admin/lib/co-admin-hrefs";
 import { useConfig } from "@/features/config/context/config-context-provider";
 import {
   HOST_ADDRESS_HELP,
@@ -46,7 +47,7 @@ export function AddCoAdminHostPage() {
       <BackLink
         href={
           saved
-            ? `/co-admin/hosts/${encodeURIComponent(saved.id)}`
+            ? hostHref(saved.id)
             : instance
               ? `/instances/${encodeURIComponent(instance.id)}`
               : "/co-admin"
@@ -62,12 +63,15 @@ export function AddCoAdminHostPage() {
             <p className={`mt-2 ${CO_ADMIN_TEXT_CLASS}`}>
               A co-admin changes the mods of a server that somebody else runs.
               The server&apos;s owner makes a token for you. Lerevar keeps it on
-              this computer and sends it only to this server.
+              this computer and sends it only to this host.
             </p>
           </div>
           <AddHostForm
             address={saved?.address ?? instance?.remoteHost ?? ""}
             port={String(instance?.remoteSyncPort ?? DEFAULT_PORT)}
+            hrefOf={(id) =>
+              instance ? joinedHref(id, instance.id) : hostHref(id)
+            }
           />
         </CardContent>
       </Card>
@@ -75,7 +79,15 @@ export function AddCoAdminHostPage() {
   );
 }
 
-function AddHostForm(filledIn: { address: string; port: string }) {
+function AddHostForm({
+  hrefOf,
+  ...filledIn
+}: {
+  address: string;
+  port: string;
+  /** Where the host with this id opens. */
+  hrefOf: (hostId: string) => string;
+}) {
   const [host, setHost] = useState(filledIn.address);
   const [port, setPort] = useState(filledIn.port);
   const [found, setFound] = useState<FoundAddress | null>(null);
@@ -111,7 +123,7 @@ function AddHostForm(filledIn: { address: string; port: string }) {
     setProblem(null);
     try {
       const id = await coAdminApi.addHost(address, token);
-      navigate(`/co-admin/hosts/${encodeURIComponent(id)}`, { replace: true });
+      navigate(hrefOf(id), { replace: true });
     } catch (error) {
       setProblem(problemOf(error).message);
       setBusy(false);

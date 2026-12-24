@@ -1,10 +1,12 @@
 import {
   coAdminApi,
+  keyOf,
   problemOf,
   type Made,
+  type ServerPlace,
 } from "@/features/co-admin/lib/co-admin-api";
 import type { AdminProblem, LoadOrderEdit, ManagedServer } from "@/types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const READABLE_FOR_MS = 12_000;
@@ -18,7 +20,7 @@ export type ServerAction =
   | "downloadPage";
 
 /**
- * What is being done to each host, from the click on. It outlives the page,
+ * What is being done to each server, from the click on. It outlives the page,
  * since an apply goes on while the co-admin looks at something else.
  */
 const underWay = new Map<
@@ -27,15 +29,17 @@ const underWay = new Map<
 >();
 
 /**
- * The server of a saved host, and what can be done to it. The host is asked
+ * A server of a saved host, and what can be done to it. The host is asked
  * when the page opens, when the window is looked at again and after each
  * change. It is not polled, since it writes every request into its log.
  */
-export function useManagedServer(hostId: string) {
+export function useManagedServer({ hostId, server: name }: ServerPlace) {
+  const place = useMemo(() => ({ hostId, server: name }), [hostId, name]);
+  const key = keyOf(place);
   const [server, setServer] = useState<ManagedServer | null>(null);
   const [problem, setProblem] = useState<AdminProblem | null>(null);
   const [action, setAction] = useState<ServerAction | null>(
-    () => underWay.get(hostId)?.name ?? null,
+    () => underWay.get(key)?.name ?? null,
   );
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState(0);
@@ -84,14 +88,14 @@ export function useManagedServer(hostId: string) {
 
   const read = useCallback(async () => {
     try {
-      const next = await coAdminApi.server(hostId);
+      const next = await coAdminApi.server(place);
       // With an edit behind it this would never be on the screen, and what
       // somebody else has changed would go by unsaid.
       if (waiting.current <= 1 || !known.current) learn(next);
     } catch (error) {
       unread(error);
     }
-  }, [hostId, learn, unread]);
+  }, [place, learn, unread]);
 
   /** Tells what went wrong, and shows how the server is now. */
   const failed = useCallback(
@@ -108,9 +112,9 @@ export function useManagedServer(hostId: string) {
    * time its turn comes, the page may know a newer state.
    */
   const run = useCallback(
-    (name: ServerAction, request: () => Promise<Made>, done?: string) => {
-      if (underWay.has(hostId)) return;
-      setAction(name);
+    (action: ServerAction, request: () => Promise<Made>, done?: string) => {
+      if (underWay.has(key)) return;
+      setAction(action);
       const over = inTurn(async () => {
         try {
           const made = await request();
@@ -121,12 +125,12 @@ export function useManagedServer(hostId: string) {
           await failed(error);
         }
       }).finally(() => {
-        underWay.delete(hostId);
+        underWay.delete(key);
         setAction(null);
       });
-      underWay.set(hostId, { name, over });
+      underWay.set(key, { name: action, over });
     },
-    [hostId, inTurn, learn, unread, failed],
+    [key, inTurn, learn, unread, failed],
   );
 
   const refresh = useCallback(
@@ -148,13 +152,13 @@ export function useManagedServer(hostId: string) {
       change: LoadOrderEdit,
       preview: (server: ManagedServer) => ManagedServer,
     ) => {
-      if (underWay.has(hostId)) return;
+      if (underWay.has(key)) return;
       setServer((current) => (current ? preview(current) : current));
       setEditing((count) => count + 1);
       void inTurn(async () => {
         try {
           const { server: next, changedByOthers } = await coAdminApi.edit(
-            hostId,
+            place,
             known.current?.seen ?? "",
             change,
           );
@@ -172,13 +176,13 @@ export function useManagedServer(hostId: string) {
         }
       });
     },
-    [hostId, inTurn, learn, failed],
+    [place, key, inTurn, learn, failed],
   );
 
   useEffect(() => {
     void refresh();
     // Begun before this page was opened.
-    const before = underWay.get(hostId);
+    const before = underWay.get(key);
     if (before) {
       void inTurn(async () => {
         await before.over;
@@ -192,7 +196,7 @@ export function useManagedServer(hostId: string) {
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [hostId, inTurn, read, refresh]);
+  }, [key, inTurn, read, refresh]);
 
   return {
     server,

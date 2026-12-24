@@ -1,7 +1,10 @@
 import { AppLayout } from "@/app/app-layout";
 import { AddCoAdminHostPage } from "@/features/co-admin/pages/add-co-admin-host-page";
+import { CoAdminHostPage } from "@/features/co-admin/pages/co-admin-host-page";
 import { CoAdminHostsPage } from "@/features/co-admin/pages/co-admin-hosts-page";
 import { CoAdminServerPage } from "@/features/co-admin/pages/co-admin-server-page";
+import { HostServersPage } from "@/features/co-admin/pages/host-servers-page";
+import { NewServerPage } from "@/features/co-admin/pages/new-server-page";
 import { InstanceDataManagerPage } from "@/features/instances/pages/instance-data-manager";
 import { InstanceServerSettingsRoutePage } from "@/features/instances/pages/instance-server-settings-page";
 import { InstanceDetailPage } from "@/features/instances/pages/instance-detail";
@@ -84,7 +87,23 @@ export function AppRoutes() {
           <Route path="/instances/:id" component={InstanceDetailPage} />
           <Route path="/co-admin" component={CoAdminHostsPage} />
           <Route path="/co-admin/add" component={AddCoAdminHostPage} />
-          <Route path="/co-admin/hosts/:hostId" component={CoAdminServerPage} />
+          <Route path="/co-admin/hosts/:hostId" component={CoAdminHostPage} />
+          <Route
+            path="/co-admin/hosts/:hostId/first"
+            component={CoAdminServerPage}
+          />
+          <Route
+            path="/co-admin/hosts/:hostId/servers"
+            component={HostServersPage}
+          />
+          <Route
+            path="/co-admin/hosts/:hostId/servers/:server"
+            component={CoAdminServerPage}
+          />
+          <Route
+            path="/co-admin/hosts/:hostId/new-server"
+            component={NewServerPage}
+          />
           <Route component={NotFound} />
         </Switch>
       </AppLayout>

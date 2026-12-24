@@ -9,22 +9,17 @@ import {
 import type { AdminStatus } from "@/types";
 import { Loader2, RotateCcw } from "lucide-react";
 
-export function GameServerSection({
-  status,
+/** Restarts the game, once it is confirmed that everybody is thrown out. */
+export function RestartButton({
   restarting,
   disabled,
   onRestart,
 }: {
-  status: AdminStatus;
   restarting: boolean;
   disabled: boolean;
   onRestart: () => void;
 }) {
-  const running = status.tes3mpServerRunning;
-  const startedAt = status.tes3mpServerStartedAt;
-  const down = status.tes3mpServerDown;
-
-  const restart = (
+  return (
     <ConfirmButton
       title="Restart the game server?"
       description="This throws out everybody who is playing. They can connect again as soon as the server is back, which takes a moment. Tell them first."
@@ -44,6 +39,30 @@ export function GameServerSection({
           {restarting ? "Restarting…" : "Restart the game server"}
         </Button>
       }
+    />
+  );
+}
+
+export function GameServerSection({
+  status,
+  restarting,
+  disabled,
+  onRestart,
+}: {
+  status: AdminStatus;
+  restarting: boolean;
+  disabled: boolean;
+  onRestart: () => void;
+}) {
+  const running = status.tes3mpServerRunning;
+  const startedAt = status.tes3mpServerStartedAt;
+  const down = status.tes3mpServerDown;
+
+  const restart = (
+    <RestartButton
+      restarting={restarting}
+      disabled={disabled}
+      onRestart={onRestart}
     />
   );
 

@@ -7,6 +7,7 @@ import {
   useCoAdminUploads,
   type CoAdminUpload,
 } from "@/features/co-admin/context/upload-context";
+import type { ServerPlace } from "@/features/co-admin/lib/co-admin-api";
 import { formatByteSize } from "@/lib/format";
 import type { ManagedServer } from "@/types";
 import { Loader2, Plus, RotateCcw, Upload, X } from "lucide-react";
@@ -18,17 +19,17 @@ const sameName = (a: string, b: string) =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export function UploadSection({
-  hostId,
+  place,
   server,
   onNews,
 }: {
-  hostId: string;
+  place: ServerPlace;
   server: ManagedServer;
   /** The host has staged another upload, or may have. */
   onNews: () => void;
 }) {
   const { uploads, choose, start, rename, retry, cancel, dismiss } =
-    useCoAdminUploads(hostId);
+    useCoAdminUploads(place);
 
   const arrived = uploads.filter(
     ({ state, endUnknown }) => state === "done" || endUnknown,
@@ -106,7 +107,7 @@ export function UploadSection({
         <Button
           variant="outline"
           className="h-10 flex-1 text-base"
-          onClick={() => void choose(hostId)}
+          onClick={() => void choose(place)}
         >
           <Plus data-icon="inline-start" />
           {uploads.length > 0 ? "Choose more" : "Choose archives"}
@@ -116,7 +117,7 @@ export function UploadSection({
             variant="launch"
             className="h-10 flex-1 text-base"
             disabled={!named}
-            onClick={() => start(hostId)}
+            onClick={() => start(place)}
           >
             <Upload data-icon="inline-start" />
             {chosen.length === 1 ? "Upload" : `Upload all ${chosen.length}`}

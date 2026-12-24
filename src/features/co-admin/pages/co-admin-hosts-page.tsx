@@ -6,6 +6,7 @@ import {
   CO_ADMIN_TEXT_CLASS,
 } from "@/features/co-admin/components/co-admin-ui";
 import { useSavedHosts } from "@/features/co-admin/hooks/use-saved-hosts";
+import { hostHref } from "@/features/co-admin/lib/co-admin-hrefs";
 import { ChevronRight, Plus } from "lucide-react";
 import { Link } from "wouter";
 
@@ -31,7 +32,7 @@ export function CoAdminHostsPage() {
           {hosts?.map((host) => (
             <Link
               key={host.id}
-              href={`/co-admin/hosts/${encodeURIComponent(host.id)}`}
+              href={hostHref(host.id)}
               className="flex items-center gap-3 rounded-lg border border-border/50 bg-background/30 px-4 py-3 hover:border-accent/50"
             >
               <div className="min-w-0 flex-1">

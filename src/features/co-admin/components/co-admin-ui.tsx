@@ -10,9 +10,10 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ArrowLeft, TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 
 export const CO_ADMIN_CARD_CLASS =
@@ -92,6 +93,7 @@ export function ConfirmButton({
   title,
   description,
   confirm,
+  typed,
   onAsk,
   onConfirm,
 }: {
@@ -99,6 +101,8 @@ export function ConfirmButton({
   title: string;
   description: ReactNode;
   confirm: string;
+  /** A word to type first, for what is not to happen by a slip. */
+  typed?: string;
   /** The question is on the screen from now on. */
   onAsk?: () => void;
   onConfirm: () => void;
@@ -114,6 +118,7 @@ export function ConfirmButton({
         title={title}
         description={description}
         confirm={confirm}
+        typed={typed}
         onConfirm={onConfirm}
       />
     </AlertDialog>
@@ -124,15 +129,27 @@ export function ConfirmContent({
   title,
   description,
   confirm,
+  typed,
   onConfirm,
 }: {
   title: string;
   description: ReactNode;
   confirm: string;
+  typed?: string;
   onConfirm: () => void;
 }) {
+  const [text, setText] = useState("");
+  const field = useRef<HTMLInputElement>(null);
   return (
-    <AlertDialogContent className="data-[size=default]:max-w-md data-[size=default]:sm:max-w-lg">
+    <AlertDialogContent
+      className="data-[size=default]:max-w-md data-[size=default]:sm:max-w-lg"
+      onOpenAutoFocus={(event) => {
+        if (!field.current) return;
+        // It would go to "Cancel", and what is typed would be lost.
+        event.preventDefault();
+        field.current.focus();
+      }}
+    >
       <AlertDialogHeader className="text-left">
         <AlertDialogTitle className="font-display text-xl tracking-[0.06em] break-words">
           {title}
@@ -141,9 +158,30 @@ export function ConfirmContent({
           {description}
         </AlertDialogDescription>
       </AlertDialogHeader>
+      {typed ? (
+        <label className="flex flex-col gap-2 text-left font-serif text-base text-foreground/85">
+          <span>
+            Type <span className="font-mono break-all">{typed}</span> to go on.
+          </span>
+          <Input
+            ref={field}
+            value={text}
+            spellCheck={false}
+            autoCapitalize="none"
+            autoCorrect="off"
+            autoComplete="off"
+            className="font-mono"
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+      ) : null}
       <AlertDialogFooter>
         <AlertDialogCancel>Cancel</AlertDialogCancel>
-        <AlertDialogAction variant="destructive" onClick={onConfirm}>
+        <AlertDialogAction
+          variant="destructive"
+          disabled={typed !== undefined && text.trim() !== typed}
+          onClick={onConfirm}
+        >
           {confirm}
         </AlertDialogAction>
       </AlertDialogFooter>
