@@ -2,6 +2,7 @@
 
 mod co_admin_host;
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,7 +22,7 @@ use lerevar_core::admin_client::{
 };
 use lerevar_core::data::{InstanceConfig, LerevarConfig};
 use lerevar_core::instance_data::load_load_order;
-use lerevar_core::reporter::{CollectingEventSink, NullEventSink};
+use lerevar_core::reporter::{CollectingEventSink, EventSink, NullEventSink};
 
 fn client(address: &str, token: &str) -> AdminClient {
     AdminClient::new(address, 0, token.to_string())
@@ -287,42 +288,55 @@ async fn a_delete_does_what_the_page_showed_or_nothing() {
     }
 }
 
-/// Uploads a new file with these contents, as "Large" and with the id "it".
+/// Uploads a new archive of this size, or as small as it gets, as "Large" and
+/// with the id "it".
 fn start_upload(
     host: &CoAdminHost,
-    contents: &[u8],
+    size: u64,
     uploads: &Arc<AdminUploads>,
-    events: &Arc<CollectingEventSink>,
+    sink: Arc<dyn EventSink>,
 ) -> tokio::task::JoinHandle<Result<StagedPackage, AdminProblem>> {
     let path = host.root.join("Large.zip");
-    write(&path, contents);
+    let archive = zip(&["Large/large.esp"]);
+    write(&path, &archive);
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_len(size.max(archive.len() as u64)).unwrap();
     let chosen = uploads.choose(&path).path;
-    let (uploads, events) = (uploads.clone(), events.clone());
+    let uploads = uploads.clone();
     let mine = client(&host.address, &host.token);
-    tokio::spawn(async move { uploads.upload(&mine, events, "it", &chosen, "Large").await })
+    tokio::spawn(async move { uploads.upload(&mine, sink, "it", &chosen, "Large").await })
+}
+
+/// Cancels the upload "it" as soon as the host has begun to store it. It does so
+/// from within the upload, which therefore cannot get to its end first.
+struct CancelsOnceStored {
+    uploads: Arc<AdminUploads>,
+    stored_in: PathBuf,
+}
+
+impl EventSink for CancelsOnceStored {
+    fn emit(&self, _: &'static str, _: serde_json::Value) {
+        if std::fs::read_dir(&self.stored_in).is_ok_and(|mut files| files.next().is_some()) {
+            self.uploads.cancel("it");
+        }
+    }
 }
 
 #[tokio::test]
 async fn an_upload_cancelled_before_its_last_byte_leaves_nothing_on_the_host() {
     let host = CoAdminHost::start(&[]).await;
     let uploads = Arc::new(AdminUploads::default());
-    let events = Arc::new(CollectingEventSink::default());
-    // Large enough that it is not through before it is cancelled.
-    let mut archive = zip(&["Large/large.esp"]);
-    archive.resize(200_000_000, 7);
-    let running = start_upload(&host, &archive, &uploads, &events);
-    while events.events().len() < 2 {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    uploads.cancel("it");
+    let stored_in = host.data_dir.join(".lerevar/uploads");
+    let sink = Arc::new(CancelsOnceStored {
+        uploads: uploads.clone(),
+        stored_in: stored_in.clone(),
+    });
+    // Large enough for a second report of its progress.
+    let running = start_upload(&host, 2_000_000_000, &uploads, sink);
     let problem = running.await.unwrap().unwrap_err();
     assert_eq!(problem.kind, AdminProblemKind::Cancelled);
 
-    let left = || {
-        std::fs::read_dir(host.data_dir.join(".lerevar/uploads"))
-            .unwrap()
-            .count()
-    };
+    let left = || std::fs::read_dir(&stored_in).unwrap().count();
     for _ in 0..200 {
         if left() == 0 {
             break;
@@ -340,8 +354,7 @@ async fn an_upload_that_is_all_sent_is_not_called_cancelled() {
     let events = Arc::new(CollectingEventSink::default());
     // The host has all of it, and does not get to unpacking it.
     let held = host.context.admin_write_lock.lock().await;
-    let archive = zip(&["Large/large.esp"]);
-    let running = start_upload(&host, &archive, &uploads, &events);
+    let running = start_upload(&host, 0, &uploads, events.clone());
     let all_sent =
         |(_, progress): &(_, serde_json::Value)| progress["sentBytes"] == progress["totalBytes"];
     while !events.events().iter().any(all_sent) {
