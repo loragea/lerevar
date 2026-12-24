@@ -3,7 +3,11 @@ import { Input } from "@/components/ui/input";
 import { Eye, EyeOff } from "lucide-react";
 import { useState, type ComponentProps } from "react";
 
-/** For a password that its author passes on, and so has to be able to read. */
+/**
+ * For a password that its author passes on, and so has to be able to read. One that
+ * is shown is in a text field, whose contents a browser remembers unless it is told
+ * not to by this very word.
+ */
 export function PasswordInput(props: ComponentProps<typeof Input>) {
   const [shown, setShown] = useState(false);
   return (
@@ -14,7 +18,7 @@ export function PasswordInput(props: ComponentProps<typeof Input>) {
         spellCheck={false}
         autoCapitalize="none"
         autoCorrect="off"
-        autoComplete="new-password"
+        autoComplete="off"
       />
       <Button
         type="button"
