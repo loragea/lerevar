@@ -108,3 +108,12 @@ fn a_restart_that_is_due_is_named_with_its_command() {
     assert!(text.contains(command), "{text}");
     assert!(!text.contains("No restart is due"), "{text}");
 }
+
+#[tokio::test]
+async fn a_host_from_before_these_routes_is_said_to_be_older() {
+    let client = client(Router::new(), "a token").await;
+    for action in [None, set(Some(9), None)] {
+        let error = settings(&client, action).await.unwrap_err();
+        assert!(error.contains("an older version of Lerevar"), "{error}");
+    }
+}
