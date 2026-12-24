@@ -107,6 +107,13 @@ async fn a_co_admin_makes_a_server_that_is_there_after_a_restart() {
         page,
     );
     write(&root, "instance/data/.lerevar/staging/Later/later.esp", "");
+    let settings = r#"{"version": 1, "tes3mpGameSettings": [],
+        "openmwCfgOverrides": ["groundcover=grass.esp"]}"#;
+    write(
+        &root,
+        "instance/data/.lerevar/instance-settings.json",
+        settings,
+    );
 
     let mut daemon = Daemon::hosting(root);
     let first = daemon.ready("/", "swordfish").await;
@@ -158,6 +165,10 @@ async fn a_co_admin_makes_a_server_that_is_there_after_a_restart() {
     assert!(friday
         .join("tes3mp/server/scripts/custom/own.lua")
         .is_file());
+    let settings = friday.join("data/.lerevar/instance-settings.json");
+    assert!(std::fs::read_to_string(settings)
+        .unwrap()
+        .contains("groundcover=grass.esp"));
     for left_out in ["admins.json", "staging"] {
         assert!(!friday.join("data/.lerevar").join(left_out).exists());
     }
@@ -477,6 +488,7 @@ async fn a_made_server_shares_no_file_with_the_one_it_is_made_from() {
     write(&root, "disk/server/data/world/world.json", "the world");
     write(&root, "game/Morrowind.esm", "not the game");
     write(&root, "game/loose.nif", "not the game");
+    write(&root, "disk/ModB/Bloodmoon.bsa", "not the game");
     let instance = root.join("instance");
     symlink(root.join("disk/ModB"), instance.join("data/ModB")).unwrap();
     symlink(root.join("game"), instance.join("data/Data Files")).unwrap();
