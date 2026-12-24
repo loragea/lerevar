@@ -1,5 +1,6 @@
 //! The daemon in a process of its own, on a host whose game servers are stand-ins
-//! for TES3MP that write down their pids, where the real one keeps its world.
+//! for TES3MP that write down their pids, where the real one keeps its world, and end
+//! when they read a line break, as the real one does.
 
 // Each test takes what it needs of this.
 #![allow(dead_code)]
@@ -21,9 +22,12 @@ cd "$(dirname "$0")"
 mkdir -p server/data/world
 cd server/data/world
 echo $$ >> starts
+exec 3<&0
 sleep 600 &
-echo $! >> servers
-wait
+server=$!
+echo $server >> servers
+{ read -r _ <&3 && echo in order >> ends && kill -KILL $server; } &
+wait $server
 "#;
 
 /// Ends as the daemon, which can then write no file above 128 MiB: a write beyond that

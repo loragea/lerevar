@@ -1,3 +1,4 @@
+mod orderly_end;
 mod profile;
 pub mod spawn;
 pub mod state;

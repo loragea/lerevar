@@ -2,7 +2,7 @@
 //!
 //! The stand-in for TES3MP is built like the real one, a wrapper script with the
 //! server as its child. It writes down the pids of both, and does what the file
-//! `mode` beside it says.
+//! `mode` beside it says. Like the real one it ends when it reads a line break.
 
 #![cfg(unix)]
 
@@ -37,7 +37,7 @@ read mode < mode
 [ "$mode" = run ] || exit 7
 sleep 600 &
 echo $! >> servers
-wait
+read -r _ && echo in order >> ends
 "#;
 
 /// Longer than anything here takes.
@@ -263,6 +263,23 @@ async fn a_server_that_dies_comes_back() {
     assert_eq!(host.down().unwrap().last_start_error, None);
     // One, so what was left of the first is gone.
     host.until_up(2).await;
+}
+
+/// What its scripts have only in memory is written down as it ends.
+#[tokio::test]
+async fn a_server_is_restarted_and_stopped_in_order() {
+    let host = Host::new("in-order", pauses());
+    let ends = || {
+        let ends = std::fs::read_to_string(host.tes3mp.join("ends"));
+        ends.unwrap_or_default().lines().count()
+    };
+    host.keep_running();
+    host.until_up(1).await;
+    host.restart().await.unwrap();
+    assert_eq!(ends(), 1);
+    host.until_up(2).await;
+    host.stop_for_good().await;
+    assert_eq!(ends(), 2);
 }
 
 /// A co-admin who changes the password, once the change has its turn. It then waits for a

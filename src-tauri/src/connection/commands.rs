@@ -431,8 +431,9 @@ pub fn launch_instance_server(
     set_hosting_sync_password(&sync_host, &instance_id, password)
 }
 
+/// Answers when a server is gone, which can take a few seconds.
 #[tauri::command]
-pub fn stop_instance_process(
+pub async fn stop_instance_process(
     app: AppHandle,
     process_manager: State<'_, Arc<ProcessManager>>,
     instance_id: String,
@@ -441,7 +442,13 @@ pub fn stop_instance_process(
     let role =
         ProcessRole::from_str(&role).ok_or_else(|| format!("Invalid process role: {role}"))?;
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
-    stop_tes3mp_process(sink, process_manager.inner(), &instance_id, role)
+    let manager = process_manager.inner().clone();
+    let stopped = tauri::async_runtime::spawn_blocking(move || {
+        stop_tes3mp_process(sink, &manager, &instance_id, role)
+    });
+    stopped
+        .await
+        .map_err(|error| format!("Stopping it failed: {error}"))?
 }
 
 #[tauri::command]

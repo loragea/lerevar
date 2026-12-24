@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::process::{Child, ExitStatus};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 
@@ -10,7 +10,15 @@ use crate::openmw_ini_importer::OpenMwLaunchSession;
 use crate::reporter::{emit_event, EventSink};
 use crate::sync_client::types::ProcessStatusEvent;
 
+use super::orderly_end::ask_to_end;
 use super::types::ProcessRole;
+
+/// How long a TES3MP server may take to end by itself before it is killed. The end of a
+/// daemon has to fit in the `TimeoutStopSec` of its unit, and its servers end side by side.
+const TIME_TO_END: Duration = Duration::from_secs(10);
+
+/// Between two looks at whether a server that was asked to end has done so.
+const LOOK: Duration = Duration::from_millis(20);
 
 pub struct ManagedProcess {
     pub child: Arc<Mutex<Option<Child>>>,
@@ -18,6 +26,8 @@ pub struct ManagedProcess {
     /// milliseconds of when it was spawned. Reported by
     /// `GET /admin/status` as the game server's uptime anchor.
     pub started_at: DateTime<Utc>,
+    /// It has been asked to end and may still run. Whoever stops it has the child.
+    ending: bool,
 }
 
 pub struct ProcessManager {
@@ -28,6 +38,7 @@ pub struct ProcessManager {
     exits: Mutex<HashMap<String, ExitStatus>>,
     /// See [`ProcessManager::ending_whole_groups`].
     ends_whole_groups: bool,
+    time_to_end: Duration,
 }
 
 type OpenMwSessionSlot = Arc<Mutex<Option<OpenMwLaunchSession>>>;
@@ -39,6 +50,7 @@ impl ProcessManager {
             openmw_session: Arc::new(Mutex::new(None)),
             exits: Mutex::new(HashMap::new()),
             ends_whole_groups: false,
+            time_to_end: TIME_TO_END,
         }
     }
 
@@ -150,6 +162,12 @@ impl ProcessManager {
                 ));
             }
         }
+        if self.is_ending(&Self::key(instance_id, role)) {
+            return Err(format!(
+                "The TES3MP {} of this instance is still ending. Try again in a moment.",
+                role.as_str()
+            ));
+        }
         Ok(())
     }
 
@@ -187,19 +205,19 @@ impl ProcessManager {
             ManagedProcess {
                 child: wrapped.clone(),
                 started_at: Utc::now(),
+                ending: false,
             },
         );
         Ok(wrapped)
     }
 
-    /// Signal the process to exit without blocking the caller.
-    pub fn stop(
+    /// Kills the client, without blocking the caller.
+    pub fn stop_client(
         &self,
         sink: Option<Arc<dyn EventSink>>,
         instance_id: &str,
-        role: ProcessRole,
     ) -> Result<bool, String> {
-        let key = Self::key(instance_id, role);
+        let key = Self::key(instance_id, ProcessRole::Client);
         let child_arc = {
             let mut guard = self
                 .processes
@@ -213,30 +231,26 @@ impl ProcessManager {
         };
 
         let instance_id = instance_id.to_string();
-        let role_str = role.as_str().to_string();
-        let session = match role {
-            ProcessRole::Client => Some(self.openmw_session.clone()),
-            ProcessRole::Server => None,
-        };
+        let role_str = ProcessRole::Client.as_str().to_string();
         stop_child_in_background(
             child_arc,
-            session,
+            Some(self.openmw_session.clone()),
             sink.map(|sink| (sink, instance_id, role_str)),
         );
         Ok(true)
     }
 
-    /// Synchronous variant of `stop`: kills the process group and reaps the
-    /// process on the calling thread instead of a background thread. When it
-    /// returns, the process itself is gone. The rest of its group has been sent
-    /// SIGKILL but is not waited for, so a port it held may be taken for a
-    /// moment longer.
+    /// Ends the process on the calling thread, and returns whether there was one. A server
+    /// is asked to end, and killed with its process group if it has not after
+    /// [`TIME_TO_END`]; a client is killed at once. When this returns, the process itself is
+    /// gone. The rest of its group has been sent SIGKILL but is not waited for, so a port
+    /// it held may be taken for a moment longer.
     ///
-    /// `stop` must stay non-blocking for GUI commands (never stall the Tauri
-    /// command thread); this exists for the headless `lerevar-host`, which must
-    /// not exit or start the next server before the last one is killed. It is
-    /// also what it does after a fault of its own, so a poisoned lock does not
-    /// keep it from killing.
+    /// While a server ends it counts as running, so nobody starts another on its port or
+    /// deletes its folder.
+    ///
+    /// This is also what `lerevar-host` does after a fault of its own, so a poisoned lock
+    /// does not keep it from killing.
     pub fn stop_blocking(
         &self,
         sink: Option<Arc<dyn EventSink>>,
@@ -244,19 +258,28 @@ impl ProcessManager {
         role: ProcessRole,
     ) -> Result<bool, String> {
         let key = Self::key(instance_id, role);
-        let child_arc = {
-            let mut guard = self
-                .processes
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            guard.remove(&key).map(|managed| managed.child)
+        let found = {
+            let mut guard = self.lock_processes();
+            guard.get_mut(&key).map(|managed| {
+                let ending = std::mem::replace(&mut managed.ending, true);
+                (managed.child.clone(), ending)
+            })
         };
-
-        let Some(child_arc) = child_arc else {
+        let Some((child_arc, already_ending)) = found else {
             return Ok(false);
         };
+        if already_ending {
+            while self.is_managed(&key, &child_arc) {
+                thread::sleep(LOOK);
+            }
+            return Ok(true);
+        }
 
-        let exit_code = kill_and_reap(&child_arc, self.ends_whole_groups);
+        let exit_code = match role {
+            ProcessRole::Client => kill_and_reap(&child_arc, self.ends_whole_groups),
+            ProcessRole::Server => end_and_reap(&child_arc, self.time_to_end),
+        };
+        self.forget(&key, &child_arc);
         if role == ProcessRole::Client {
             self.restore_openmw_session_if_any();
         }
@@ -280,16 +303,34 @@ impl ProcessManager {
         Ok(true)
     }
 
+    /// Also after a panic of somebody who had it: the map is never left half changed.
+    fn lock_processes(&self) -> MutexGuard<'_, HashMap<String, ManagedProcess>> {
+        self.processes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_ending(&self, key: &str) -> bool {
+        let processes = self.lock_processes();
+        processes.get(key).is_some_and(|managed| managed.ending)
+    }
+
+    /// Whether the entry of `key` is that of `child`, and not of one that was launched since.
+    fn is_managed(&self, key: &str, child: &Arc<Mutex<Option<Child>>>) -> bool {
+        let processes = self.lock_processes();
+        let managed = processes.get(key);
+        managed.is_some_and(|managed| Arc::ptr_eq(&managed.child, child))
+    }
+
     /// Drops the entry of a process that is gone, unless another one was
     /// launched under the same key since.
     fn forget(&self, key: &str, gone: &Arc<Mutex<Option<Child>>>) {
-        if let Ok(mut guard) = self.processes.lock() {
-            if guard
-                .get(key)
-                .is_some_and(|managed| Arc::ptr_eq(&managed.child, gone))
-            {
-                guard.remove(key);
-            }
+        let mut guard = self.lock_processes();
+        if guard
+            .get(key)
+            .is_some_and(|managed| Arc::ptr_eq(&managed.child, gone))
+        {
+            guard.remove(key);
         }
     }
 
@@ -368,6 +409,9 @@ impl ProcessManager {
         let Some(managed) = guard.get(&key) else {
             return Ok(false);
         };
+        if managed.ending {
+            return Ok(true);
+        }
 
         let child_arc = managed.child.clone();
         drop(guard);
@@ -480,12 +524,56 @@ fn exited_but_not_reaped(pid: u32) -> Option<bool> {
     Some(unsafe { info.si_pid() } != 0)
 }
 
+/// Asks the server in `child_arc` to end, waits up to `time_to_end` until it has, and
+/// kills it if it has not. Whatever it started and left behind in its process group goes
+/// with it either way. The answer is that of [`kill_and_reap`].
+///
+/// The child is out of its slot from the start, so the exit watcher leaves it alone.
+fn end_and_reap(
+    child_arc: &Arc<Mutex<Option<Child>>>,
+    time_to_end: Duration,
+) -> Option<Option<i32>> {
+    let mut child = {
+        let mut slot = child_arc.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.take()?
+    };
+    if matches!(exit_of(&mut child, true), Ok(Some(_))) {
+        return Some(reap(child));
+    }
+    match ask_to_end(&mut child) {
+        Ok(()) => {
+            let asked = Instant::now();
+            while asked.elapsed() < time_to_end {
+                thread::sleep(LOOK);
+                if matches!(exit_of(&mut child, true), Ok(Some(_))) {
+                    return Some(reap(child));
+                }
+            }
+            log::warn!(
+                "The TES3MP server did not end within {time_to_end:?} and is killed. What its \
+                 scripts had not written down is lost."
+            );
+        }
+        Err(error) => {
+            log::warn!("The TES3MP server cannot be asked to end and is killed: {error}")
+        }
+    }
+    #[cfg(unix)]
+    kill_process_group(child.id());
+    let _ = child.kill();
+    Some(reap(child))
+}
+
+fn reap(mut child: Child) -> Option<i32> {
+    child.wait().ok().and_then(|status| status.code())
+}
+
 /// Kill and reap the child held in `child_arc`, if any. `None` means the
 /// slot was already empty (a race with natural exit — the exit watcher
 /// already emitted its own status); `Some(code)` means this call did the
 /// killing, with `code` its exit code if captured. Shared by the
 /// non-blocking (`stop_child_in_background`) and blocking (`stop_blocking`)
-/// shutdown paths so both kill the same way.
+/// ways to stop a client so both kill the same way.
 fn kill_and_reap(child_arc: &Arc<Mutex<Option<Child>>>, end_group: bool) -> Option<Option<i32>> {
     let mut slot = child_arc.lock().unwrap_or_else(PoisonError::into_inner);
     let mut child = slot.take()?;
@@ -501,7 +589,7 @@ fn kill_and_reap(child_arc: &Arc<Mutex<Option<Child>>>, end_group: bool) -> Opti
         kill_process_group(child.id());
         let _ = child.kill();
     }
-    Some(child.wait().ok().and_then(|s| s.code()))
+    Some(reap(child))
 }
 
 /// Kill and reap a child on a background thread so Tauri commands never block on `wait()`.
@@ -600,7 +688,6 @@ mod tests {
     use super::*;
     use crate::reporter::CollectingEventSink;
     use std::process::{Command, Stdio};
-    use std::time::Instant;
 
     const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -763,6 +850,7 @@ mod tests {
             ManagedProcess {
                 child: Arc::new(Mutex::new(Some(short_lived_child()))),
                 started_at: Utc::now(),
+                ending: false,
             },
         );
         drop(processes);
@@ -826,7 +914,7 @@ mod tests {
         manager.client_started(client.id());
         manager.insert("inst", ProcessRole::Client, client).unwrap();
 
-        assert!(manager.stop(None, "inst", ProcessRole::Client).unwrap());
+        assert!(manager.stop_client(None, "inst").unwrap());
         let start = Instant::now();
         while manager.has_openmw_session() {
             assert!(start.elapsed() < DEADLINE, "the session never ended");
@@ -922,67 +1010,143 @@ mod tests {
         }
     }
 
+    /// A folder for one test, which goes with it.
     #[cfg(unix)]
-    #[test]
-    fn stop_kills_the_grandchild_in_the_process_group() {
+    struct Scratch(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl Scratch {
+        fn new(label: &str) -> Self {
+            let name = format!("lerevar-state-{label}-{}", std::process::id());
+            let dir = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn written(&self, file: &str) -> Option<String> {
+            let text = std::fs::read_to_string(self.0.join(file)).ok()?;
+            text.ends_with('\n').then(|| text.trim().to_string())
+        }
+
+        fn wait_for(&self, file: &str) -> String {
+            let start = Instant::now();
+            loop {
+                if let Some(text) = self.written(file) {
+                    return text;
+                }
+                assert!(start.elapsed() < DEADLINE, "{file} was never written");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A shell that does as `script` says in `dir`, after it has started a program that
+    /// goes on by itself. Returns both, and the program goes with its guard.
+    #[cfg(unix)]
+    fn server(dir: &Scratch, script: &str) -> (Child, KillOnDrop, libc::pid_t) {
         use std::os::unix::process::CommandExt;
 
-        let dir =
-            std::env::temp_dir().join(format!("lerevar-state-group-kill-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let pid_file = dir.join("sleeper.pid");
-
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg("sleep 300 & echo $! > \"$1\"; wait")
-            .arg("sh")
-            .arg(&pid_file)
-            .stdin(Stdio::null())
+        let child = Command::new("sh")
+            .args(["-c", &format!("sleep 300 & echo $! > sleeper; {script}")])
+            .current_dir(&dir.0)
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0);
-        let child = command.spawn().expect("spawn wrapper");
-        let mut wrapper_guard = KillOnDrop(libc::pid_t::try_from(child.id()).ok());
-
-        let manager = ProcessManager::new();
-        manager
-            .insert("inst", ProcessRole::Server, child)
-            .expect("insert");
-
-        let start = Instant::now();
-        let sleeper: libc::pid_t = loop {
-            if let Some(pid) = std::fs::read_to_string(&pid_file)
-                .ok()
-                .and_then(|text| text.trim().parse().ok())
-            {
-                break pid;
-            }
-            assert!(
-                start.elapsed() < DEADLINE,
-                "the wrapper never wrote its sleeper's pid"
-            );
-            thread::sleep(Duration::from_millis(10));
-        };
-        let _sleeper_guard = KillOnDrop(Some(sleeper));
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let sleeper = dir.wait_for("sleeper").parse().unwrap();
         assert!(!process_gone(sleeper), "the sleeper should be running");
+        (child, KillOnDrop(Some(sleeper)), sleeper)
+    }
+
+    #[cfg(unix)]
+    fn wait_until_gone(pid: libc::pid_t) {
+        let start = Instant::now();
+        while !process_gone(pid) {
+            assert!(start.elapsed() < DEADLINE, "{pid} survived the stop");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Asked first, on the app's own hosting as well, and nothing that it started is left.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_ends_in_order_and_takes_the_rest_of_its_group_along() {
+        let dir = Scratch::new("in-order");
+        let (child, _guard, sleeper) = server(&dir, "read -r _ && echo saved > world; exit 4");
+        let sink = Arc::new(CollectingEventSink::default());
+        let manager = ProcessManager::new();
+        manager.insert("inst", ProcessRole::Server, child).unwrap();
 
         assert!(manager
-            .stop_blocking(None, "inst", ProcessRole::Server)
-            .expect("stop_blocking"));
-        // stop_blocking reaped the wrapper; its pid may be reused from here.
-        wrapper_guard.0 = None;
+            .stop_blocking(Some(sink.clone()), "inst", ProcessRole::Server)
+            .unwrap());
+        assert_eq!(dir.written("world").as_deref(), Some("saved"));
+        assert_eq!(sink.events().len(), 1);
+        assert_eq!(sink.events()[0].1["exitCode"], 4);
+        wait_until_gone(sleeper);
+    }
 
-        let start = Instant::now();
-        while !process_gone(sleeper) {
-            assert!(
-                start.elapsed() < Duration::from_secs(2),
-                "the grandchild {sleeper} survived the stop"
-            );
-            thread::sleep(Duration::from_millis(20));
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_does_not_answer_is_killed_with_its_group() {
+        let dir = Scratch::new("no-answer");
+        let (child, _guard, sleeper) = server(&dir, "wait");
+        let wrapper = libc::pid_t::try_from(child.id()).unwrap();
+        let manager = ProcessManager {
+            time_to_end: Duration::from_millis(50),
+            ..ProcessManager::new()
+        };
+        manager.insert("inst", ProcessRole::Server, child).unwrap();
+
+        // On a thread, as it would wait for ever if nothing were killed.
+        let (tell, told) = std::sync::mpsc::channel();
+        thread::spawn(move || tell.send(manager.stop_blocking(None, "inst", ProcessRole::Server)));
+        let stopped = told.recv_timeout(DEADLINE);
+        if stopped.is_err() {
+            drop(KillOnDrop(Some(wrapper)));
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(stopped, Ok(Ok(true)));
+        wait_until_gone(sleeper);
+    }
+
+    /// It still has its port and writes its world.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_counts_as_running_until_it_has_ended() {
+        let dir = Scratch::new("ending");
+        let script = "read -r _; echo asked > asked; while [ ! -e done ]; do sleep 0.01; done";
+        let (child, _guard, _) = server(&dir, script);
+        let manager = ProcessManager::new();
+        manager.insert("inst", ProcessRole::Server, child).unwrap();
+        thread::scope(|scope| {
+            let stop = || manager.stop_blocking(None, "inst", ProcessRole::Server);
+            let first = scope.spawn(stop);
+            dir.wait_for("asked");
+            let second = scope.spawn(stop);
+            let running = manager.is_running("inst", ProcessRole::Server);
+            let launch = manager.ensure_can_launch("inst", ProcessRole::Server);
+            let waits = !second.is_finished();
+            std::fs::write(dir.0.join("done"), "").unwrap();
+            assert_eq!((running, waits), (Ok(true), true));
+            assert!(launch.unwrap_err().contains("still ending"));
+            assert_eq!(first.join().unwrap(), Ok(true));
+            assert_eq!(second.join().unwrap(), Ok(true));
+        });
+        assert_eq!(manager.is_running("inst", ProcessRole::Server), Ok(false));
+        assert_eq!(
+            manager.ensure_can_launch("inst", ProcessRole::Server),
+            Ok(())
+        );
     }
 
     /// The wrapper script dies and the server it started lives on, which would

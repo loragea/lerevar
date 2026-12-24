@@ -73,6 +73,15 @@ fn configure_tes3mp_command(command: &mut Command, working_dir: &Path) {
     }
 }
 
+/// Has the server end when it is asked to (`orderly_end.rs`).
+fn let_end_in_order(command: &mut Command) {
+    // Nobody reads this one on Windows, where the console is typed into.
+    #[cfg(not(windows))]
+    command.stdin(Stdio::piped());
+    #[cfg(windows)]
+    let _ = command;
+}
+
 pub fn find_executable(root: &Path, names: &[&str], max_depth: u32) -> Option<PathBuf> {
     if max_depth == 0 {
         return None;
@@ -331,6 +340,7 @@ pub fn launch_tes3mp_server_requiring(
 
     let mut command = Command::new(&exe);
     configure_tes3mp_command(&mut command, exe.parent().unwrap_or(&tes3mp_dir));
+    let_end_in_order(&mut command);
     direct_server(&mut command, instance_root)?;
 
     let mut child = command
@@ -410,13 +420,17 @@ fn may_be_run(program: &Path) -> bool {
     unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
 }
 
+/// Blocking for a server, which gets time to end in order; a client is killed.
 pub fn stop_tes3mp_process(
     sink: Arc<dyn EventSink>,
     manager: &ProcessManager,
     instance_id: &str,
     role: ProcessRole,
 ) -> Result<bool, String> {
-    manager.stop(Some(sink), instance_id, role)
+    match role {
+        ProcessRole::Client => manager.stop_client(Some(sink), instance_id),
+        ProcessRole::Server => manager.stop_blocking(Some(sink), instance_id, role),
+    }
 }
 
 #[cfg(test)]

@@ -28,7 +28,8 @@ Tauri 2 application, three parts:
     `list_file.rs` writes it, `manage.rs`, `making.rs` and `settings.rs` are what co-admins do
     to the servers, `copying.rs` copies one and `deletion.rs` is the only code that
     deletes one),
-    process management (`process_manager/`), the loop that starts a headless
+    process management (`process_manager/`; `orderly_end.rs` asks a game server to
+    end by itself before it is killed), the loop that starts a headless
     host's dead game server again (`game_server.rs`), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
     build comes from — a release of any GitHub repository over the releases

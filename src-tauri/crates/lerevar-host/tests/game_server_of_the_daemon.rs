@@ -42,6 +42,8 @@ fn sigterm_ends_the_daemon_and_its_game_server() {
     });
     assert_eq!(daemon.terminate(), Some(0));
     daemon.wait_until_no_game_server_is_left();
+    // It was asked to, and not killed.
+    assert_eq!(daemon.pids("ends").len(), 1);
 }
 
 /// The first start waits for its port, and players are served meanwhile.
