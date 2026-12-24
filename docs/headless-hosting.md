@@ -572,6 +572,10 @@ home: that is a host without a list. Only a fault of the first server
 
 In the log, every line of another server begins with its name: `[friday] …`.
 
+**Run one daemon for each `rootPath`.** A second one with the same config, or another
+config with the same `rootPath`, would host the servers on the list as well, and two
+TES3MP servers would write the same worlds.
+
 **What differs from the first server:** `--scan` leaves the others alone, so mods that
 you copy into their folders by hand have to be put into `load-order.json` by hand too.
 A [`runtimeHint`](#suggesting-a-tes3mp-runtime-to-players-optional) is given to the
