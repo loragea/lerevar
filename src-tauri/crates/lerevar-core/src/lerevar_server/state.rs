@@ -48,6 +48,9 @@ pub struct ServerContext {
     /// file of whatever instance is hosted, as in the desktop app, where that
     /// changes.
     pub admins_file: Option<PathBuf>,
+    /// What this server's lines in the log begin with: `[friday] `, and nothing
+    /// for the first server of a host.
+    pub log_label: String,
 }
 
 impl ServerContext {
@@ -69,6 +72,7 @@ impl ServerContext {
             game_server: Arc::new(GameServer::default()),
             open_servers_allowed: false,
             admins_file: None,
+            log_label: String::new(),
         }
     }
 
@@ -79,6 +83,12 @@ impl ServerContext {
 
     pub fn with_admins_file(mut self, admins_file: PathBuf) -> Self {
         self.admins_file = Some(admins_file);
+        self
+    }
+
+    /// Has the log name this server, which is not the only one of its host.
+    pub fn with_name(mut self, name: &str) -> Self {
+        self.log_label = log_label(name);
         self
     }
 
@@ -100,4 +110,9 @@ impl ServerContext {
     pub fn shared(self) -> Arc<Self> {
         Arc::new(self)
     }
+}
+
+/// See [`ServerContext::log_label`].
+pub fn log_label(name: &str) -> String {
+    format!("[{name}] ")
 }

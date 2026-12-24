@@ -14,10 +14,12 @@
 //! a `--sync-only` daemon are in the same position).
 
 use std::io::Write;
+use std::sync::Arc;
 
 use lerevar_cli::cli::{AdminAction, AdminOptions, DownloadPageAction};
 use lerevar_core::admin::{add_admin, ROLE_ADMIN};
 use lerevar_core::admin_client::AdminClient;
+use lerevar_core::hosted_servers::HostedServers;
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{router, serve, try_bind};
@@ -73,6 +75,17 @@ async fn run(
 
 #[tokio::test]
 async fn the_cli_walks_a_package_from_upload_to_applied() {
+    walk_a_package(None).await;
+}
+
+/// Every request a command sends goes below the name in the address.
+#[tokio::test]
+async fn the_cli_does_the_same_at_an_address_with_a_path() {
+    walk_a_package(Some("friday")).await;
+}
+
+/// On a host's only server, or on the one with this name beside another.
+async fn walk_a_package(name: Option<&str>) {
     // ---- FIXTURE: a hosted instance with one package already in data/ ------------
     let root = std::env::temp_dir().join(format!(
         "lerevar-cli-admin-{}-{}",
@@ -125,14 +138,35 @@ async fn the_cli_walks_a_package_from_upload_to_applied() {
 
     let listener = try_bind(0).await.expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
+    let app = match name {
+        None => router(ctx),
+        Some(name) => {
+            // It hosts nothing, so whatever reaches it is refused.
+            let first =
+                ServerContext::new(new_shared_sync_host(), new_shared_hosting_manifest_cache());
+            let servers = Arc::new(HostedServers::with_others(first, [name.to_string()]));
+            servers.host(name, ctx);
+            servers.router()
+        }
+    };
     let server = tokio::spawn(async move {
-        let _ = serve(listener, router(ctx)).await;
+        let _ = serve(listener, app).await;
     });
 
     let created = add_admin(&data_dir, "ada", ROLE_ADMIN).expect("add admin");
-    let client = AdminClient::new("127.0.0.1", port, created.token.clone()).expect("client");
-    assert_eq!(client.base_url(), format!("http://127.0.0.1:{port}"));
-    let options = AdminOptions::default();
+    let bare = format!("http://127.0.0.1:{port}");
+    let (host, address) = match name {
+        None => ("127.0.0.1".to_string(), bare),
+        Some(name) => (format!("{bare}/{name}/"), format!("{bare}/{name}")),
+    };
+    let options = AdminOptions {
+        host: Some(host),
+        port,
+        token: Some(created.token.clone()),
+        ..AdminOptions::default()
+    };
+    let client = lerevar_cli::admin::connect(&options).await.expect("client");
+    assert_eq!(client.base_url(), address);
     let json_options = AdminOptions {
         json: true,
         ..AdminOptions::default()

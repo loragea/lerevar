@@ -32,6 +32,8 @@ encoding_rs = "0.8.35"
 rayon = "1.10"
 dirs = "6"
 axum = "0.8.9"
+# Hands a request on to the router of the server it names. axum links it anyway.
+tower = { version = "0.5", features = ["util"] }
 netstat2 = "0.11.2"
 sysinfo = "0.37.2"
 sha2 = "0.10.9"

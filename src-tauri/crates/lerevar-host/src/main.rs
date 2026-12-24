@@ -15,10 +15,11 @@ use clap::Parser;
 
 use lerevar_core::admin::admins_file_path;
 use lerevar_core::game_server::{keep_running, stop_for_good};
+use lerevar_core::hosted_servers::HostedServers;
 use lerevar_core::instance_data::resolve_package_data_dir;
 use lerevar_core::instance_setup::instance_tes3mp_dir;
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{try_bind, HostedServers, PlainHttp, Transport};
+use lerevar_core::lerevar_server::{try_bind, PlainHttp, Transport};
 use lerevar_core::port_conflict::{find_listening_process, is_addr_in_use_error};
 use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
 use lerevar_core::reporter::EventSink;
@@ -186,7 +187,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
 
     log::info!("LEREVAR SERVER: starting on port {sync_port}");
     let listener = bind_sync_port(sync_port).await?;
-    let app = HostedServers::new(server_ctx.clone()).router();
+    let app = Arc::new(HostedServers::new(server_ctx.clone())).router();
     let mut web_server = tokio::spawn(transport.serve(listener, app));
 
     let exit_code = if cli.sync_only {

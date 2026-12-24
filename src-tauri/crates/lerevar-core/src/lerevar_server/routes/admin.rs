@@ -47,7 +47,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Extension, Path as AxumPath, Request, State};
+use axum::extract::{Extension, OriginalUri, Path as AxumPath, Request, State};
 use axum::http::{
     header::{AUTHORIZATION, CONTENT_LENGTH},
     HeaderMap, StatusCode,
@@ -127,7 +127,7 @@ struct AdminErrorBody {
     error: String,
 }
 
-fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
+pub(super) fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
     let error: String = message.into();
     let logged = RefusalReason(error.chars().take(MAX_LOGGED_REASON).collect());
     (status, Extension(logged), Json(AdminErrorBody { error })).into_response()
@@ -346,11 +346,13 @@ fn refuse_outdated(headers: &HeaderMap, data_dir: &Path) -> Result<(), (StatusCo
 
 async fn authenticate(
     State(ctx): State<Arc<ServerContext>>,
+    // With the server's name, on a host that has several.
+    OriginalUri(asked): OriginalUri,
     mut request: Request,
     next: Next,
 ) -> Response {
     let method = request.method().clone();
-    let path = request.uri().path().to_string();
+    let path = asked.path().to_string();
 
     let Some(token) = bearer_token(request.headers()) else {
         log::warn!("{method} {path}: rejected, no admin bearer token");
@@ -945,8 +947,9 @@ async fn apply(
     };
     if stale {
         log::warn!(
-            "Applied {} staged package(s) and {} removal(s) for \"{}\": the running TES3MP \
+            "{}Applied {} staged package(s) and {} removal(s) for \"{}\": the running TES3MP \
              server still enforces the old plugin list until it is restarted",
+            ctx.log_label,
             outcome.plan.installs.len(),
             outcome.plan.removals.len(),
             hosted.instance_id
@@ -1107,7 +1110,8 @@ async fn restart(
     };
 
     log::info!(
-        "TES3MP server restarted by admin {} for instance \"{}\"{}",
+        "{}TES3MP server restarted by admin {} for instance \"{}\"{}",
+        ctx.log_label,
         identity.name,
         hosted.instance_id,
         match outcome.pid {

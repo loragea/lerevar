@@ -1,4 +1,3 @@
-mod hosted_servers;
 mod routes;
 pub mod state;
 
@@ -8,7 +7,7 @@ use std::pin::Pin;
 pub use axum::Router;
 use log::info;
 
-pub use hosted_servers::HostedServers;
+pub(crate) use routes::host_router;
 pub use routes::{router, MAX_PACKAGE_UPLOAD_BYTES};
 
 /// Binds through `std`, whose sockets child processes do not inherit. On

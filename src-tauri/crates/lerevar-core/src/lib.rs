@@ -23,6 +23,7 @@ pub mod connection;
 pub mod data;
 pub mod game_server;
 pub mod github_getters;
+pub mod hosted_servers;
 pub mod instance_data;
 pub mod instance_settings;
 pub mod instance_setup;
