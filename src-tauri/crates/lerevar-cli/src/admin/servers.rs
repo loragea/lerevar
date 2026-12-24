@@ -12,7 +12,7 @@ use crate::cli::{AdminOptions, ServerAction};
 
 const SERVERS_ROUTE: &str = "/admin/servers";
 
-const PASSWORD_ENV_VAR: &str = "LEREVAR_SERVER_PASSWORD";
+pub(super) const PASSWORD_ENV_VAR: &str = "LEREVAR_SERVER_PASSWORD";
 
 pub async fn run(
     client: &AdminClient,
@@ -122,6 +122,10 @@ fn password(file: Option<&Path>, environment: Option<String>) -> Result<String, 
              export {PASSWORD_ENV_VAR}."
         ));
     };
+    password_in(file)
+}
+
+pub(super) fn password_in(file: &Path) -> Result<String, String> {
     let mut password = std::fs::read_to_string(file)
         .map_err(|error| format!("Cannot read the password in {}: {error}", file.display()))?;
     if password.ends_with('\n') {

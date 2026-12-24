@@ -13,6 +13,7 @@
 
 pub mod render;
 mod servers;
+mod settings;
 pub mod token;
 
 use std::io::Write;
@@ -184,6 +185,10 @@ pub async fn run(
                 return raw(&response.body, out);
             }
             render::download_page(&response.json()?, out)
+        }
+
+        AdminAction::Settings { action } => {
+            settings::run(client, options, action.as_ref(), out).await
         }
 
         AdminAction::Server { action } => servers::run(client, options, action, out).await,

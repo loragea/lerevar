@@ -105,7 +105,7 @@ async fn not_the_first() -> Response {
 
 /// Makes the change on a blocking thread. It is not stopped when the caller goes:
 /// `authenticate` sees to that.
-async fn answer<T: Serialize + Send + 'static>(
+pub(super) async fn answer<T: Serialize + Send + 'static>(
     change: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
 ) -> Response {
     match blocking(move || Ok(change())).await {

@@ -109,8 +109,13 @@ impl std::fmt::Display for AdminProblem {
     }
 }
 
+/// For the command line. That a host does not have a route is said in plain words, as an
+/// empty `404` tells nobody anything.
 impl From<AdminProblem> for String {
     fn from(problem: AdminProblem) -> Self {
-        problem.message
+        match problem.kind {
+            AdminProblemKind::Unsupported => problem.explained().message,
+            _ => problem.message,
+        }
     }
 }

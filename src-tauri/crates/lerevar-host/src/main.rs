@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 use lerevar_core::admin::admins_file_path;
 use lerevar_core::hosted_servers::parse_game_ports;
 use lerevar_core::instance_data::resolve_package_data_dir;
-use lerevar_core::instance_setup::instance_tes3mp_dir;
+use lerevar_core::instance_setup::{clear_beside_server_cfg, instance_tes3mp_dir};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{try_bind, PlainHttp, Transport};
 use lerevar_core::port_conflict::{find_listening_process, is_addr_in_use_error};
@@ -101,6 +101,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
     // Looked at before the mods are hashed, which can take minutes: a service
     // manager starts a daemon that ended like this again every few seconds.
     drop(bind_sync_port(sync_port).await?);
+    clear_beside_server_cfg(&instance_tes3mp_dir(&instance_root));
 
     // Rebuild the manifest before hosting, exactly like the GUI's
     // set_hosting_instance: activating hosting without this served whatever

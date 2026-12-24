@@ -23,7 +23,7 @@ use lerevar_core::hosted_servers::{
     HostedServers, ListedServer, Management, NoLock, NotHosted, Runner, Taken,
 };
 use lerevar_core::instance_data::{load_load_order, load_order_path};
-use lerevar_core::instance_setup::instance_tes3mp_dir;
+use lerevar_core::instance_setup::{clear_beside_server_cfg, instance_tes3mp_dir};
 use lerevar_core::lerevar_server::state::{log_label, ServerContext};
 use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
 use lerevar_core::runtime::{server_build, RuntimeHint};
@@ -395,7 +395,11 @@ pub async fn host_others(others: Others, registry: Arc<HostedServers>, host: Arc
         let host = host.clone();
         let running = host.running.clone();
         let sync_only = host.wishes.sync_only;
-        let made = tokio::task::spawn_blocking(move || host.make_ready(&server, false));
+        let servers = registry.clone();
+        let made = tokio::task::spawn_blocking(move || {
+            servers.finish_renaming(&server);
+            host.make_ready(&server, false)
+        });
         match made.await.unwrap_or_else(|error| Err(error.to_string())) {
             Ok(ctx) => {
                 if !running.add(ctx.clone(), sync_only) {
@@ -424,6 +428,7 @@ impl Runner for Host {
         let data_dir = server.data_dir();
         let take = |claim| self.with_taken(|taken| taken.add(claim));
         let (_, password) = look_over(resolved, server, take, wishes.sync_only)?;
+        clear_beside_server_cfg(&instance_tes3mp_dir(&server.root));
         manifest::prepare(
             &server.id,
             &server.display_name,
@@ -445,6 +450,7 @@ impl Runner for Host {
         let ctx =
             ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache())
                 .with_name(&server.name)
+                .with_display_name(&server.display_name, server.listed_in())
                 .with_sink(sink.clone())
                 .with_process_manager(Arc::new(ProcessManager::ending_whole_groups()))
                 .with_open_servers_allowed(resolved.config.allow_servers_without_password)

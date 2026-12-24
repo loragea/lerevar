@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 ///
 /// Otherwise it is as if the file were written over: a link stays one and the
 /// file it leads to is replaced, a file that may not be written to is refused,
-/// and who owns it and who can read it stay the same.
+/// and who owns it and who can read it stay the same. Nobody else can read what is
+/// written beside it, which may be a password.
+///
+/// A process that is killed meanwhile leaves the file beside ([`left_beside`]).
 pub(crate) fn replace_file(path: &Path, contents: &[u8]) -> Result<(), String> {
     replace(path, contents).map_err(|error| error.to_string())
 }
@@ -23,13 +26,34 @@ fn replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     // Two writers at once each have a file of their own.
     let beside = path.with_file_name(format!("{name}.{}.tmp", uuid::Uuid::new_v4()));
-    let written = write_through(&beside, contents)
+    let written = create(&beside, before.is_some())
+        .and_then(|file| write_through(file, contents))
         .and_then(|()| before.map_or(Ok(()), |before| make_alike(&beside, &before)))
         .and_then(|()| std::fs::rename(&beside, &path));
     if written.is_err() {
         let _ = std::fs::remove_file(&beside);
     }
     written
+}
+
+/// What [`replace_file`] was writing for `path` when its process was killed. A write
+/// that is under way looks the same.
+pub(crate) fn left_beside(path: &Path) -> Vec<PathBuf> {
+    let Ok(path) = behind_links(path) else {
+        return Vec::new();
+    };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let is_left = |file: &std::ffi::OsStr| {
+        let id = file
+            .to_str()
+            .and_then(|file| file.strip_prefix(&*name)?.strip_prefix('.'))
+            .and_then(|rest| rest.strip_suffix(".tmp"));
+        id.is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
+    };
+    let beside = path.parent().map(std::fs::read_dir);
+    let files = beside.into_iter().flatten().flatten().flatten();
+    let left = files.filter(|file| is_left(&file.file_name()));
+    left.map(|file| file.path()).collect()
 }
 
 /// Where `path` leads if it is a link. There need not be a file yet.
@@ -63,8 +87,21 @@ fn make_alike(path: &Path, before: &Metadata) -> std::io::Result<()> {
     Ok(())
 }
 
-fn write_through(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut file = File::create(path)?;
+/// Makes the file at `path`: for its owner alone when it is to be made like another
+/// one, and else as any new file.
+fn create(path: &Path, for_its_owner: bool) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if for_its_owner {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = for_its_owner;
+    options.open(path)
+}
+
+fn write_through(mut file: File, contents: &[u8]) -> std::io::Result<()> {
     file.write_all(contents)?;
     file.sync_all()
 }
@@ -204,6 +241,26 @@ mod tests {
         symlink("round", folder.0.join("round")).unwrap();
         assert!(replace_file(&folder.0.join("round"), b"new").is_err());
         assert!(folder.0.join("round").is_symlink());
+    }
+
+    /// Whatever else the file is to be, and before anything is written into it.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_written_beside_a_file_is_for_nobody_else_to_read() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = Folder::new();
+        let mode = |name: &str| {
+            let about = std::fs::metadata(folder.0.join(name)).unwrap();
+            about.permissions().mode() & 0o777
+        };
+        create(&folder.0.join("beside"), true).unwrap();
+        assert_eq!(mode("beside"), 0o600);
+
+        // One that was not there is as any new file.
+        std::fs::write(folder.0.join("any"), "").unwrap();
+        replace_file(&folder.0.join("first"), b"new").unwrap();
+        assert_eq!(mode("first"), mode("any"));
     }
 
     /// The group is another one only where this user is in more than one.

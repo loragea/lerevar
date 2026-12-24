@@ -18,7 +18,7 @@ hosting: boolean,
  */
 serverName?: string | null, instanceId: string | null, 
 /**
- * From the manifest, the only place the hosting state records a name.
+ * What players are told that it is called.
  */
 instanceName: string | null, loadOrder: AdminLoadOrderSummary | null, manifest: AdminManifestSummary | null, 
 /**

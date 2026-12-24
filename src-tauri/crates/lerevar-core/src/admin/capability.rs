@@ -22,8 +22,8 @@ pub enum Capability {
     Apply,
     /// Restart the TES3MP dedicated server.
     Restart,
-    /// Change what the server tells its players, which takes effect at once:
-    /// the page its TES3MP is downloaded from.
+    /// Change what a server is to its players: the page its TES3MP is downloaded
+    /// from, its display name, its player limit and its password.
     Settings,
     /// Make, remove, restore and delete the servers of the host.
     Servers,

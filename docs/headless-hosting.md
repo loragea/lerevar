@@ -461,9 +461,10 @@ status` and the app's co-admin page say since when it is down and why the last s
 failed. TES3MP is run by a script, so a crash shows as an exit status above 128: 139 is a
 segmentation fault.
 
-Every start reads `tes3mp-server-default.cfg` again. If the password is gone from it,
-the server stays down until there is one, unless
-[the config allows servers without one](#2-a-tes3mp-server-install). After a change of
+Every start reads `tes3mp-server-default.cfg` again. What has changed in it is in force from
+then on, for the game and for syncing alike. Until then players sync with the password that
+the game asks for. If the password is gone from it, the server stays down until there is one,
+unless [the config allows servers without one](#2-a-tes3mp-server-install). After a change of
 the game port, restart the daemon: players are told the new one only then, or when a
 co-admin applies.
 
@@ -617,8 +618,11 @@ daemon has that `rootPath`.
 **You may edit `servers.json` while the daemon runs.** It reads the file again for every
 change that a co-admin makes, and keeps what it does not know. A server that you add is
 listed as not started. It starts with the daemon, or when a co-admin
-[restores](#removing-a-server) it. If the file cannot be read, the daemon changes nothing
-in it and refuses with that reason.
+[restores](#removing-a-server) it. A new `displayName` is what players are told from the next
+start of that server's game on, as when a [co-admin changes
+it](#changing-the-name-the-player-limit-and-the-password). The `hostname` in the server's cfg,
+which TES3MP itself shows, is yours to change then. If the file cannot be read, the daemon
+changes nothing in it and refuses with that reason.
 
 **What differs from the first server:** `--scan` leaves the others alone, so mods that
 you copy into their folders by hand have to be put into `load-order.json` by hand too.
@@ -627,7 +631,8 @@ players of another server as long as it runs the same TES3MP build as the first.
 
 ## Co-admins
 
-A co-admin is somebody you let change the host's mod list, and
+A co-admin is somebody you let change the host's mod list and the [name, player limit and
+password](#changing-the-name-the-player-limit-and-the-password) of its servers, and
 [make](#making-a-server) and [remove](#removing-a-server) servers beside the first, without
 giving them a shell. On a host with [several servers](#more-than-one-server) they are co-admins of all
 of them. They do it [in the desktop app](#in-the-desktop-app), with
@@ -819,6 +824,72 @@ manifest rebuild takes. A restart is serialized with apply: a `409` means one
 of the two is already running. It is also a `409` on a `--sync-only` daemon,
 which has no game server to restart.
 
+### Changing the name, the player limit and the password
+
+At a server's own address, so `$H/admin/settings` for the first server and
+`$H/friday/admin/settings` for `friday`:
+
+```
+curl -H "$A" "$H/friday/admin/settings"                          # shows them
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data @change.json "$H/friday/admin/settings"              # changes them
+```
+
+with one or more of these in `change.json`:
+
+```json
+{
+  "displayName": "Friday evenings",
+  "password": "...",
+  "maxPlayers": 8
+}
+```
+
+Both answer with the settings as they are now:
+
+```json
+{
+  "displayName": "Friday evenings",
+  "displayNameFixedBecause": null,
+  "maxPlayers": 8,
+  "hasPassword": true,
+  "waitForRestart": true
+}
+```
+
+**A change is in force from the next start of the game,** all of it together. Until then the
+game and syncing both ask for the old password, players are told the old name, and whoever
+plays stays in. A change restarts nothing: choose the moment, and
+[restart the game server](#changing-the-mod-list-over-http). A game that stops on its own
+before that comes back with the new settings.
+
+`waitForRestart` is `true` while the game runs with other settings than these. That is also so
+after you have edited the cfg, or the server's `displayName` in `servers.json`, yourself. It is
+`false` while the game is down, as its next start needs nobody.
+
+**A `--sync-only` daemon** has no game to restart, so there a change is in force for syncing at
+once, and `waitForRestart` is always `false`. If you run the game server beside it yourself,
+restart that right after, or players sync with one password and are asked for another.
+What you write into the cfg or the list yourself is in force for syncing with the next such
+change, or when the daemon starts, and nothing tells co-admins that it is not yet.
+
+The settings are written to the server's `tes3mp-server-default.cfg`, and nothing else in it
+changes. The display name of a server beside the first is also written to `servers.json`. If
+the daemon is stopped between the two, it finishes that when it starts: `renamedFrom` in the
+list is its note for that.
+
+**What stays the owner's:** the name of the first server, which is in the config, and
+`displayNameFixedBecause` says so; the address, the game port and whether the server is listed
+publicly; and whether a server may be without a password (`allowServersWithoutPassword`).
+`maxPlayers` is `null` when the cfg does not say how many can play.
+
+It answers `400` to a value that will not do and to a field that it does not know, and `409` to
+a new name for the first server and while another change is made. Then nothing is changed. On a
+server that the desktop app hosts it is `409` too. No answer has the password and nor does the
+log, which says who changed the one of which server. TES3MP's own log file in the server's
+`profile/` is another matter: TES3MP writes there what a refused player gave as the password,
+which after a change is often the old one. The new one travels in the request, so use [HTTPS](#https).
+
 ### Making a server
 
 A co-admin can make a server on a host whose owner has [opened ports for
@@ -858,7 +929,8 @@ with the name behind it, `https://mw.example.org/friday`.
   Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
   their path in the load order (`baseGameData`) and never copied.
 - The lowest of the `gamePorts` that no server has, and the password and the display name
-  from the request. It is not listed publicly. Only the owner can change that, in its cfg.
+  from the request. Co-admins can [change these two](#changing-the-name-the-player-limit-and-the-password).
+  It is not listed publicly, and only the owner can change that, in its cfg.
 - The page where players find the TES3MP, if there is one.
 
 Links are copied as what they lead to, so the new server shares no file with the other.
@@ -998,6 +1070,18 @@ otherwise — changes it, and stages the result. `order` moves the names it is
 given to the front, in that sequence, and leaves everything else in its
 existing relative order behind them. `load-order get [--pending]` and
 `load-order set <file.json>` are there for an edit none of those cover.
+
+`settings` shows the display name, the player limit and whether there is a password, and
+`settings set` [changes them](#changing-the-name-the-player-limit-and-the-password):
+
+```
+lerevar-cli admin --host $H settings
+lerevar-cli admin --host $H settings set --max-players 12 --password-file new.password
+lerevar-cli admin --host $H --server friday settings set --display-name "Friday evenings"
+```
+
+`--password-from-env` takes the new password from `LEREVAR_SERVER_PASSWORD` instead of a file.
+Afterwards the command says whether a restart is due, and how to ask for it.
 
 On a host with [several servers](#more-than-one-server), `--server friday` sends any of
 these to that server, as the address `https://mw.example.org/friday` does. The servers
@@ -1290,7 +1374,8 @@ not hashed, not served, and not required of clients.
 
 **Change the game port, password, or player cap.** Edit
 `tes3mp-server-default.cfg` and restart. The new values propagate to clients
-through the manifest.
+through the manifest. Co-admins change the last two
+[without a shell](#changing-the-name-the-player-limit-and-the-password).
 
 **Change the sync port.** Edit `syncPort` in the config and restart, or pass
 `--port` for a one-off (e.g. to test a second instance without touching the

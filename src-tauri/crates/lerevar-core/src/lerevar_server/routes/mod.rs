@@ -2,6 +2,7 @@ mod admin;
 mod by_name;
 mod health;
 mod host_admin;
+mod settings;
 mod sync;
 
 use std::sync::Arc;

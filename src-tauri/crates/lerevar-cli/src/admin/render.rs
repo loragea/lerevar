@@ -7,8 +7,8 @@
 use std::io::Write;
 
 use lerevar_core::admin::{
-    AdminPendingChanges, AdminServer, AdminServerDeleted, AdminServerState, AdminServers,
-    AdminStatus, StagedPackage,
+    AdminPendingChanges, AdminServer, AdminServerDeleted, AdminServerSettings, AdminServerState,
+    AdminServers, AdminStatus, StagedPackage,
 };
 use lerevar_core::admin_client::host_words;
 
@@ -270,6 +270,37 @@ pub fn restarted(body: &serde_json::Value, out: Out) -> Result<(), String> {
     }
     if let Some(started) = body["startedAt"].as_str() {
         say!(out, "Up since {started}.");
+    }
+    Ok(())
+}
+
+/// `/admin/settings`, for a look and after a change alike.
+pub fn settings(settings: &AdminServerSettings, address: &str, out: Out) -> Result<(), String> {
+    say!(out, "Server      {address}");
+    say!(out, "Name        {}", host_words(&settings.display_name));
+    if let Some(why) = &settings.display_name_fixed_because {
+        say!(out, "            {}", host_words(why));
+    }
+    match settings.max_players {
+        Some(1) => say!(out, "Room for    1 player"),
+        Some(most) => say!(out, "Room for    {most} players"),
+        None => say!(out, "Room for    as many as TES3MP allows on its own"),
+    }
+    let password = match settings.has_password {
+        true => "yes",
+        false => "no, so anybody can join",
+    };
+    say!(out, "Password    {password}");
+    if settings.wait_for_restart {
+        say!(
+            out,
+            "\nThe game still runs with what it was started with, and players need the \
+             password from then.\nA restart changes that, and sends everybody who plays \
+             out:\n    \
+             lerevar-cli admin --host {address} restart"
+        );
+    } else {
+        say!(out, "\nNo restart is due.");
     }
     Ok(())
 }

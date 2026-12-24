@@ -70,7 +70,7 @@ pub struct AdminStatus {
     #[ts(optional = nullable)]
     pub server_name: Option<String>,
     pub instance_id: Option<String>,
-    /// From the manifest, the only place the hosting state records a name.
+    /// What players are told that it is called.
     pub instance_name: Option<String>,
     pub load_order: Option<AdminLoadOrderSummary>,
     pub manifest: Option<AdminManifestSummary>,

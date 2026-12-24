@@ -11,14 +11,14 @@ use serde::Serialize;
 use tokio::fs::File;
 use tokio_util::io::ReaderStream;
 
-use crate::instance_data::{load_manifest, manifest_path};
+use crate::instance_data::{load_manifest, manifest_path, LerevarManifest};
 use crate::instance_settings::enforces_data_files;
 use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use crate::lerevar_server::state::ServerContext;
 use crate::runtime::{
     advertised_download_page, server_build, BuildHash, DownloadPage, RuntimeHint,
 };
-use crate::sync_auth::{sync_password_matches, SYNC_PASSWORD_HEADER};
+use crate::sync_auth::{sync_password_matches, sync_password_required, SYNC_PASSWORD_HEADER};
 use crate::sync_host::{get_package_file_path, NOT_HOSTING};
 use crate::sync_paths::normalize_manifest_file_path;
 
@@ -52,7 +52,7 @@ pub(super) struct ManifestSummary {
 impl ManifestSummary {
     /// The summary for `manifest`, given the facts that live outside it.
     pub(super) fn of(
-        manifest: &crate::instance_data::LerevarManifest,
+        manifest: &LerevarManifest,
         password_required: bool,
         runtime_hint: Option<RuntimeHint>,
         tes3mp_build: Option<BuildHash>,
@@ -124,46 +124,69 @@ async fn hosting_data_dir(
     Ok(data_dir)
 }
 
-fn verify_sync_password(
-    state: &ServerContext,
-    headers: &HeaderMap,
-) -> Result<(), (StatusCode, String)> {
-    let expected = {
+/// What players go by at one moment: what the game was last started with, whatever the
+/// server's cfg or the manifest on disk say by now.
+struct InForce {
+    password: String,
+    /// Where the manifest does not say it.
+    name: Option<String>,
+}
+
+impl InForce {
+    fn of(state: &ServerContext) -> Result<Self, (StatusCode, String)> {
         let host = state.sync_host.lock().map_err(|_| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Lock poisoned".to_string(),
             )
         })?;
-
-        if let Some(password) = host.hosting_sync_password.as_ref() {
-            password.clone()
-        } else {
-            let instance_root = host
-                .hosting_instance_root
-                .clone()
-                .ok_or((StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING.to_string()))?;
-            drop(host);
-
-            let tes3mp_dir = instance_tes3mp_dir(&instance_root);
-            read_tes3mp_server_settings(&tes3mp_dir)
-                .map_err(|error| {
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        format!("Failed to read TES3MP server password: {error}"),
-                    )
-                })?
-                .password
+        let name = host.hosting_name.clone();
+        if let Some(password) = host.hosting_sync_password.clone() {
+            return Ok(Self { password, name });
         }
-    };
+        let instance_root = host
+            .hosting_instance_root
+            .clone()
+            .ok_or((StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING.to_string()))?;
+        drop(host);
+
+        let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(&instance_root));
+        let password = settings
+            .map_err(|error| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Failed to read TES3MP server password: {error}"),
+                )
+            })?
+            .password;
+        Ok(Self { password, name })
+    }
+
+    /// The manifest on disk is from its last build, which may have read a password that
+    /// the game does not ask for yet. Whoever is let in with the old one must not learn
+    /// the new one from it.
+    fn put_into(self, manifest: &mut LerevarManifest) {
+        manifest.tes3mp_server_password = self.password;
+        if let Some(name) = self.name {
+            manifest.instance_name = name;
+        }
+    }
+}
+
+/// Returns what was in force when the password was looked at.
+fn verify_sync_password(
+    state: &ServerContext,
+    headers: &HeaderMap,
+) -> Result<InForce, (StatusCode, String)> {
+    let in_force = InForce::of(state)?;
 
     // Not `to_str`, which gives up at the first letter outside ASCII.
     let provided = headers
         .get(SYNC_PASSWORD_HEADER)
         .and_then(|value| std::str::from_utf8(value.as_bytes()).ok());
 
-    if sync_password_matches(&expected, provided) {
-        Ok(())
+    if sync_password_matches(&in_force.password, provided) {
+        Ok(in_force)
     } else {
         Err((
             StatusCode::UNAUTHORIZED,
@@ -173,36 +196,7 @@ fn verify_sync_password(
 }
 
 pub(super) fn password_required(state: &ServerContext) -> Result<bool, (StatusCode, String)> {
-    let expected = {
-        let host = state.sync_host.lock().map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Lock poisoned".to_string(),
-            )
-        })?;
-
-        if let Some(password) = host.hosting_sync_password.as_ref() {
-            password.clone()
-        } else {
-            let instance_root = host
-                .hosting_instance_root
-                .clone()
-                .ok_or((StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING.to_string()))?;
-            drop(host);
-
-            let tes3mp_dir = instance_tes3mp_dir(&instance_root);
-            read_tes3mp_server_settings(&tes3mp_dir)
-                .map_err(|error| {
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        format!("Failed to read TES3MP server password: {error}"),
-                    )
-                })?
-                .password
-        }
-    };
-
-    Ok(crate::sync_auth::sync_password_required(&expected))
+    Ok(sync_password_required(&InForce::of(state)?.password))
 }
 
 /// The runtime hint the hosted instance advertises, snapshotted into the
@@ -243,10 +237,11 @@ async fn root_manifest_summary(
     State(state): State<Arc<ServerContext>>,
     headers: HeaderMap,
 ) -> Result<Json<ManifestSummary>, (StatusCode, String)> {
-    verify_sync_password(&state, &headers)?;
+    let in_force = verify_sync_password(&state, &headers)?;
     let data_dir = hosting_data_dir(&state).await?;
-    let manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    let password_required = password_required(&state)?;
+    let mut manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    let password_required = sync_password_required(&in_force.password);
+    in_force.put_into(&mut manifest);
     let runtime_hint = hosting_runtime_hint(&state)?;
     let tes3mp_build = hosting_tes3mp_build(&state)?;
 
@@ -262,10 +257,11 @@ async fn root_manifest_summary(
 async fn get_full_manifest(
     State(state): State<Arc<ServerContext>>,
     headers: HeaderMap,
-) -> Result<Json<crate::instance_data::LerevarManifest>, (StatusCode, String)> {
-    verify_sync_password(&state, &headers)?;
+) -> Result<Json<LerevarManifest>, (StatusCode, String)> {
+    let in_force = verify_sync_password(&state, &headers)?;
     let data_dir = hosting_data_dir(&state).await?;
     let mut manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    in_force.put_into(&mut manifest);
 
     // Clients stop a player whose files the server would refuse. A server that
     // compares nothing refuses no edition, and an empty checksum list is how

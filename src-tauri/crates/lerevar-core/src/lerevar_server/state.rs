@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::game_server::GameServer;
+use crate::hosted_servers::read_server_list;
 use crate::process_manager::ProcessManager;
 use crate::reporter::{EventSink, NullEventSink};
 use crate::sync_host::{SharedHostingManifestCache, SharedSyncHost};
@@ -50,6 +51,9 @@ pub struct ServerContext {
     pub admins_file: Option<PathBuf>,
     /// Its word in the address, and `None` for the first server of a host.
     pub name: Option<String>,
+    /// The list that says what this server is called. `None` for one that is called what
+    /// its manifest says, as the first server of a host.
+    pub listed_in: Option<PathBuf>,
     /// Set once the server has been removed. Whoever waited for
     /// [`Self::admin_write_lock`] meanwhile must not write to its folder any more.
     pub gone: Arc<AtomicBool>,
@@ -78,6 +82,7 @@ impl ServerContext {
             open_servers_allowed: false,
             admins_file: None,
             name: None,
+            listed_in: None,
             gone: Arc::new(AtomicBool::new(false)),
             log_label: String::new(),
         }
@@ -98,6 +103,28 @@ impl ServerContext {
         self.log_label = log_label(name);
         self.name = Some(name.to_string());
         self
+    }
+
+    /// Has players told this name, whatever the manifest says, and from the next start of
+    /// the game on what the list says then.
+    pub fn with_display_name(mut self, display_name: &str, listed_in: PathBuf) -> Self {
+        self.listed_in = Some(listed_in);
+        if let Ok(mut host) = self.sync_host.lock() {
+            host.hosting_name = Some(display_name.to_string());
+        }
+        self
+    }
+
+    /// What the server is called from the next start of its game on: what the list says
+    /// now, or what players are told already where it says nothing.
+    pub(crate) fn display_name(&self) -> Option<String> {
+        let records = read_server_list(self.listed_in.as_ref()?).ok().flatten();
+        let mut records = records.unwrap_or_default().into_iter();
+        let listed = records.find(|record| Some(&record.name) == self.name.as_ref());
+        listed.map(|record| record.display_name).or_else(|| {
+            let host = self.sync_host.lock();
+            host.ok().and_then(|host| host.hosting_name.clone())
+        })
     }
 
     pub fn with_sink(mut self, sink: Arc<dyn EventSink>) -> Self {
