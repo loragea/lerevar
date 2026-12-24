@@ -26,6 +26,10 @@ const STATUS_ROUTE: &str = "/admin/status";
 const LOAD_ORDER_ROUTE: &str = "/admin/load-order";
 const DOWNLOAD_PAGE_ROUTE: &str = "/admin/download-page";
 
+pub(super) async fn read_status(client: &AdminClient) -> Result<AdminStatus, AdminProblem> {
+    client.get(STATUS_ROUTE).await?.into_success()?.parse()
+}
+
 /// How often an edit is made again because somebody else was faster.
 const EDIT_ATTEMPTS: usize = 5;
 
@@ -49,7 +53,7 @@ impl ServerState {
         let mut attempts = 0;
         loop {
             attempts += 1;
-            let status: AdminStatus = client.get(STATUS_ROUTE).await?.into_success()?.parse()?;
+            let status = read_status(client).await?;
             let load_order: AdminLoadOrder = client
                 .get(LOAD_ORDER_ROUTE)
                 .await?

@@ -678,12 +678,13 @@ async fn a_joined_server_is_recognised_by_the_address_it_was_joined_at() {
         .add(&host.address, &host.address, &host.token)
         .await
         .unwrap();
-    assert!(hosts.list(&config).unwrap()[0].instance_ids.is_empty());
+    assert!(hosts.list(&config).unwrap()[0].joined.is_empty());
     let again = hosts
         .add(&host.address, "http://mw.example.org", &host.token)
         .await
         .unwrap();
     assert_eq!(again, id);
-    assert_eq!(hosts.list(&config).unwrap()[0].instance_ids, ["friday"]);
-    assert_eq!(hosts.client(&id).unwrap().base_url(), host.address);
+    let joined = &hosts.list(&config).unwrap()[0].joined;
+    assert_eq!(joined[0].instance_id, "friday");
+    assert_eq!(hosts.client(&id, "").unwrap().base_url(), host.address);
 }

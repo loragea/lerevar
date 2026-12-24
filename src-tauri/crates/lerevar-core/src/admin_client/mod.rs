@@ -12,11 +12,12 @@ pub mod load_order;
 pub mod problem;
 pub mod saved_hosts;
 pub mod server;
+pub mod servers;
 pub mod upload;
 
 pub use archive::package_name_from_archive;
 pub use client::{AdminClient, Response};
 pub use host_text::host_words;
 pub use problem::{AdminProblem, AdminProblemKind};
-pub use saved_hosts::{AdminAddress, FoundAddress, SavedHost, SavedHosts};
+pub use saved_hosts::{AdminAddress, FoundAddress, JoinedServer, SavedHost, SavedHosts};
 pub use upload::{AdminUploads, ChosenArchive, ADMIN_UPLOAD_EVENT};

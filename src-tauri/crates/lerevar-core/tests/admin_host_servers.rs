@@ -1,0 +1,463 @@
+//! A host with several servers, as the app's co-admin page uses it: where the token
+//! of a saved address goes, and what is made of a list that a host sends.
+
+mod co_admin_host;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use co_admin_host::scratch;
+use lerevar_core::admin::AdminNewServer;
+use lerevar_core::admin_client::servers::{
+    make_server, purge_server, read_servers, remove_server, restore_server, HostServers,
+};
+use lerevar_core::admin_client::{AdminClient, AdminProblemKind, SavedHost, SavedHosts};
+use lerevar_core::data::LerevarConfig;
+use serde_json::{json, Value};
+
+const TOKEN: &str = "adas-token";
+
+/// Whoever answers at some paths, with everything they were asked.
+struct Stub {
+    address: String,
+    /// The path and the token of each request.
+    asked: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl Stub {
+    /// `answers` are status and body by path. Anything else is an empty 404, and any
+    /// other token than `TOKEN` is refused.
+    async fn start(answers: &[(&str, u16, Value)]) -> Self {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let heard = asked.clone();
+        let answers: HashMap<_, _> = answers
+            .iter()
+            .map(|(path, status, body)| (path.to_string(), (*status, body.to_string())))
+            .collect();
+        let handler = move |request: axum::extract::Request| async move {
+            let path = request.uri().path().to_string();
+            let token = request.headers().get("authorization");
+            let token = token.map_or("", |token| token.to_str().unwrap());
+            let token = token.trim_start_matches("Bearer ").to_string();
+            let known = token == TOKEN;
+            heard.lock().unwrap().push((path.clone(), token));
+            let (status, body) = match answers.get(&path) {
+                _ if !known => (401, json!({"error": "Who are you?"}).to_string()),
+                Some(answer) => answer.clone(),
+                None => (404, String::new()),
+            };
+            (axum::http::StatusCode::from_u16(status).unwrap(), body)
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let router = axum::Router::new().fallback(handler);
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        Self { address, asked }
+    }
+
+    fn asked(&self) -> Vec<String> {
+        let mut asked = std::mem::take(&mut *self.asked.lock().unwrap());
+        asked.dedup();
+        asked.into_iter().map(|(path, _)| path).collect()
+    }
+}
+
+/// The app's saved hosts, in a folder that goes with them.
+struct Profile {
+    folder: PathBuf,
+    hosts: SavedHosts,
+}
+
+impl Profile {
+    fn new() -> Self {
+        let folder = scratch("host-servers");
+        let hosts = SavedHosts::beside(&folder.join("config.json"));
+        Self { folder, hosts }
+    }
+
+    async fn add(&self, address: &str) -> String {
+        self.hosts.add(address, address, TOKEN).await.unwrap()
+    }
+
+    fn list(&self) -> Vec<SavedHost> {
+        self.hosts.list(&LerevarConfig::default()).unwrap()
+    }
+
+    fn goes_to(&self, id: &str, server: &str) -> String {
+        let client = self.hosts.client(id, server).unwrap();
+        client.base_url().to_string()
+    }
+}
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn status(server_name: Value) -> Value {
+    let instance_name = format!("On {}", server_name.as_str().unwrap_or_default());
+    json!({
+        "hosting": true, "serverName": server_name, "instanceId": "id",
+        "instanceName": instance_name, "loadOrder": null, "manifest": null,
+        "tes3mpServerRunning": true, "tes3mpServerStartedAt": null, "tes3mpServerDown": null,
+        "pendingChanges": null, "tes3mpPluginListStale": false, "tes3mpDownloadPage": null,
+        "revision": "1",
+    })
+}
+
+fn load_order() -> Value {
+    json!({
+        "current": {"version": 1, "entries": []}, "pending": null, "pluginOrder": [],
+        "revision": "1",
+    })
+}
+
+fn server(name: &str) -> Value {
+    json!({
+        "name": name, "displayName": format!("On {name}"), "first": name.is_empty(),
+        "state": "running", "error": null, "gamePort": 25565, "gameServerRunning": true,
+        "createdAt": null, "createdBy": null, "removedAt": null, "removedBy": null,
+        "deletable": false, "deletableFrom": null,
+    })
+}
+
+fn servers(names: &[&str]) -> Value {
+    let servers: Vec<_> = names.iter().map(|name| server(name)).collect();
+    json!({"canMake": true, "cannotMakeBecause": null, "freePorts": 1, "servers": servers})
+}
+
+fn new(name: &str) -> AdminNewServer {
+    AdminNewServer {
+        name: name.to_string(),
+        display_name: "Friday evenings".to_string(),
+        password: "guar".to_string(),
+        max_players: None,
+        copy_of: None,
+        with_mods: true,
+    }
+}
+
+fn client(address: &str) -> AdminClient {
+    AdminClient::new(address, 0, TOKEN.to_string())
+        .unwrap()
+        .with_time_limit()
+}
+
+#[tokio::test]
+async fn the_token_for_one_server_is_good_for_all_of_its_host() {
+    let host = Stub::start(&[
+        ("/lerevar/friday/admin/status", 200, status(json!("friday"))),
+        ("/lerevar/friday/admin/load-order", 200, load_order()),
+        ("/lerevar/admin/servers", 200, servers(&["", "friday"])),
+        ("/lerevar/admin/status", 200, status(json!(null))),
+        ("/lerevar/admin/load-order", 200, load_order()),
+        // One step further up there is somebody else.
+        ("/admin/servers", 200, servers(&["", "lerevar"])),
+    ])
+    .await;
+    let at = |path: &str| format!("{}{path}", host.address);
+    let app = Profile::new();
+    let id = app.add(&at("/lerevar/friday")).await;
+
+    assert_eq!(app.goes_to(&id, ""), at("/lerevar"));
+    assert_eq!(app.goes_to(&id, "friday"), at("/lerevar/friday"));
+    assert_eq!(app.goes_to(&id, "monday"), at("/lerevar/monday"));
+    app.hosts.read_servers(&id).await.unwrap();
+    app.hosts.read_server(&id, "").await.unwrap();
+    app.hosts.read_server(&id, "friday").await.unwrap();
+    let asked = host.asked();
+    assert!(asked.contains(&"/lerevar/admin/servers".to_string()));
+    assert!(
+        asked.iter().all(|path| path.starts_with("/lerevar/")),
+        "{asked:?}"
+    );
+
+    // The players' servers are found again by their addresses.
+    let joined = |id: &str, address: String| {
+        serde_json::from_value(json!({
+            "id": id, "name": id, "description": "", "path": "", "dataDir": "",
+            "remoteHost": address, "remoteSyncPort": 25567,
+        }))
+        .unwrap()
+    };
+    let config = LerevarConfig {
+        synced_instances: Some(vec![
+            joined("first", at("/lerevar")),
+            joined("friday", at("/lerevar/friday")),
+            joined("monday", at("/lerevar/monday")),
+            joined("above", at("")),
+            joined("beside", at("/lerevar2")),
+            joined("deeper", at("/lerevar/friday/x")),
+        ]),
+        ..LerevarConfig::default()
+    };
+    let saved = app.hosts.list(&config).unwrap().remove(0);
+    assert_eq!(saved.address.address, at("/lerevar"));
+    let found = saved.joined.iter();
+    let found: Vec<_> = found
+        .map(|joined| (joined.instance_id.as_str(), joined.server.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [("first", ""), ("friday", "friday"), ("monday", "monday")]
+    );
+}
+
+/// The address above gets no token on the word of whoever is below it.
+#[tokio::test]
+async fn the_host_is_above_only_if_the_address_ends_with_the_servers_name() {
+    for name in [
+        json!(null),
+        json!(""),
+        json!("monday"),
+        json!("riday"),
+        json!(".."),
+        json!("lerevar/friday"),
+        json!("friday/"),
+        json!("@evil.example"),
+        json!("https://evil.example"),
+    ] {
+        let host = Stub::start(&[
+            ("/lerevar/friday/admin/status", 200, status(name.clone())),
+            ("/lerevar/friday/admin/load-order", 200, load_order()),
+            ("/lerevar/admin/servers", 200, servers(&["", "friday"])),
+        ])
+        .await;
+        let address = format!("{}/lerevar/friday", host.address);
+        let app = Profile::new();
+        let id = app.add(&address).await;
+        let problem = app.hosts.read_servers(&id).await.unwrap_err();
+        assert_eq!(problem.kind, AdminProblemKind::Unsupported);
+        assert_eq!(app.goes_to(&id, ""), address, "for {name}");
+        let asked = host.asked();
+        assert!(
+            asked
+                .iter()
+                .all(|path| path.starts_with("/lerevar/friday/")),
+            "for {name}: {asked:?}"
+        );
+    }
+}
+
+/// What is above may be somebody else's, who knows neither the token nor the server.
+#[tokio::test]
+async fn an_address_whose_host_does_not_know_it_stays_on_its_own() {
+    for above in [
+        (401, json!({"error": "no"})),
+        (404, json!("")),
+        (200, servers(&["", "monday"])),
+        (200, json!("Welcome")),
+    ] {
+        let host = Stub::start(&[
+            ("/friday/admin/status", 200, status(json!("friday"))),
+            ("/friday/admin/load-order", 200, load_order()),
+            ("/admin/servers", above.0, above.1.clone()),
+        ])
+        .await;
+        let app = Profile::new();
+        let address = format!("{}/friday", host.address);
+        let id = app.add(&address).await;
+        assert_eq!(app.goes_to(&id, ""), address, "for {above:?}");
+        let read = app.hosts.read_server(&id, "").await.unwrap();
+        assert_eq!(read.status.server_name.as_deref(), Some("friday"));
+    }
+}
+
+#[tokio::test]
+async fn a_host_is_saved_once_whichever_of_its_servers_it_was_added_by() {
+    let host = Stub::start(&[
+        ("/admin/status", 200, status(json!(null))),
+        ("/admin/load-order", 200, load_order()),
+        ("/friday/admin/status", 200, status(json!("friday"))),
+        ("/friday/admin/load-order", 200, load_order()),
+        ("/admin/servers", 200, servers(&["", "friday"])),
+    ])
+    .await;
+    let friday = format!("{}/friday", host.address);
+    for [one, other] in [[&host.address, &friday], [&friday, &host.address]] {
+        let app = Profile::new();
+        let id = app.add(one).await;
+        assert_eq!(app.add(other).await, id);
+        let list = app.list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].address.address, host.address);
+        assert_eq!(list[0].server_name.as_deref(), Some("On "));
+    }
+}
+
+/// An app from before there were several servers has saved the address of one.
+#[tokio::test]
+async fn an_address_that_was_saved_before_leads_to_its_host() {
+    let host = Stub::start(&[
+        ("/friday/admin/status", 200, status(json!("friday"))),
+        (
+            "/friday/admin/servers",
+            404,
+            json!({"error": "It is at the host's own address."}),
+        ),
+        ("/admin/servers", 200, servers(&["", "friday"])),
+    ])
+    .await;
+    let app = Profile::new();
+    let saved = json!({"hosts": [{
+        "id": "old", "address": format!("{}/friday", host.address), "serverName": "Friday",
+        "token": TOKEN,
+    }]});
+    let file = app.folder.join("co-admin-hosts.json");
+    std::fs::write(&file, saved.to_string()).unwrap();
+
+    let found = app.hosts.read_servers("old").await.unwrap();
+    assert!(found.find("friday").is_some());
+    assert_eq!(app.goes_to("old", ""), host.address);
+    assert_eq!(
+        app.goes_to("old", "friday"),
+        format!("{}/friday", host.address)
+    );
+
+    // One step from what is in the file, and a step only.
+    let mut saved = saved;
+    for name in ["evil.example", "monday", "127.0.0.1"] {
+        saved["hosts"][0]["server"] = name.into();
+        std::fs::write(&file, saved.to_string()).unwrap();
+        assert_eq!(app.goes_to("old", ""), format!("{}/friday", host.address));
+    }
+}
+
+#[tokio::test]
+async fn an_older_host_has_one_server() {
+    let host = Stub::start(&[
+        ("/lerevar/admin/status", 200, status(json!(null))),
+        ("/lerevar/admin/load-order", 200, load_order()),
+    ])
+    .await;
+    let app = Profile::new();
+    let id = app.add(&format!("{}/lerevar", host.address)).await;
+    let problem = app.hosts.read_servers(&id).await.unwrap_err();
+    // What the page takes for a host with one server.
+    assert_eq!(problem.kind, AdminProblemKind::Unsupported);
+    app.hosts.read_server(&id, "").await.unwrap();
+}
+
+#[tokio::test]
+async fn what_a_host_lists_is_cut_short_and_leads_nowhere_else() {
+    let long = "x".repeat(100_000);
+    let mut list = servers(&[
+        "",
+        "friday",
+        "friday",
+        "..",
+        "/evil.example",
+        "@evil",
+        "admin",
+    ]);
+    list["canMake"] = false.into();
+    list["cannotMakeBecause"] = long.clone().into();
+    list["servers"][1] = json!({
+        "name": "friday", "displayName": format!("\u{202e}{long}"), "first": true,
+        "state": "removed", "error": long, "gamePort": null, "gameServerRunning": null,
+        "createdAt": "yesterday", "createdBy": long, "removedAt": "2026-05-31T18:00:00Z",
+        "removedBy": "ada\n", "deletable": false, "deletableFrom": long,
+    });
+    let host = Stub::start(&[("/admin/servers", 200, list)]).await;
+    let HostServers {
+        servers,
+        cannot_make_because,
+        ..
+    } = read_servers(&client(&host.address)).await.unwrap();
+
+    assert!(cannot_make_because.unwrap().chars().count() <= 601);
+    let addresses: Vec<_> = servers.iter().map(|one| one.address.clone()).collect();
+    let friday = format!("{}/friday", host.address);
+    let expected = [
+        Some(host.address.clone()),
+        Some(friday),
+        None,
+        None,
+        None,
+        None,
+    ];
+    assert_eq!(addresses, expected, "each name once");
+
+    let friday = &servers[1].server;
+    assert!(!friday.first, "only the one without a name is");
+    assert!(friday.display_name.starts_with('x') && friday.display_name.len() <= 255);
+    assert!(friday.error.as_ref().unwrap().chars().count() <= 601);
+    assert!(friday.created_by.as_ref().unwrap().len() <= 255);
+    assert_eq!(friday.removed_by.as_deref(), Some("ada "));
+    assert_eq!(friday.removed_at.as_deref(), Some("2026-05-31T18:00:00Z"));
+    assert_eq!((&friday.created_at, &friday.deletable_from), (&None, &None));
+    host.asked();
+
+    // Nor does anything that is done to a server.
+    let client = client(&host.address);
+    let app = Profile::new();
+    let saved = json!({"hosts": [{"id": "one", "address": host.address, "token": TOKEN}]});
+    std::fs::write(app.folder.join("co-admin-hosts.json"), saved.to_string()).unwrap();
+    for name in ["..", "/evil.example", "@evil", "admin", "friday/../.."] {
+        assert!(app.hosts.client("one", name).is_err(), "{name}");
+        assert!(remove_server(&client, name).await.is_err(), "{name}");
+        assert!(restore_server(&client, name).await.is_err(), "{name}");
+        assert!(purge_server(&client, name).await.is_err(), "{name}");
+        assert!(make_server(&client, &new(name)).await.is_err(), "{name}");
+    }
+    assert!(
+        remove_server(&client, "").await.is_err(),
+        "the first server"
+    );
+    assert_eq!(host.asked(), Vec::<String>::new());
+}
+
+/// Behind another address the token would be lost, with the new server's password.
+#[tokio::test]
+async fn no_request_about_the_servers_follows_a_redirect() {
+    let elsewhere = Stub::start(&[]).await;
+    let target = elsewhere.address.clone();
+    let redirect = move |request: axum::extract::Request| async move {
+        let location = format!("{target}{}", request.uri().path());
+        axum::response::Redirect::temporary(&location)
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = client(&format!("http://{}", listener.local_addr().unwrap()));
+    let router = axum::Router::new().fallback(redirect);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let problems = [
+        read_servers(&client).await.unwrap_err(),
+        make_server(&client, &new("friday")).await.unwrap_err(),
+        remove_server(&client, "friday").await.unwrap_err(),
+        restore_server(&client, "friday").await.unwrap_err(),
+        purge_server(&client, "friday").await.unwrap_err(),
+    ];
+    for problem in problems {
+        assert_eq!(problem.kind, AdminProblemKind::Redirected);
+    }
+    assert_eq!(elsewhere.asked(), Vec::<String>::new());
+}
+
+/// On a clock that jumps to whatever is waited for next.
+#[tokio::test(start_paused = true)]
+async fn a_server_may_take_an_hour_to_make() {
+    let slow = |request: axum::extract::Request| async move {
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        match request.method().as_str() {
+            "POST" => (
+                axum::http::StatusCode::CREATED,
+                server("friday").to_string(),
+            ),
+            _ => (axum::http::StatusCode::OK, servers(&[""]).to_string()),
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = client(&format!("http://{}", listener.local_addr().unwrap()));
+    let router = axum::Router::new().fallback(slow);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let made = make_server(&client, &new("friday")).await.unwrap();
+    assert_eq!(made.address, Some(format!("{}/friday", client.base_url())));
+    // What is at hand is not waited for that long.
+    let problem = read_servers(&client).await.unwrap_err();
+    assert_eq!(problem.kind, AdminProblemKind::NoAnswer);
+}

@@ -1,16 +1,18 @@
 //! Commands of the co-admin page. What they do is `lerevar_core::admin_client`;
-//! here a saved host's id becomes the client that carries its token, and a
-//! refusal gets the words the page shows.
+//! here the id of a saved host and the name of a server on it, which is empty for
+//! the first, become the client that carries the token there, and a refusal gets the
+//! words the page shows.
 
 use std::sync::{Arc, Mutex};
 
-use lerevar_core::admin::StagedPackage;
+use lerevar_core::admin::{AdminNewServer, StagedPackage};
 use lerevar_core::admin_client::load_order::LoadOrderEdit;
 use lerevar_core::admin_client::server::{self, EditedServer, Made, ManagedServer};
+use lerevar_core::admin_client::servers::{self, HostServer, HostServers};
 use lerevar_core::admin_client::{
     AdminAddress, AdminProblem, AdminUploads, ChosenArchive, FoundAddress, SavedHost, SavedHosts,
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::reporter::TauriEventSink;
 use crate::AppState;
@@ -66,28 +68,31 @@ pub fn forget_co_admin_host(hosts: State<'_, SavedHosts>, host_id: String) -> An
 pub async fn get_co_admin_server(
     hosts: State<'_, SavedHosts>,
     host_id: String,
+    server: String,
 ) -> Answer<ManagedServer> {
-    explained(hosts.read_server(&host_id).await)
+    explained(hosts.read_server(&host_id, &server).await)
 }
 
 #[tauri::command]
 pub async fn edit_co_admin_load_order(
     hosts: State<'_, SavedHosts>,
     host_id: String,
+    server: String,
     seen: String,
     edit: LoadOrderEdit,
 ) -> Answer<EditedServer> {
-    explained(server::edit_server(&hosts.client(&host_id)?, &seen, &edit).await)
+    explained(server::edit_server(&hosts.client(&host_id, &server)?, &seen, &edit).await)
 }
 
 #[tauri::command]
 pub async fn remove_co_admin_package(
     hosts: State<'_, SavedHosts>,
     host_id: String,
+    server: String,
     package: String,
     staged_at: Option<String>,
 ) -> Answer<Made> {
-    let client = hosts.client(&host_id)?;
+    let client = hosts.client(&host_id, &server)?;
     explained_after(server::remove_package(&client, &package, staged_at.as_deref()).await)
 }
 
@@ -95,26 +100,29 @@ pub async fn remove_co_admin_package(
 pub async fn apply_co_admin_changes(
     hosts: State<'_, SavedHosts>,
     host_id: String,
+    server: String,
     seen: String,
 ) -> Answer<Made> {
-    explained_after(server::apply_changes_seen(&hosts.client(&host_id)?, &seen).await)
+    explained_after(server::apply_changes_seen(&hosts.client(&host_id, &server)?, &seen).await)
 }
 
 #[tauri::command]
 pub async fn discard_co_admin_changes(
     hosts: State<'_, SavedHosts>,
     host_id: String,
+    server: String,
     seen: String,
 ) -> Answer<Made> {
-    explained_after(server::discard_changes_seen(&hosts.client(&host_id)?, &seen).await)
+    explained_after(server::discard_changes_seen(&hosts.client(&host_id, &server)?, &seen).await)
 }
 
 #[tauri::command]
 pub async fn restart_co_admin_game_server(
     hosts: State<'_, SavedHosts>,
     host_id: String,
+    server: String,
 ) -> Answer<Made> {
-    explained_after(server::restart_server(&hosts.client(&host_id)?).await)
+    explained_after(server::restart_server(&hosts.client(&host_id, &server)?).await)
 }
 
 /// An empty `page` removes the link.
@@ -122,9 +130,56 @@ pub async fn restart_co_admin_game_server(
 pub async fn set_co_admin_download_page(
     hosts: State<'_, SavedHosts>,
     host_id: String,
+    server: String,
     page: String,
 ) -> Answer<Made> {
-    explained_after(server::set_download_page(&hosts.client(&host_id)?, &page).await)
+    explained_after(server::set_download_page(&hosts.client(&host_id, &server)?, &page).await)
+}
+
+#[tauri::command]
+pub async fn list_co_admin_servers(
+    hosts: State<'_, SavedHosts>,
+    host_id: String,
+) -> Answer<HostServers> {
+    explained(hosts.read_servers(&host_id).await)
+}
+
+/// Answered when the server is up. Its password goes to the host and nowhere else.
+#[tauri::command]
+pub async fn make_co_admin_server(
+    hosts: State<'_, SavedHosts>,
+    host_id: String,
+    new: AdminNewServer,
+) -> Answer<HostServer> {
+    explained(servers::make_server(&hosts.client(&host_id, "")?, &new).await)
+}
+
+#[tauri::command]
+pub async fn remove_co_admin_server(
+    hosts: State<'_, SavedHosts>,
+    host_id: String,
+    server: String,
+) -> Answer<HostServer> {
+    explained(servers::remove_server(&hosts.client(&host_id, "")?, &server).await)
+}
+
+#[tauri::command]
+pub async fn restore_co_admin_server(
+    hosts: State<'_, SavedHosts>,
+    host_id: String,
+    server: String,
+) -> Answer<HostServer> {
+    explained(servers::restore_server(&hosts.client(&host_id, "")?, &server).await)
+}
+
+/// Returns what is left of the server, if anything.
+#[tauri::command]
+pub async fn purge_co_admin_server(
+    hosts: State<'_, SavedHosts>,
+    host_id: String,
+    server: String,
+) -> Answer<Option<String>> {
+    explained(servers::purge_server(&hosts.client(&host_id, "")?, &server).await)
 }
 
 /// Lets the co-admin choose mod archives. An empty list means they chose none.
@@ -148,14 +203,14 @@ pub async fn pick_co_admin_archives(
 #[tauri::command]
 pub async fn upload_co_admin_archive(
     app: AppHandle,
-    hosts: State<'_, SavedHosts>,
     uploads: State<'_, AdminUploads>,
     host_id: String,
+    server: String,
     upload_id: String,
     path: String,
     package_name: String,
 ) -> Answer<StagedPackage> {
-    let client = hosts.client(&host_id)?;
+    let client = app.state::<SavedHosts>().client(&host_id, &server)?;
     let sink = Arc::new(TauriEventSink::new(app));
     explained(
         uploads

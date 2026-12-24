@@ -97,7 +97,8 @@ impl Response {
                 AdminProblemKind::Unsupported
             }
             StatusCode::SERVICE_UNAVAILABLE if reported.is_some() => AdminProblemKind::NotHosting,
-            StatusCode::GATEWAY_TIMEOUT => AdminProblemKind::NoAnswer,
+            // The second is how Cloudflare says it.
+            status if matches!(status.as_u16(), 504 | 524) => AdminProblemKind::NoAnswer,
             status if status.is_server_error() => AdminProblemKind::HostFailed,
             _ => AdminProblemKind::Refused,
         };
@@ -190,6 +191,15 @@ impl AdminClient {
     ) -> Result<Response, AdminProblem> {
         let request = self.quick(self.http.post(self.url(path))).json(body);
         self.send(expecting(request, revision)).await
+    }
+
+    /// [`AdminClient::post_json`] for making a server, which takes as long as it takes.
+    pub async fn post_json_long(
+        &self,
+        path: &str,
+        body: &impl serde::Serialize,
+    ) -> Result<Response, AdminProblem> {
+        self.send(self.http.post(self.url(path)).json(body)).await
     }
 
     /// `PUT` with a file as the body, streamed off disk: a mod archive can be

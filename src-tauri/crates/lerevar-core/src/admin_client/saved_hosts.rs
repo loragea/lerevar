@@ -3,7 +3,12 @@
 //! A token can change what a whole group of players downloads, so it has a
 //! file of its own beside `config.json`, whose contents go to the web view.
 //! It leaves this module only inside an [`AdminClient`] for the address it was
-//! entered with. The web view names a host by its id ([`SavedHost`]).
+//! entered with, or for one of the same host: one co-admin's token is good for every
+//! server of it. That address may be a server's own. The host is then the one above
+//! it, once both have said so ([`SavedHosts::read_servers`]).
+//!
+//! The web view names a host by its id ([`SavedHost`]) and a server by its name,
+//! which is empty for the first.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,7 +19,10 @@ use ts_rs::TS;
 
 use super::client::AdminClient;
 use super::problem::{AdminProblem, AdminProblemKind};
-use super::server::{read_server, ManagedServer};
+use super::server::{read_server, read_status, ManagedServer};
+use super::servers::{
+    address_above, may_be_below_the_host, read_servers, server_address, HostServers,
+};
 use crate::admin::write_private;
 use crate::data::{InstanceConfig, LerevarConfig};
 use crate::sync_client::{base_url, resolve_reachable_host};
@@ -28,16 +36,51 @@ const MAX_TOKEN_LENGTH: usize = 256;
 #[serde(rename_all = "camelCase")]
 struct HostRecord {
     id: String,
-    /// As [`AdminAddress::address`].
+    /// As [`AdminAddress::address`], and what the co-admin has confirmed.
     address: String,
+    /// The name of the server that `address` is, if it is not the host's own.
+    #[serde(default)]
+    server: Option<String>,
     /// Other addresses that led here ([`FoundAddress::looked_for`]). They tell
     /// which joined servers this host runs, and no token is sent to them.
     #[serde(default)]
     also_at: Vec<String>,
-    /// What the host last called its server.
+    /// What the host last called its first server.
     #[serde(default)]
     server_name: Option<String>,
     token: String,
+}
+
+impl HostRecord {
+    /// The host's own address. Worked out anew each time, so that it is never more
+    /// than one step away from what was confirmed.
+    fn host_address(&self) -> String {
+        let above = self.server.as_deref();
+        let above = above.and_then(|name| address_above(&self.address, name));
+        above.unwrap_or_else(|| self.address.clone())
+    }
+
+    /// `address`, which led to `self.address`, without the name of the server there.
+    fn without_server(&self, address: &str) -> String {
+        let above = self.server.as_deref();
+        let above = above.and_then(|name| address_above(address, name));
+        above.unwrap_or_else(|| address.to_string())
+    }
+
+    /// Which server of this host is at `address`, and how much of that is the host's
+    /// own address.
+    fn server_at(&self, address: &str) -> Option<(usize, String)> {
+        let also = self.also_at.iter().map(|also| self.without_server(also));
+        let hosts = std::iter::once(self.host_address()).chain(also);
+        hosts
+            .filter_map(|host| {
+                let below = address.strip_prefix(&host)?;
+                let name = below.strip_prefix('/').unwrap_or(below);
+                let at = server_address(&host, name).ok()?;
+                (at == address).then(|| (host.len(), name.to_string()))
+            })
+            .max()
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -52,11 +95,24 @@ struct HostsFile {
 #[ts(export)]
 pub struct SavedHost {
     pub id: String,
+    /// The host's own.
     #[serde(flatten)]
     pub address: AdminAddress,
+    /// What the host calls its first server.
     pub server_name: Option<String>,
-    /// The joined servers that are at this address.
-    pub instance_ids: Vec<String>,
+    /// The joined servers that are at this address, or directly below it. Whether the
+    /// host has one below it, only its list of servers can say.
+    pub joined: Vec<JoinedServer>,
+}
+
+/// A server that this player has joined and is a co-admin of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JoinedServer {
+    pub instance_id: String,
+    /// Its name in the host's address, and empty for the first.
+    pub server: String,
 }
 
 /// Where a token is sent.
@@ -176,27 +232,38 @@ impl SavedHosts {
                 Some((instance, address.address))
             })
             .collect();
-        self.read()?
-            .into_iter()
+        let records = self.read()?;
+        let mut hosts = records
+            .iter()
             .map(|record| {
                 Ok(SavedHost {
-                    instance_ids: joined
-                        .iter()
-                        .filter(|(_, address)| {
-                            *address == record.address || record.also_at.contains(address)
-                        })
-                        .map(|(instance, _)| instance.id.clone())
-                        .collect(),
-                    address: AdminAddress::of(&record.address, 0).map_err(AdminProblem::local)?,
-                    id: record.id,
-                    server_name: record.server_name,
+                    id: record.id.clone(),
+                    address: AdminAddress::of(&record.host_address(), 0)
+                        .map_err(AdminProblem::local)?,
+                    server_name: record.server_name.clone(),
+                    joined: Vec::new(),
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        for (instance, address) in joined {
+            // One host may be saved below another. The nearer one it is.
+            let at = |(index, record): (usize, &HostRecord)| {
+                let (length, server) = record.server_at(&address)?;
+                Some((length, std::cmp::Reverse(index), server))
+            };
+            let nearest = records.iter().enumerate().filter_map(at).max();
+            if let Some((_, std::cmp::Reverse(index), server)) = nearest {
+                hosts[index].joined.push(JoinedServer {
+                    instance_id: instance.id.clone(),
+                    server,
+                });
+            }
+        }
+        Ok(hosts)
     }
 
     /// Saves `token` for `address`, once the host there has accepted it. An
-    /// address that is saved already keeps its id and gets the new token.
+    /// host that is saved already keeps its id and gets the new token.
     /// `looked_for` is [`FoundAddress::looked_for`].
     pub async fn add(
         &self,
@@ -227,26 +294,51 @@ impl SavedHosts {
             Err(problem) if problem.kind == AdminProblemKind::NotAllowed => None,
             Err(problem) => return Err(problem),
         };
+        let mut new = HostRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            also_at: Vec::new(),
+            address,
+            server: None,
+            server_name,
+            token: token.to_string(),
+        };
+        if let Some((server, servers)) = find_host_above(&new).await {
+            new.server = Some(server);
+            new.server_name = first_name(&servers);
+        }
+        if looked_for != new.address {
+            new.also_at.push(looked_for);
+        }
 
         self.change(|hosts| {
-            let also = (looked_for != address).then_some(looked_for);
-            let known = hosts.iter_mut().find(|host| host.address == address);
-            if let Some(host) = known {
-                host.token = token.to_string();
-                host.server_name = server_name;
-                host.also_at
-                    .extend(also.filter(|also| !host.also_at.contains(also)));
-                return host.id.clone();
+            let own_address = new.host_address();
+            let known = hosts
+                .iter_mut()
+                .find(|host| host.host_address() == own_address);
+            let Some(known) = known else {
+                let id = new.id.clone();
+                hosts.push(new);
+                return id;
+            };
+            let others = std::mem::take(&mut known.also_at);
+            let others = others.iter().map(|also| known.without_server(also));
+            let mut also_at: Vec<_> = others.collect();
+            for also in &new.also_at {
+                let also = new.without_server(also);
+                if !also_at.contains(&also) {
+                    also_at.push(also);
+                }
             }
-            let id = uuid::Uuid::new_v4().to_string();
-            hosts.push(HostRecord {
-                id: id.clone(),
-                address,
-                also_at: also.into_iter().collect(),
-                server_name,
-                token: token.to_string(),
-            });
-            id
+            // The address of the host itself is good for all of its servers.
+            if known.server.is_some() {
+                known.address = new.address;
+                known.server = new.server;
+            }
+            known.also_at = also_at;
+            known.also_at.retain(|also| *also != own_address);
+            known.server_name = new.server_name;
+            known.token = new.token;
+            known.id.clone()
         })
     }
 
@@ -255,29 +347,65 @@ impl SavedHosts {
         self.change(|hosts| hosts.retain(|host| host.id != id))
     }
 
-    /// The client for a saved host, which carries the token to its address.
-    pub fn client(&self, id: &str) -> Result<AdminClient, AdminProblem> {
-        let host = self
-            .read()?
-            .into_iter()
-            .find(|host| host.id == id)
-            .ok_or_else(|| AdminProblem::local("This host is not saved any more."))?;
-        client_for(&host.address, &host.token)
+    /// The client for a server of a saved host, which carries the token there. The
+    /// first has the empty name.
+    pub fn client(&self, id: &str, server: &str) -> Result<AdminClient, AdminProblem> {
+        let host = self.host(id)?;
+        let address = server_address(&host.host_address(), server)?;
+        client_for(&address, &host.token)
     }
 
-    /// Reads the server of a saved host, and keeps its name for the list.
-    pub async fn read_server(&self, id: &str) -> Result<ManagedServer, AdminProblem> {
-        let server = read_server(&self.client(id)?).await?;
-        let name = &server.status.instance_name;
-        let outdated = |host: &HostRecord| host.id == id && host.server_name != *name;
-        if self.read()?.iter().any(outdated) {
-            self.change(|hosts| {
-                if let Some(host) = hosts.iter_mut().find(|host| outdated(host)) {
-                    host.server_name.clone_from(name);
-                }
-            })?;
+    fn host(&self, id: &str) -> Result<HostRecord, AdminProblem> {
+        let mut hosts = self.read()?.into_iter();
+        hosts
+            .find(|host| host.id == id)
+            .ok_or_else(|| AdminProblem::local("This host is not saved any more."))
+    }
+
+    /// Reads a server of a saved host, and keeps the first one's name for the list.
+    pub async fn read_server(&self, id: &str, server: &str) -> Result<ManagedServer, AdminProblem> {
+        let read = read_server(&self.client(id, server)?).await?;
+        if server.is_empty() {
+            self.keep_name(id, read.status.instance_name.as_deref())?;
         }
-        Ok(server)
+        Ok(read)
+    }
+
+    /// Reads which servers a saved host has. If its address turns out to be that of one
+    /// of them, the host is from now on the one above.
+    pub async fn read_servers(&self, id: &str) -> Result<HostServers, AdminProblem> {
+        let problem = match read_servers(&self.client(id, "")?).await {
+            Ok(servers) => {
+                self.keep_name(id, first_name(&servers).as_deref())?;
+                return Ok(servers);
+            }
+            Err(problem) => problem,
+        };
+        let host = self.host(id)?;
+        if host.server.is_some() || !may_be_below_the_host(&problem) {
+            return Err(problem);
+        }
+        let (server, servers) = find_host_above(&host).await.ok_or(problem)?;
+        self.change(|hosts| {
+            let same = |known: &&mut HostRecord| known.id == id && known.address == host.address;
+            if let Some(known) = hosts.iter_mut().find(same) {
+                known.server = Some(server);
+                known.server_name = first_name(&servers);
+            }
+        })?;
+        Ok(servers)
+    }
+
+    fn keep_name(&self, id: &str, name: Option<&str>) -> Result<(), AdminProblem> {
+        let outdated = |host: &HostRecord| host.id == id && host.server_name.as_deref() != name;
+        if !self.read()?.iter().any(outdated) {
+            return Ok(());
+        }
+        self.change(|hosts| {
+            if let Some(host) = hosts.iter_mut().find(|host| outdated(host)) {
+                host.server_name = name.map(str::to_string);
+            }
+        })
     }
 
     fn read(&self) -> Result<Vec<HostRecord>, AdminProblem> {
@@ -320,6 +448,23 @@ impl SavedHosts {
         write_private(&self.path, contents.as_bytes()).map_err(AdminProblem::local)?;
         Ok(result)
     }
+}
+
+/// The name of the server that `host.address` is, and the servers of the host above,
+/// if that is so. The server has to say its name, that name has to be the last segment
+/// of the address, and the host there has to take the token and list the server.
+async fn find_host_above(host: &HostRecord) -> Option<(String, HostServers)> {
+    let status = read_status(&client_for(&host.address, &host.token).ok()?).await;
+    let name = status.ok()?.server_name?;
+    let above = address_above(&host.address, &name)?;
+    let servers = read_servers(&client_for(&above, &host.token).ok()?).await;
+    let servers = servers.ok()?;
+    servers.find(&name)?;
+    Some((name, servers))
+}
+
+fn first_name(servers: &HostServers) -> Option<String> {
+    servers.find("").map(|first| first.display_name.clone())
 }
 
 fn client_for(address: &str, token: &str) -> Result<AdminClient, AdminProblem> {

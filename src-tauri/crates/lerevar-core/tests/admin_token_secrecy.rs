@@ -1,13 +1,14 @@
-//! Where a co-admin's token must not turn up. In a program of its own, since
-//! it listens to everything the process logs.
+//! Where a co-admin's token, and the password of a server they make, must not turn
+//! up. In a program of its own, since it listens to everything the process logs.
 
 mod co_admin_host;
 
 use std::sync::{Arc, Mutex};
 
 use co_admin_host::{scratch, write, zip, CoAdminHost};
-use lerevar_core::admin::revoke_admin;
+use lerevar_core::admin::{revoke_admin, AdminNewServer};
 use lerevar_core::admin_client::server::{edit_server, set_download_page};
+use lerevar_core::admin_client::servers::make_server;
 use lerevar_core::admin_client::{
     load_order::LoadOrderEdit, AdminProblemKind, AdminUploads, SavedHosts,
 };
@@ -74,13 +75,14 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
         joined("another", "127.0.0.1", 1),
     ]);
     let list = hosts.list(&config).unwrap();
-    assert_eq!(list[0].instance_ids, ["friday"]);
+    assert_eq!(list[0].joined.len(), 1);
+    assert_eq!(list[0].joined[0].instance_id, "friday");
     assert_eq!(list[0].server_name.as_deref(), Some("Friday Server"));
     told += &serde_json::to_string(&list).unwrap();
 
     // Everything the page does, including what fails.
-    let client = hosts.client(&id).unwrap();
-    let page = hosts.read_server(&id).await.unwrap();
+    let client = hosts.client(&id, "").unwrap();
+    let page = hosts.read_server(&id, "").await.unwrap();
     told += &serde_json::to_string(&page).unwrap();
     let edit = LoadOrderEdit::SetPackageEnabled {
         package: "ModA".to_string(),
@@ -100,8 +102,20 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
         .await
         .unwrap();
     told += &serde_json::to_string(&staged).unwrap();
+    // This host cannot make servers, so that it fails.
+    let password = "the password of friday";
+    let new = AdminNewServer {
+        name: "friday".to_string(),
+        display_name: "Friday".to_string(),
+        password: password.to_string(),
+        max_players: None,
+        copy_of: None,
+        with_mods: true,
+    };
+    let refused = make_server(&client, &new).await.unwrap_err();
+    told += &serde_json::to_string(&refused.explained()).unwrap();
     revoke_admin(&host.data_dir, "ada").unwrap();
-    let revoked = hosts.read_server(&id).await.unwrap_err();
+    let revoked = hosts.read_server(&id, "").await.unwrap_err();
     assert_eq!(revoked.kind, AdminProblemKind::TokenRefused);
     told += &serde_json::to_string(&revoked).unwrap();
 
@@ -113,14 +127,19 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
         for token in [&host.token, &wrong] {
             assert!(!text.contains(token.as_str()), "the token is in {place}");
         }
+        assert!(!text.contains(password), "the password is in {place}");
     }
 
-    let files: Vec<_> = std::fs::read_dir(&profile)
-        .unwrap()
-        .map(|file| file.unwrap().path())
-        .filter(|path| String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(&host.token))
-        .collect();
+    let having = |words: &str| -> Vec<_> {
+        std::fs::read_dir(&profile)
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .filter(|path| String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(words))
+            .collect()
+    };
+    let files = having(&host.token);
     assert_eq!(files, [profile.join("co-admin-hosts.json")]);
+    assert!(having(password).is_empty());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
