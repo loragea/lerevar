@@ -204,6 +204,7 @@ function NewServerForm({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setProblem(null);
+    const before = list.servers.some((server) => server.name === name);
     try {
       const made = await make(list.address, {
         name,
@@ -224,7 +225,9 @@ function NewServerForm({
       }
       // The host goes on without this connection, if it has heard of it at all.
       const now = await refresh();
-      const heard = now.list?.servers.some((server) => server.name === name);
+      // One that was there before has only the same name.
+      const heard =
+        !before && now.list?.servers.some((server) => server.name === name);
       const readable = { duration: READABLE_FOR_MS };
       if (now.problem) toast.error(message, readable);
       else if (heard) {
