@@ -9,10 +9,13 @@ mod signal;
 mod sink;
 mod tls;
 
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser;
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::task::JoinHandle;
 
 use lerevar_core::admin::admins_file_path;
 use lerevar_core::hosted_servers::parse_game_ports;
@@ -217,17 +220,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         Arc::new(wishes),
     ));
 
-    let exit_code = tokio::select! {
-        () = shutdown.received() => {
-            log::info!("Shutting down...");
-            0
-        }
-        Some(fault) = faults.recv() => {
-            log::error!("{fault}");
-            1
-        }
-        ended = &mut web_server => sync_port_closed(ended),
-    };
+    let exit_code = until_it_ends(shutdown.received(), &mut faults, &mut web_server).await;
     running.stop().await;
 
     more.abort();
@@ -250,13 +243,62 @@ async fn bind_sync_port(port: i32) -> Result<tokio::net::TcpListener, String> {
     })
 }
 
-/// The exit code once the sync port is no longer served, which nobody asked for.
-fn sync_port_closed(ended: Result<Result<(), String>, tokio::task::JoinError>) -> i32 {
-    let error = match ended {
-        Ok(Ok(())) => "it ended unasked".to_string(),
-        Ok(Err(error)) => error,
-        Err(error) => error.to_string(),
+/// Waits for whatever ends the daemon, and returns its exit code: being asked to,
+/// a game server that is no longer looked after, or a sync port that is no longer
+/// served.
+async fn until_it_ends(
+    asked_to: impl Future<Output = ()>,
+    faults: &mut UnboundedReceiver<String>,
+    web_server: &mut JoinHandle<Result<(), String>>,
+) -> i32 {
+    let fault = tokio::select! {
+        () = asked_to => {
+            log::info!("Shutting down...");
+            return 0;
+        }
+        Some(fault) = faults.recv() => fault,
+        ended = web_server => {
+            let error = match ended {
+                Ok(Ok(())) => "it ended unasked".to_string(),
+                Ok(Err(error)) => error,
+                Err(error) => error.to_string(),
+            };
+            format!("The sync port is no longer served: {error}")
+        }
     };
-    log::error!("The sync port is no longer served: {error}");
+    log::error!("{fault}");
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::pending;
+    use std::time::Duration;
+
+    async fn exit_code(
+        asked_to: impl Future<Output = ()>,
+        faults: &mut UnboundedReceiver<String>,
+        web_server: impl Future<Output = Result<(), String>> + Send + 'static,
+    ) -> Option<i32> {
+        let mut web_server = tokio::spawn(web_server);
+        let ends = until_it_ends(asked_to, faults, &mut web_server);
+        // For one that would wait for ever.
+        tokio::time::timeout(Duration::from_secs(30), ends)
+            .await
+            .ok()
+    }
+
+    /// Nobody can sync with a daemon like that, and its service would look healthy.
+    #[tokio::test]
+    async fn the_daemon_ends_when_its_sync_port_is_no_longer_served() {
+        let (_running, mut faults) = Running::new();
+        for ended in [Ok(()), Err("the listener is gone".to_string())] {
+            let code = exit_code(pending(), &mut faults, async { ended }).await;
+            assert_eq!(code, Some(1));
+        }
+        let lost = async { panic!("the web server is lost") };
+        assert_eq!(exit_code(pending(), &mut faults, lost).await, Some(1));
+        assert_eq!(exit_code(async {}, &mut faults, pending()).await, Some(0));
+    }
 }
