@@ -368,6 +368,8 @@ mod tests {
         // Inside, and all the same not a link that a copy could have.
         folder.link("absolute", folder.0.join("servers/friday/lib"));
         folder.link("around", "../../servers/friday/lib");
+        // This looks as if it stayed inside, but `mods` leads out.
+        folder.link("behind.esp", "mods/../elsewhere/mod/a.esp");
         folder.link("lib/out-and-in", "../../friday/lib/libz.so.1.2");
         let new = folder.copied(false).unwrap();
 
@@ -379,7 +381,9 @@ mod tests {
         }
         assert_eq!(read("around/libz.so.1.2"), "library");
         assert_eq!(read("lib/out-and-in"), "library");
-        assert_eq!((read("mods/mod/a.esp"), read("one.esp")).0, "plugin");
+        for plugin in ["mods/mod/a.esp", "one.esp", "behind.esp"] {
+            assert_eq!(read(plugin), "plugin", "{plugin}");
+        }
         assert!(is_link(new.join("lib/libz.so")) && is_link(new.join("lib64")));
         assert!(!is_link(new.join("mods")));
     }
@@ -402,6 +406,33 @@ mod tests {
             assert!(refused.log.contains(&path.display().to_string()));
             assert!(!refused.why.contains("friday"), "{refused:?}");
         }
+    }
+
+    /// The first server can be anywhere, and need not be in the folder of the others.
+    #[test]
+    fn a_link_to_the_folder_of_all_servers_is_refused() {
+        let folder = Folder::new();
+        folder.link("lib/link", folder.0.join("elsewhere"));
+        let servers = folder.0.join("elsewhere/mod").canonicalize().unwrap();
+        let rules = Rules {
+            keeps_links_within: false,
+            emptied: &[],
+            left_out: &[],
+            without_official_files: true,
+            root_path: &servers,
+        };
+        let first = folder.0.join("servers/friday");
+        let refused = Copy::default().add(&first, Path::new("friday"), &rules);
+        assert!(refused.unwrap_err().why.contains("in itself"));
+    }
+
+    #[test]
+    fn a_host_that_ends_copies_no_more() {
+        let folder = Folder::new();
+        let copy = folder.looked_over(false, &[], &[]).unwrap();
+        copy.into(&folder.0.join("new"), || true).unwrap();
+        assert!(folder.0.join("new/friday/lib").is_dir());
+        assert!(!folder.0.join("new/friday/lib/libz.so.1.2").exists());
     }
 
     #[test]
