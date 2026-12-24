@@ -14,7 +14,7 @@ use lerevar_core::hosted_servers::{
     look_through, read_server_list, server_list_path, Fate, FirstServer, HostedServers,
     ListedServer,
 };
-use lerevar_core::instance_data::load_order_path;
+use lerevar_core::instance_data::{load_load_order, load_order_path};
 use lerevar_core::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use lerevar_core::lerevar_server::state::{log_label, ServerContext};
 use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
@@ -129,8 +129,8 @@ fn log_not_started(name: &str, why: &str) {
     );
 }
 
-/// What hosting another server needs and can be seen at a glance. Returns its
-/// password.
+/// What hosting another server needs and can be seen without hashing its mods.
+/// Returns its password.
 pub fn look_over(
     resolved: &ResolvedConfig,
     server: &ListedServer,
@@ -148,6 +148,12 @@ pub fn look_over(
             load_order.display()
         ));
     }
+    load_load_order(&server.data_dir()).map_err(|error| {
+        format!(
+            "Its load order at {} cannot be used: {error}",
+            load_order.display()
+        )
+    })?;
     Ok(password)
 }
 

@@ -135,12 +135,14 @@ async fn a_server_that_cannot_be_hosted_holds_up_nobody() {
     std::fs::write(root.join("open/tes3mp/tes3mp-server-default.cfg"), cfg).unwrap();
     server_folder(&root, "no-program", free_udp_port(), "x", false);
     scan_and_merge_load_order(&root.join("no-program/data"), &mut None).unwrap();
+    server(&root, "broken", free_udp_port());
+    std::fs::write(load_order_path(&root.join("broken/data")), "{").unwrap();
     server(&root, "gone", free_udp_port());
     server(&root, "friday", friday_port);
     server(&root, "unlisted", free_udp_port());
     let mut gone = entry("gone");
     gone["removedAt"] = "2026-01-01T00:00:00Z".into();
-    let names = ["low", "bare", "open", "no-program"];
+    let names = ["low", "bare", "open", "no-program", "broken"];
     let mut list: Vec<_> = names.map(entry).into();
     list.extend([gone, entry("friday"), entry("friday"), entry("admin")]);
     write_list(&root, list.into());
@@ -174,6 +176,7 @@ async fn a_server_that_cannot_be_hosted_holds_up_nobody() {
         ("bare", "no load order"),
         ("open", "needs a password"),
         ("no-program", "Could not find a TES3MP server program"),
+        ("broken", "Invalid load-order.json"),
         ("friday", "same name"),
         ("admin", "answers there itself"),
     ] {
