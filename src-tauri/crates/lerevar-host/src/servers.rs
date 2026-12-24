@@ -23,7 +23,7 @@ use lerevar_core::hosted_servers::{
     HostedServers, ListedServer, Management, NoLock, NotHosted, Runner, Taken,
 };
 use lerevar_core::instance_data::{load_load_order, load_order_path};
-use lerevar_core::instance_setup::instance_tes3mp_dir;
+use lerevar_core::instance_setup::{clear_beside_server_cfg, instance_tes3mp_dir};
 use lerevar_core::lerevar_server::state::{log_label, ServerContext};
 use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
 use lerevar_core::runtime::{server_build, RuntimeHint};
@@ -428,6 +428,7 @@ impl Runner for Host {
         let data_dir = server.data_dir();
         let take = |claim| self.with_taken(|taken| taken.add(claim));
         let (_, password) = look_over(resolved, server, take, wishes.sync_only)?;
+        clear_beside_server_cfg(&instance_tes3mp_dir(&server.root));
         manifest::prepare(
             &server.id,
             &server.display_name,

@@ -35,8 +35,8 @@ use crate::instance_data::{
 use crate::instance_settings::{load_instance_settings, save_instance_settings};
 use crate::instance_setup::{
     find_client_defaults_cfg, find_server_defaults_cfg, instance_tes3mp_dir,
-    read_tes3mp_server_settings, server_home, write_tes3mp_client_connection, written_server_home,
-    ServerCfg,
+    left_beside_server_cfg, read_tes3mp_server_settings, server_home,
+    write_tes3mp_client_connection, written_server_home, ServerCfg,
 };
 use crate::lerevar_server::state::{log_label, ServerContext};
 use crate::openmw_ini_importer::{quote_data_path, unquote_data_path};
@@ -376,13 +376,14 @@ impl Management {
         let databases =
             ["", "-journal", "-wal", "-shm"].map(|end| format!("{WORLD_DATABASE}{end}"));
         let databases = databases.iter().flat_map(|name| in_world(name));
-        let databases: Vec<_> = databases.filter_map(|path| real(&path).ok()).collect();
+        let left_out = databases.chain(left_beside_server_cfg(&tes3mp));
+        let left_out: Vec<_> = left_out.filter_map(|path| real(&path).ok()).collect();
 
         let mut copy = Copy::default();
         let rules = Rules {
             keeps_links_within: true,
             emptied: &emptied,
-            left_out: &databases,
+            left_out: &left_out,
             without_official_files: false,
             root_path: &root_path,
         };

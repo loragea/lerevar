@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::data::NewInstanceConfig;
-use crate::instance_data::replace_file;
+use crate::instance_data::{left_beside, replace_file};
 use log::info;
 
 const SERVER_DEFAULTS_CFG: &str = "tes3mp-server-default.cfg";
@@ -67,6 +67,22 @@ pub(crate) fn find_server_defaults_cfg(tes3mp_dir: &Path) -> Result<PathBuf, Str
             tes3mp_dir.display()
         )
     })
+}
+
+/// What a host that was killed while it wrote the cfg in `tes3mp_dir` has left beside it.
+/// It may have a password in it.
+pub(crate) fn left_beside_server_cfg(tes3mp_dir: &Path) -> Vec<PathBuf> {
+    find_server_defaults_cfg(tes3mp_dir).map_or(Vec::new(), |cfg| left_beside(&cfg))
+}
+
+/// Deletes that. Only for a server that is not hosted yet, whose cfg nobody writes.
+pub fn clear_beside_server_cfg(tes3mp_dir: &Path) {
+    for path in left_beside_server_cfg(tes3mp_dir) {
+        match std::fs::remove_file(&path) {
+            Ok(()) => info!("Deleted {}, left behind", path.display()),
+            Err(error) => log::error!("Cannot delete {}: {error}", path.display()),
+        }
+    }
 }
 
 fn find_file_by_name(dir: &Path, file_name: &str, max_depth: u32) -> Option<PathBuf> {

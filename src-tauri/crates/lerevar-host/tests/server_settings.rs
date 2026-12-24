@@ -9,7 +9,7 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use daemon::{co_admin, edit_config, entry, free_udp_port, instance, server, signal, until};
-use daemon::{write_list, Daemon};
+use daemon::{new_server, write_list, Daemon};
 use serde_json::{json, Value};
 
 /// Where a server's cfg is, below its own folder.
@@ -351,6 +351,43 @@ async fn an_owners_own_change_waits_for_a_restart_too() {
     assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
     let written = std::fs::read_to_string(&kept).unwrap();
     assert_eq!(written, cfg("On friday", port, "9", "friday"));
+}
+
+/// It may have a password in it, which is no other server's.
+#[tokio::test]
+async fn what_a_killed_host_left_beside_a_cfg_is_deleted_and_not_copied() {
+    let Host { root, ada, port } = host("left-beside");
+    let to = free_udp_port();
+    edit_config(&root, |config| {
+        config["gamePorts"] = format!("{to}-{to}").into()
+    });
+    let id = "8a1f0c52-6d0e-4a55-9f0b-3f1c5a2b7d10";
+    let left = |server: &str| root.join(server).join(format!("{CFG}.{id}.tmp"));
+    let (first, linked) = (left("instance"), root.join(format!("friday.cfg.{id}.tmp")));
+    // The write is beside what a link leads to.
+    std::fs::rename(root.join("friday").join(CFG), root.join("friday.cfg")).unwrap();
+    symlink(root.join("friday.cfg"), root.join("friday").join(CFG)).unwrap();
+    let own = root.join("instance").join(format!("{CFG}.before.tmp"));
+    for file in [&first, &linked, &own] {
+        std::fs::write(file, "password = s3cret\n").unwrap();
+    }
+    let daemon = Daemon::hosting(root.clone());
+    daemon.ready("/friday", "friday").await;
+    assert!(!first.exists() && !linked.exists());
+    assert!(own.exists());
+    assert_eq!(
+        read_cfg(&root, "friday"),
+        cfg("On friday", port, "4", "friday")
+    );
+
+    std::fs::write(&first, "password = s3cret\n").unwrap();
+    let monday = new_server("monday");
+    let (code, said) = daemon.send(&ada, "POST", "/admin/servers", &monday).await;
+    assert_eq!(code, 201, "{said}");
+    assert!(root.join("monday").join(CFG).exists());
+    assert!(!left("monday").exists());
+    // Nor was it there to be deleted.
+    assert_eq!(daemon.logged("left behind"), 2);
 }
 
 /// A host was stopped when the list had the new name and the cfg the old one.
