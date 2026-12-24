@@ -912,6 +912,19 @@ given to the front, in that sequence, and leaves everything else in its
 existing relative order behind them. `load-order get [--pending]` and
 `load-order set <file.json>` are there for an edit none of those cover.
 
+On a host with [several servers](#more-than-one-server), `--server friday` sends any of
+these to that server, as the address `https://mw.example.org/friday` does. The servers
+themselves are changed [at the host's address](#removing-a-server):
+
+```
+lerevar-cli admin --host $H server list
+lerevar-cli admin --host $H server remove friday
+lerevar-cli admin --host $H server restore friday
+lerevar-cli admin --host $H server purge friday
+```
+
+`remove` and `purge` say what will happen and ask first; `--yes` skips that.
+
 Nothing is live until `apply`, and a running TES3MP server keeps the old
 plugin list until `restart` — which prompts first, because it kicks everyone
 connected; `--yes` skips the prompt for a script.

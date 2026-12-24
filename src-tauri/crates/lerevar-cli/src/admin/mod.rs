@@ -12,6 +12,7 @@
 //! host is about to validate itself.
 
 pub mod render;
+mod servers;
 pub mod token;
 
 use std::io::Write;
@@ -21,8 +22,9 @@ use lerevar_core::admin_client::server::stage_edit;
 use lerevar_core::admin_client::{
     load_order, package_name_from_archive, AdminClient, AdminProblem,
 };
+use lerevar_core::hosted_servers::check_server_name;
 use lerevar_core::instance_data::LoadOrder;
-use lerevar_core::sync_client::resolve_reachable_host;
+use lerevar_core::sync_client::{base_url, resolve_reachable_host};
 
 use crate::cli::{AdminAction, AdminOptions, DownloadPageAction, LoadOrderAction};
 
@@ -54,7 +56,14 @@ pub async fn connect(options: &AdminOptions) -> Result<AdminClient, String> {
             options.port
         );
     }
-    AdminClient::new(&resolved, options.port, token)
+    let address = match &options.server {
+        None => resolved,
+        Some(name) => {
+            check_server_name(name)?;
+            format!("{}/{name}", base_url(&resolved, options.port)?)
+        }
+    };
+    AdminClient::new(&address, options.port, token)
 }
 
 /// Runs one `admin` subcommand against `client`, writing what a person reads
@@ -177,8 +186,14 @@ pub async fn run(
             render::download_page(&response.json()?, out)
         }
 
+        AdminAction::Server { action } => servers::run(client, options, action, out).await,
+
         AdminAction::Restart { yes } => {
-            if !yes && !confirm_restart(client.base_url())? {
+            let question = format!(
+                "Restarting the TES3MP server at {} kicks everyone connected. Continue?",
+                client.base_url()
+            );
+            if !yes && !confirm(&question)? {
                 writeln!(out, "Cancelled; nothing was restarted.").map_err(write_error)?;
                 return Ok(());
             }
@@ -300,12 +315,9 @@ fn write_error(error: std::io::Error) -> String {
     format!("Failed to write output: {error}")
 }
 
-/// The one destructive command gets a prompt: a restart drops every connected
-/// player back to the main menu.
-fn confirm_restart(base_url: &str) -> Result<bool, String> {
-    eprint!(
-        "Restarting the TES3MP server at {base_url} kicks everyone connected. Continue? [y/N] "
-    );
+/// Asks before a command that players notice at once, or that cannot be undone.
+fn confirm(question: &str) -> Result<bool, String> {
+    eprint!("{question} [y/N] ");
     std::io::stderr().flush().map_err(write_error)?;
     let mut answer = String::new();
     std::io::stdin()

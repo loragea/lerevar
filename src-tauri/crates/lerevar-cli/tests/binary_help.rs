@@ -61,6 +61,7 @@ fn admin_help_parses_and_lists_every_subcommand() {
         "apply",
         "discard",
         "download-page",
+        "server",
         "restart",
     ] {
         assert!(
@@ -68,7 +69,14 @@ fn admin_help_parses_and_lists_every_subcommand() {
             "admin --help is missing {command}:\n{text}"
         );
     }
-    for flag in ["--host", "--port", "--token", "--token-file", "--json"] {
+    for flag in [
+        "--host",
+        "--port",
+        "--server",
+        "--token",
+        "--token-file",
+        "--json",
+    ] {
         assert!(
             text.contains(flag),
             "admin --help is missing {flag}:\n{text}"
