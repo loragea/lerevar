@@ -589,6 +589,11 @@ async fn players_and_co_admins_read_the_hosts_own_words() {
         .route("/ping", axum::routing::get(async || "pong"))
         .fallback(async || (StatusCode::SERVICE_UNAVAILABLE, "Not \u{202e}yet."));
     assert_eq!(join(&listen(early).await).await, "The host says: Not yet.");
+    // No host of ours says that much, and what is left out here is not read on. The
+    // rest of it would be short: a control character is not shown.
+    let much = format!("Not yet.{} And more.", "\u{1}".repeat(4 * 1024));
+    let much = Router::new().fallback(async || (StatusCode::NOT_FOUND, much));
+    assert_eq!(join(&listen(much).await).await, "The host says: Not yet.");
     // Nothing is hosted, in the app or in a daemon that is ending.
     let nothing = router(ServerContext::new(
         new_shared_sync_host(),

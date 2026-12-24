@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use daemon::{command, free_tcp_port, free_udp_port, instance, server_folder, signal};
 use daemon::{until, Daemon};
+use lerevar_core::admin::{add_admin, ROLE_ADMIN};
 use lerevar_core::instance_data::{build_manifest, load_order_path, scan_and_merge_load_order};
 use serde_json::{json, Value};
 
@@ -365,6 +366,51 @@ fn a_check_does_not_wait_for_a_folder_that_never_answers() {
         let line = format!("    /{name:<12} NOT LOOKED AT");
         assert!(said.contains(&line), "{said}");
     }
+}
+
+/// Even one that was given a token in the server's own folder is none of them.
+#[tokio::test]
+async fn the_co_admins_of_the_first_server_are_those_of_the_others() {
+    let root = instance("co-admins", free_udp_port(), true);
+    server(&root, "friday", free_udp_port());
+    let co_admin = |server: &str, name: &str| {
+        let data = root.join(server).join("data");
+        add_admin(&data, name, ROLE_ADMIN).unwrap().token
+    };
+    let ada = co_admin("instance", "ada");
+    let eve = co_admin("friday", "eve");
+    write_list(&root, json!([entry("friday")]));
+    let daemon = Daemon::hosting(root);
+    daemon.ready("/friday", "friday").await;
+
+    let status = async |token: Option<&str>| {
+        let address = format!("http://127.0.0.1:{}/friday/admin/status", daemon.sync_port);
+        let mut request = reqwest::Client::new().get(address);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        request.send().await.unwrap().status().as_u16()
+    };
+    assert_eq!(status(Some(&ada)).await, 200);
+    assert_eq!(status(Some(&eve)).await, 401);
+    assert_eq!(status(None).await, 401);
+}
+
+#[tokio::test]
+async fn an_owner_who_allows_open_servers_allows_every_one() {
+    let root = instance("open", free_udp_port(), true);
+    server(&root, "friday", free_udp_port());
+    let cfg = format!("[General]\nport = {}\npassword =\n", free_udp_port());
+    std::fs::write(root.join("friday/tes3mp/tes3mp-server-default.cfg"), cfg).unwrap();
+    edit_config(&root, |config| {
+        config["allowServersWithoutPassword"] = true.into();
+    });
+    write_list(&root, json!([entry("friday")]));
+    let daemon = Daemon::hosting(root);
+    daemon.ready("/friday", "").await;
+    until("its game server is up", || {
+        daemon.game_servers_up("friday") == 1
+    });
 }
 
 #[tokio::test]
