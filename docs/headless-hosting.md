@@ -570,7 +570,9 @@ a word if the daemon's user may not enter the `rootPath`, as with one in somebod
 home: that is a host without a list. Only a fault of the first server
 [ends the daemon](#run-it).
 
-In the log, every line of another server begins with its name: `[friday] …`.
+In the log, nearly every line about another server begins with its name: `[friday] …`.
+The exceptions are a few from the building of its manifest, and they name a folder or a
+package of it.
 
 **Run one daemon for each `rootPath`.** A second one with the same config, or another
 config with the same `rootPath`, would host the servers on the list as well, and two

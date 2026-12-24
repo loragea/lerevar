@@ -350,9 +350,10 @@ async fn authenticate(
 ) -> Response {
     let method = request.method().clone();
     let path = asked.path().to_string();
+    let label = &ctx.log_label;
 
     let Some(token) = bearer_token(request.headers()) else {
-        log::warn!("{method} {path}: rejected, no admin bearer token");
+        log::warn!("{label}{method} {path}: rejected, no admin bearer token");
         return error_response(
             StatusCode::UNAUTHORIZED,
             "An admin bearer token is required: Authorization: Bearer <token>",
@@ -367,7 +368,7 @@ async fn authenticate(
     let store = match read_admins(&admins_file) {
         Ok(store) => store,
         Err(error) => {
-            log::error!("{method} {path}: cannot read the admin store: {error}");
+            log::error!("{label}{method} {path}: cannot read the admin store: {error}");
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "The admin store could not be read",
@@ -380,7 +381,7 @@ async fn authenticate(
         role: record.role.clone(),
     }) else {
         // Never the token, not even truncated.
-        log::warn!("{method} {path}: rejected, admin token not recognised");
+        log::warn!("{label}{method} {path}: rejected, admin token not recognised");
         return error_response(StatusCode::UNAUTHORIZED, "Unrecognised admin token");
     };
 

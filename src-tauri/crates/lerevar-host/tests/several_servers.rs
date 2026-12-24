@@ -394,6 +394,11 @@ async fn the_co_admins_of_the_first_server_are_those_of_the_others() {
     assert_eq!(status(Some(&ada)).await, 200);
     assert_eq!(status(Some(&eve)).await, 401);
     assert_eq!(status(None).await, 401);
+    // Where the owner looks for them.
+    for why in ["admin token not recognised", "no admin bearer token"] {
+        let line = format!("[friday] GET /friday/admin/status: rejected, {why}");
+        until(&line, || daemon.logged(&line) == 1);
+    }
 }
 
 #[tokio::test]
