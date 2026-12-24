@@ -20,7 +20,7 @@ use lerevar_core::admin::{add_admin, ROLE_ADMIN};
 use lerevar_core::admin_client::AdminClient;
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 
 const INSTANCE_ID: &str = "cli-instance";
@@ -126,7 +126,7 @@ async fn the_cli_walks_a_package_from_upload_to_applied() {
     let listener = try_bind(0).await.expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
     let server = tokio::spawn(async move {
-        let _ = serve(listener, ctx).await;
+        let _ = serve(listener, router(ctx)).await;
     });
 
     let created = add_admin(&data_dir, "ada", ROLE_ADMIN).expect("add admin");
@@ -279,7 +279,7 @@ async fn a_wrong_token_and_an_unreachable_host_fail_differently() {
     let listener = try_bind(0).await.expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
     let server = tokio::spawn(async move {
-        let _ = serve(listener, ctx).await;
+        let _ = serve(listener, router(ctx)).await;
     });
 
     add_admin(&data_dir, "ada", ROLE_ADMIN).expect("add admin");

@@ -15,7 +15,7 @@ use lerevar_core::instance_data::{
     build_manifest, load_load_order, scan_and_merge_load_order, PackageKind,
 };
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::{CollectingEventSink, EventSink};
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 
@@ -118,7 +118,7 @@ impl CoAdminHost {
         let port = listener.local_addr().unwrap().port();
         let context = ctx.clone();
         let server = tokio::spawn(async move {
-            let _ = serve(listener, ctx).await;
+            let _ = serve(listener, router(ctx)).await;
         });
 
         let token = add_admin(&data_dir, "ada", ROLE_ADMIN).unwrap().token;

@@ -14,7 +14,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use lerevar_core::lerevar_server::{state::ServerContext, ServeFuture, Transport};
+use lerevar_core::lerevar_server::{Router, ServeFuture, Transport};
 
 use axum_server::tls_rustls::RustlsConfig;
 
@@ -265,8 +265,7 @@ pub struct TlsTransport {
 }
 
 impl Transport for TlsTransport {
-    fn serve(&self, listener: tokio::net::TcpListener, ctx: Arc<ServerContext>) -> ServeFuture {
-        let app = lerevar_core::lerevar_server::router(ctx);
+    fn serve(&self, listener: tokio::net::TcpListener, app: Router) -> ServeFuture {
         let config = self.config.clone();
         let cert_path = self.cert_path.clone();
         Box::pin(async move {
@@ -428,6 +427,7 @@ pub(crate) mod tests {
     /// cleartext fallback on that port.
     #[tokio::test]
     async fn the_tls_transport_serves_health_over_https_and_nothing_over_http() {
+        use lerevar_core::lerevar_server::router;
         use lerevar_core::lerevar_server::state::ServerContext;
         use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 
@@ -443,7 +443,7 @@ pub(crate) mod tests {
         let ctx =
             ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache())
                 .shared();
-        let server = tokio::spawn(transport.serve(listener, ctx));
+        let server = tokio::spawn(transport.serve(listener, router(ctx)));
 
         let client = reqwest::Client::builder()
             .add_root_certificate(

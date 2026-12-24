@@ -13,11 +13,12 @@ use std::sync::Arc;
 
 use clap::Parser;
 
+use lerevar_core::admin::admins_file_path;
 use lerevar_core::game_server::{keep_running, stop_for_good};
 use lerevar_core::instance_data::resolve_package_data_dir;
 use lerevar_core::instance_setup::instance_tes3mp_dir;
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{PlainHttp, Transport};
+use lerevar_core::lerevar_server::{HostedServers, PlainHttp, Transport};
 use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
 use lerevar_core::reporter::EventSink;
 use lerevar_core::runtime::normalize_runtime_hint;
@@ -152,6 +153,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         .with_sink(sink.clone())
         .with_process_manager(process_manager.clone())
         .with_open_servers_allowed(resolved.config.allow_servers_without_password)
+        .with_admins_file(admins_file_path(&data_dir))
         .shared();
 
     // The hint is advertised, not applied: a malformed one costs players a
@@ -190,7 +192,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         port_rx,
         retry_rx,
         enabled_rx,
-        server_ctx.clone(),
+        HostedServers::new(server_ctx.clone()).router(),
         sink.clone(),
         transport,
     ));

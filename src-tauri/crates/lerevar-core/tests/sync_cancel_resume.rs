@@ -34,7 +34,7 @@ use lerevar_core::instance_data::{
     scan_and_merge_load_order, LerevarManifest, ManifestFileEntry, ManifestPackage,
 };
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::{CollectingEventSink, EventSink};
 use lerevar_core::runtime::TrustedRuntimeRepos;
 use lerevar_core::sync_client::download::{download_manifest_files, DownloadOutcome};
@@ -196,7 +196,7 @@ impl Harness {
         let listener = try_bind(0).await.expect("bind ephemeral port");
         let port = listener.local_addr().expect("local addr").port();
         let server = tokio::spawn(async move {
-            let _ = serve(listener, ctx).await;
+            let _ = serve(listener, router(ctx)).await;
         });
 
         // Fetch the manifest over the wire: the client side must work from what the server

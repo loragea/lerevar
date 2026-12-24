@@ -15,7 +15,7 @@ use lerevar_core::connection::instance_edit::{
 use lerevar_core::data::{InstanceConfig, LerevarConfig};
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::{CollectingEventSink, EventSink};
 use lerevar_core::sync_client::fetch_manifest_summary;
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
@@ -126,7 +126,7 @@ async fn a_co_admin_sets_and_removes_the_page_for_everyone() {
     let listener = try_bind(0).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
-        let _ = serve(listener, ctx).await;
+        let _ = serve(listener, router(ctx)).await;
     });
 
     let ada = add_admin(&data_dir, "ada", ROLE_ADMIN).unwrap().token;

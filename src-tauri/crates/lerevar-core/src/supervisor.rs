@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use axum::Router;
 use tokio::sync::watch;
 
 use crate::data::LerevarConfig;
@@ -34,6 +35,8 @@ pub async fn probe_startup_port_conflicts(config: LerevarConfig, sink: Arc<dyn E
 /// `port_rx`, `retry_rx`, or `enabled_rx` change. Runs until any of the
 /// three watch channels closes.
 ///
+/// `app` is served as it is given, so what it holds outlives a change of port.
+///
 /// `transport` decides what the bound listener speaks. The desktop app passes
 /// [`lerevar_server::PlainHttp`]; `lerevar-host` passes its rustls transport
 /// when the operator configured a certificate. Binding, port-conflict
@@ -42,20 +45,20 @@ pub async fn run_server_supervisor(
     mut port_rx: watch::Receiver<i32>,
     mut retry_rx: watch::Receiver<u64>,
     mut enabled_rx: watch::Receiver<bool>,
-    ctx: Arc<lerevar_server::state::ServerContext>,
+    app: Router,
     sink: Arc<dyn EventSink>,
     transport: Arc<dyn lerevar_server::Transport>,
 ) {
     let mut current_task: Option<tokio::task::JoinHandle<()>>;
 
     let start = |port: i32,
-                 ctx: Arc<lerevar_server::state::ServerContext>,
+                 app: Router,
                  sink: Arc<dyn EventSink>,
                  transport: Arc<dyn lerevar_server::Transport>| {
         tokio::spawn(async move {
             match lerevar_server::try_bind(port).await {
                 Ok(listener) => {
-                    if let Err(err) = transport.serve(listener, ctx).await {
+                    if let Err(err) = transport.serve(listener, app).await {
                         log::error!("LEREVAR SERVER: stopped on port {port}: {err}");
                     }
                 }
@@ -99,7 +102,7 @@ pub async fn run_server_supervisor(
 
     if *enabled_rx.borrow() {
         log::info!("LEREVAR SERVER: starting on port {port}");
-        current_task = Some(start(port, ctx.clone(), sink.clone(), transport.clone()));
+        current_task = Some(start(port, app.clone(), sink.clone(), transport.clone()));
     } else {
         log::info!("LEREVAR SERVER: not started — nothing to host yet");
         current_task = None;
@@ -126,7 +129,7 @@ pub async fn run_server_supervisor(
                     task.abort();
                 }
                 current_task =
-                    Some(start(port, ctx.clone(), sink.clone(), transport.clone()));
+                    Some(start(port, app.clone(), sink.clone(), transport.clone()));
             }
             changed = port_rx.changed() => {
                 if changed.is_err() {
@@ -143,7 +146,7 @@ pub async fn run_server_supervisor(
                     task.abort();
                 }
                 current_task =
-                    Some(start(port, ctx.clone(), sink.clone(), transport.clone()));
+                    Some(start(port, app.clone(), sink.clone(), transport.clone()));
             }
             changed = retry_rx.changed() => {
                 if changed.is_err() {
@@ -159,7 +162,7 @@ pub async fn run_server_supervisor(
                     task.abort();
                 }
                 current_task =
-                    Some(start(port, ctx.clone(), sink.clone(), transport.clone()));
+                    Some(start(port, app.clone(), sink.clone(), transport.clone()));
             }
         }
     }

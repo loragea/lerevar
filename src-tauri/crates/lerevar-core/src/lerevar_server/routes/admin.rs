@@ -4,7 +4,7 @@
 //! Two layers, in this order for every request under `/admin`:
 //!
 //! 1. [`authenticate`] — reads `Authorization: Bearer <token>`, re-reads
-//!    `admins.json` from the hosted instance, and either rejects (401) or puts
+//!    `admins.json` ([`ServerContext::admins_file`]), and either rejects (401) or puts
 //!    an [`AdminIdentity`] in the request extensions. Whatever the inner
 //!    layers decide, it then writes one audit line through the `EventSink`,
 //!    also when the caller has gone by then.
@@ -66,10 +66,10 @@ use crate::admin::staging::{
     validate_staged_package_name,
 };
 use crate::admin::{
-    build_admin_status, current_revision, execute_apply, instance_name_for_rebuild, load_admins,
-    read_load_order, read_pending, role_grants, stage_uploaded_archive, ApplyPlan, Capability,
-    ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT,
-    EXPECTED_REVISION_HEADER,
+    admins_file_path, build_admin_status, current_revision, execute_apply,
+    instance_name_for_rebuild, read_admins, read_load_order, read_pending, role_grants,
+    stage_uploaded_archive, ApplyPlan, Capability, ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT,
+    ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
 };
 use crate::game_server::{self, StartError};
 use crate::instance_data::{lerevar_dir, LoadOrder};
@@ -210,20 +210,24 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
     (!token.is_empty()).then(|| token.to_string())
 }
 
-/// The hosted instance's package data directory, cloned out from under the
-/// sync-host mutex. The lock is never held across an await.
+/// Where this host's co-admins are listed. The sync-host lock is never held
+/// across an await.
 ///
 /// The error is the ingredients of a response rather than a built one, so the
 /// happy path does not carry an axum `Response` around in a `Result`.
-fn hosting_data_dir(ctx: &ServerContext) -> Result<std::path::PathBuf, (StatusCode, &'static str)> {
+fn admins_file(ctx: &ServerContext) -> Result<PathBuf, (StatusCode, &'static str)> {
+    if let Some(file) = &ctx.admins_file {
+        return Ok(file.clone());
+    }
     let host = ctx
         .sync_host
         .lock()
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Sync host lock poisoned"))?;
-    host.hosting_data_dir.clone().ok_or((
+    let data_dir = host.hosting_data_dir.as_deref().ok_or((
         StatusCode::SERVICE_UNAVAILABLE,
         "No instance is hosting sync",
-    ))
+    ))?;
+    Ok(admins_file_path(data_dir))
 }
 
 /// The hosted instance, cloned out from under the sync-host mutex in one
@@ -356,12 +360,12 @@ async fn authenticate(
         );
     };
 
-    let data_dir = match hosting_data_dir(&ctx) {
-        Ok(dir) => dir,
+    let admins_file = match admins_file(&ctx) {
+        Ok(file) => file,
         Err((status, message)) => return error_response(status, message),
     };
 
-    let store = match load_admins(&data_dir) {
+    let store = match read_admins(&admins_file) {
         Ok(store) => store,
         Err(error) => {
             log::error!("{method} {path}: cannot read the admin store: {error}");

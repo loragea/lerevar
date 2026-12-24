@@ -416,7 +416,7 @@ pub fn run() {
                 rx,
                 retry_rx,
                 enabled_rx,
-                server_ctx,
+                lerevar_server::HostedServers::new(server_ctx).router(),
                 sink,
                 std::sync::Arc::new(lerevar_core::lerevar_server::PlainHttp),
             ));

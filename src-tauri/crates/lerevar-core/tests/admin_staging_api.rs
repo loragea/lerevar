@@ -18,7 +18,7 @@ use lerevar_core::instance_data::{
     build_manifest, file_checksum, load_load_order, scan_and_merge_load_order,
 };
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::{CollectingEventSink, EventSink};
 use lerevar_core::sync_auth::SYNC_PASSWORD_HEADER;
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
@@ -124,7 +124,7 @@ async fn a_co_admin_stages_a_package_and_applies_it() {
     let port = listener.local_addr().expect("local addr").port();
     let server_ctx = ctx.clone();
     let server = tokio::spawn(async move {
-        let _ = serve(listener, server_ctx).await;
+        let _ = serve(listener, router(server_ctx)).await;
     });
 
     let base = format!("http://127.0.0.1:{port}");

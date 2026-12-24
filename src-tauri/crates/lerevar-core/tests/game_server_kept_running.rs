@@ -22,7 +22,7 @@ use lerevar_core::instance_data::{
     LerevarManifest,
 };
 use lerevar_core::lerevar_server::state::ServerContext;
-use lerevar_core::lerevar_server::{serve, try_bind};
+use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::process_manager::ProcessManager;
 use lerevar_core::reporter::CollectingEventSink;
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
@@ -291,7 +291,7 @@ async fn a_server_that_lost_its_password_stays_down_and_says_why() {
         .token;
     let listener = try_bind(0).await.unwrap();
     let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let server = tokio::spawn(serve(listener, host.ctx.clone()));
+    let server = tokio::spawn(serve(listener, router(host.ctx.clone())));
     let status = || async {
         let request = reqwest::Client::new().get(format!("{address}/admin/status"));
         let reply = request.bearer_auth(&token).send().await.unwrap();
@@ -601,7 +601,7 @@ async fn an_apply_waits_for_a_start() {
         .token;
     let listener = try_bind(0).await.unwrap();
     let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let server = tokio::spawn(serve(listener, host.ctx.clone()));
+    let server = tokio::spawn(serve(listener, router(host.ctx.clone())));
 
     let port = host.take_the_port();
     let ctx = host.ctx.clone();
