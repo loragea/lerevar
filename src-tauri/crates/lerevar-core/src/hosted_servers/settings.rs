@@ -187,8 +187,8 @@ impl HostedServers {
             }
             (Some(name), Some(display_name)) => {
                 let change = self.begin()?;
-                let before = change.find(self, name)?.display_name.clone();
-                Some((change, name, display_name, before))
+                change.find(self, name)?;
+                Some((change, name, display_name))
             }
         };
         let unchanged = ctx.admin_write_lock.try_lock();
@@ -218,33 +218,21 @@ impl HostedServers {
         if !supervised {
             may_be_in_force(values.password.unwrap_or(&before.password))?;
         }
-        let hostname = before.hostname;
-        if let Some((change, name, display_name, _)) = &list {
-            let list = &change.management.list;
-            list.edit(name, |entry| {
-                entry.insert("displayName".to_string(), (*display_name).into());
-                entry.insert(RENAMED_FROM.to_string(), hostname.into());
-            })
-            .map_err(Refusal::failed)?;
-        }
         let cfg = ServerCfg {
             hostname: values.display_name,
             max_players: values.max_players,
             password: values.password,
             ..ServerCfg::default()
         };
-        let written = cfg.write(&hosted.tes3mp_dir);
-        if let Some((change, name, _, before)) = &list {
-            let edited = change.management.list.edit(name, |entry| {
-                if written.is_err() {
-                    entry.insert("displayName".to_string(), before.as_str().into());
-                }
-                entry.shift_remove(RENAMED_FROM);
-            });
-            if let Err(error) = edited {
-                log::error!("{}{error}", ctx.log_label);
+        let write_cfg = || cfg.write(&hosted.tes3mp_dir);
+        let written = match &list {
+            None => write_cfg(),
+            Some((change, name, display_name)) => {
+                let list = &change.management.list;
+                list.rename(name, display_name, &before.hostname, write_cfg)
+                    .map_err(Refusal::failed)?
             }
-        }
+        };
         if let Err(error) = written {
             log::error!("{}Its settings were not changed: {error}", ctx.log_label);
             return Err(Refusal::failed(

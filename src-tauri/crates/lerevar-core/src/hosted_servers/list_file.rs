@@ -11,8 +11,9 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::{json, Map, Value};
 
-use super::list::{read_contents, server_list_path, ServerRecord, VERSION};
+use super::list::{read_contents, server_list_path, ServerRecord, RENAMED_FROM, VERSION};
 use crate::instance_data::replace_file;
+use crate::lerevar_server::state::log_label;
 
 const LOCK_FILE: &str = ".servers.lock";
 
@@ -138,6 +139,35 @@ impl ListFile {
         })
     }
 
+    /// Gives a server another display name, here and with `write_cfg` in its cfg, which has
+    /// `hostname` until then. That is noted here first, so that a host that is stopped
+    /// before the cfg is written can finish it. An error of `write_cfg` is the inner one,
+    /// and the server then keeps its name.
+    pub fn rename(
+        &self,
+        name: &str,
+        display_name: &str,
+        hostname: &str,
+        write_cfg: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Result<(), String>, String> {
+        let mut before = None;
+        self.edit(name, |entry| {
+            before = entry.insert("displayName".to_string(), display_name.into());
+            entry.insert(RENAMED_FROM.to_string(), hostname.into());
+        })?;
+        let written = write_cfg();
+        let edited = self.edit(name, |entry| {
+            if let (Err(_), Some(before)) = (&written, before) {
+                entry.insert("displayName".to_string(), before);
+            }
+            entry.shift_remove(RENAMED_FROM);
+        });
+        if let Err(error) = edited {
+            log::error!("{}{error}", log_label(name));
+        }
+        Ok(written)
+    }
+
     /// Takes the entry off the list that the name `name` means.
     pub fn remove(&self, name: &str) -> Result<(), String> {
         self.change(|entries, at| {
@@ -242,6 +272,36 @@ mod tests {
         assert_eq!(left["servers"][0]["name"], "../../etc");
         assert_eq!(left["servers"][1]["id"], "3");
         assert!(list.remove("monday").is_err());
+    }
+
+    /// Whoever finds the list as it is while the cfg is written can finish the renaming.
+    #[test]
+    fn a_renaming_is_noted_on_the_list_before_the_cfg_is_written() {
+        let folder = folder();
+        let list = locked(&folder);
+        let entry = json!({"name": "friday", "id": "1", "displayName": "A"});
+        list.add(entry.clone()).unwrap();
+        let noted = json!({"name": "friday", "id": "1", "displayName": "B", "renamedFrom": "a"});
+        for (written, after) in [
+            (Err("no room".to_string()), entry),
+            (
+                Ok(()),
+                json!({"name": "friday", "id": "1", "displayName": "B"}),
+            ),
+        ] {
+            let mut meanwhile = Value::Null;
+            let renamed = list.rename("friday", "B", "a", || {
+                meanwhile = contents(&folder)["servers"][0].clone();
+                written.clone()
+            });
+            assert_eq!(renamed, Ok(written));
+            assert_eq!(meanwhile, noted);
+            assert_eq!(contents(&folder)["servers"][0], after);
+        }
+
+        // Nor is the cfg written if that cannot be noted.
+        let renamed = list.rename("monday", "B", "a", || panic!("written"));
+        assert!(renamed.is_err());
     }
 
     #[test]

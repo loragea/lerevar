@@ -460,3 +460,26 @@ async fn a_renaming_that_was_cut_short_is_finished_when_the_host_starts() {
     let (_, now) = daemon.ask(&ada, "GET", "/friday/admin/settings").await;
     assert_eq!(now["displayName"], "Friday #1");
 }
+
+/// The host was stopped in the middle, and the server was removed before it ran again.
+#[tokio::test]
+async fn a_renaming_that_was_cut_short_is_finished_when_the_server_is_restored() {
+    let Host { root, ada, port } = host("cut-short-removed");
+    let mut removed = entry("friday");
+    removed["displayName"] = "Friday #1".into();
+    removed["renamedFrom"] = "On friday".into();
+    removed["removedAt"] = "2026-05-31T18:00:00Z".into();
+    write_list(&root, json!([removed]));
+    let daemon = Daemon::hosting(root);
+    daemon.ready("/", "swordfish").await;
+    let old = cfg("On friday", port, "4", "friday");
+    assert_eq!(read_cfg(&daemon.root, "friday"), old);
+
+    let restore = "/admin/servers/friday/restore";
+    let (code, said) = daemon.ask(&ada, "POST", restore).await;
+    assert_eq!(code, 200, "{said}");
+    let finished = cfg("Friday #1", port, "4", "friday");
+    assert_eq!(read_cfg(&daemon.root, "friday"), finished);
+    let friday = json!({"name": "friday", "id": "id-of-friday", "displayName": "Friday #1"});
+    assert_eq!(daemon.list_on_disk()["servers"][0], friday);
+}
