@@ -595,7 +595,8 @@ pub fn persist_manifest(data_dir: &Path, manifest: &LerevarManifest) -> Result<P
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| format!("Failed to write manifest: {e}"))?;
+    crate::instance_data::replace_file(&path, json.as_bytes())
+        .map_err(|e| format!("Failed to write manifest: {e}"))?;
     Ok(path)
 }
 
