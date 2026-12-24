@@ -1,5 +1,6 @@
 mod instance_paths;
 mod required_data_files;
+mod search;
 mod server_cfg;
 mod server_password;
 
@@ -15,6 +16,7 @@ pub(crate) use required_data_files::{
     file_crc32_hex, find_tes3mp_server_data_dir, openmw_runtime_version, parse_openmw_version,
     BUILTIN_OMWSCRIPTS,
 };
+pub(crate) use search::folders_to_search;
 pub use server_cfg::{
     apply_server_defaults, clear_beside_server_cfg, create_instance_data_dir, instance_tes3mp_dir,
     read_tes3mp_client_settings, read_tes3mp_server_settings, update_server_connection_settings,
@@ -23,6 +25,6 @@ pub use server_cfg::{
 };
 pub(crate) use server_cfg::{
     find_client_defaults_cfg, find_server_defaults_cfg, left_beside_server_cfg, server_home,
-    written_server_home, ServerCfg,
+    server_homes, written_server_home, ServerCfg,
 };
 pub use server_password::{password_to_host_with, require_server_password};

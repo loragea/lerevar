@@ -109,7 +109,8 @@ The layout the daemon expects, using `/srv/lerevar/mundus` as the instance root:
 Unpack a TES3MP release into `tes3mp/`. Any layout works as long as
 `tes3mp-server`, `tes3mp-server-default.cfg` and `server/data/` are somewhere
 below it — the daemon searches a few levels deep, so
-`tes3mp/TES3MP-0.8.1/tes3mp-server` is fine.
+`tes3mp/TES3MP-0.8.1/tes3mp-server` is fine. It does not look for them inside
+`server/data/` itself: the server's scripts write there.
 
 Then edit `tes3mp-server-default.cfg`. This file — not the Lerevar config — is
 the source of truth for the game port, the server password, and the player cap:
