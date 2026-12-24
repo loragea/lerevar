@@ -77,7 +77,7 @@ use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::ProcessRole;
 use crate::reporter::emit_event;
 use crate::runtime::{advertised_download_page, save_download_page, DownloadPage, RuntimeHint};
-use crate::sync_host::activate_hosting;
+use crate::sync_host::{activate_hosting, NOT_HOSTING};
 
 use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required, ManifestSummary};
 
@@ -223,10 +223,10 @@ fn admins_file(ctx: &ServerContext) -> Result<PathBuf, (StatusCode, &'static str
         .sync_host
         .lock()
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Sync host lock poisoned"))?;
-    let data_dir = host.hosting_data_dir.as_deref().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "No instance is hosting sync",
-    ))?;
+    let data_dir = host
+        .hosting_data_dir
+        .as_deref()
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING))?;
     Ok(admins_file_path(data_dir))
 }
 
@@ -246,10 +246,7 @@ fn hosted_instance(ctx: &ServerContext) -> Result<Hosted, (StatusCode, &'static 
         .lock()
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Sync host lock poisoned"))?;
 
-    let unavailable = (
-        StatusCode::SERVICE_UNAVAILABLE,
-        "No instance is hosting sync",
-    );
+    let unavailable = (StatusCode::SERVICE_UNAVAILABLE, NOT_HOSTING);
     Ok(Hosted {
         instance_id: host.hosting_instance_id.clone().ok_or(unavailable)?,
         instance_root: host.hosting_instance_root.clone().ok_or(unavailable)?,

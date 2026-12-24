@@ -12,6 +12,10 @@ use std::sync::{Arc, Mutex};
 use crate::reporter::{emit_event, EventSink};
 use crate::runtime::RuntimeHint;
 
+/// What a host answers while it serves no server at the address, with a 503.
+/// Apps know it by these words, released ones too.
+pub const NOT_HOSTING: &str = "No instance is hosting sync";
+
 #[derive(Default, Clone)]
 pub struct SyncHostState {
     pub hosting_instance_id: Option<String>,

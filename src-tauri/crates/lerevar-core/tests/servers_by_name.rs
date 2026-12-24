@@ -6,6 +6,7 @@ mod co_admin_host;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_admin_host::{scratch, write, zip};
 use lerevar_core::admin::{add_admin, admins_file_path, ADMIN_REQUEST_EVENT, ROLE_ADMIN};
@@ -14,7 +15,7 @@ use lerevar_core::admin_client::server::{
     apply_changes_seen, discard_changes_seen, edit_server, read_server, remove_package,
     set_download_page,
 };
-use lerevar_core::admin_client::{AdminAddress, AdminUploads, SavedHosts};
+use lerevar_core::admin_client::{AdminAddress, AdminClient, AdminUploads, SavedHosts};
 use lerevar_core::data::{InstanceConfig, LerevarConfig};
 use lerevar_core::hosted_servers::HostedServers;
 use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
@@ -134,7 +135,10 @@ async fn ask(
     token: Option<&str>,
     body: Vec<u8>,
 ) -> Reply {
-    let mut request = reqwest::Client::new().request(method, address).body(body);
+    let mut request = reqwest::Client::new()
+        .request(method, address)
+        .timeout(Duration::from_secs(60))
+        .body(body);
     if let Some(password) = password {
         request = request.header(SYNC_PASSWORD_HEADER, password);
     }
@@ -552,4 +556,51 @@ async fn a_player_joins_each_server_at_its_address() {
         });
         assert_eq!(mods.count(), 1);
     }
+}
+
+/// Whoever types a name wrong, or is too early, is told so by the host itself.
+/// A web server in front of it has nothing to say about servers.
+#[tokio::test]
+async fn players_and_co_admins_read_the_hosts_own_words() {
+    let host = Host::start().await;
+    let join = async |address: &str| {
+        let found = resolve_reachable_address(address, 25567, Some(FRIDAY_PASSWORD)).await;
+        found.map(|_| ()).unwrap_err()
+    };
+    let monday = join(&format!("{}/monday", host.address)).await;
+    assert_eq!(
+        monday,
+        "The host says: There is no server \"monday\" at this address."
+    );
+    let sunday = format!("{}/sunday", host.address);
+    assert!(join(&sunday).await.contains("is starting"));
+    host.servers.give_up("sunday");
+    assert!(join(&sunday).await.contains("could not be started"));
+
+    let client = AdminClient::new(&sunday, 0, host.token.clone()).unwrap();
+    let problem = read_server(&client).await.unwrap_err().explained();
+    assert!(
+        problem.message.contains("could not be started"),
+        "{problem}"
+    );
+
+    // A server that stops being ready between the two requests of a join.
+    let early = Router::new()
+        .route("/ping", axum::routing::get(async || "pong"))
+        .fallback(async || (StatusCode::SERVICE_UNAVAILABLE, "Not \u{202e}yet."));
+    assert_eq!(join(&listen(early).await).await, "The host says: Not yet.");
+    // Nothing is hosted, in the app or in a daemon that is ending.
+    let nothing = router(ServerContext::new(
+        new_shared_sync_host(),
+        new_shared_hosting_manifest_cache(),
+    ));
+    let nothing = join(&listen(nothing).await).await;
+    assert!(nothing.contains("Activate Lerevar syncing"), "{nothing}");
+
+    let page = Router::new().fallback(async || {
+        let page = axum::response::Html("<h1>404</h1>");
+        (StatusCode::NOT_FOUND, page)
+    });
+    let page = join(&listen(page).await).await;
+    assert_eq!(page, "Lerevar server ping failed (HTTP 404 Not Found)");
 }

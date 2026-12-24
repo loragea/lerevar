@@ -1,7 +1,9 @@
 use reqwest::Client;
 
+use crate::admin_client::host_words;
 use crate::instance_data::{strip_official_game_files, LerevarManifest};
 use crate::sync_auth::SYNC_PASSWORD_HEADER;
+use crate::sync_host::NOT_HOSTING;
 use crate::sync_paths::refuse_escaping_paths;
 
 use super::host_address::{base_url, sync_port};
@@ -43,6 +45,40 @@ fn apply_sync_password(
         Some(password) => builder.header(SYNC_PASSWORD_HEADER, password),
         None => builder,
     }
+}
+
+const NOT_HOSTING_YET: &str = "No instance is hosting sync yet. On the host instance, use \"Activate Lerevar syncing\" or save & host from the data manager.";
+
+/// More than a host has to say.
+const MAX_SAID_BYTES: usize = 4 * 1024;
+
+/// Why a host serves nothing at this address, in its own words: it has no such
+/// server, or the server is not ready. `None` for a host without anything to
+/// add, and for an answer that is not a Lerevar host's. A web server in front of
+/// one answers with a page.
+async fn host_says(mut response: reqwest::Response) -> Option<String> {
+    use reqwest::StatusCode;
+
+    let kind = response.headers().get(reqwest::header::CONTENT_TYPE)?;
+    let plain = kind.as_bytes().starts_with(b"text/plain");
+    if !plain
+        || !matches!(
+            response.status(),
+            StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE
+        )
+    {
+        return None;
+    }
+    let mut said = Vec::new();
+    while let Some(piece) = response.chunk().await.ok()? {
+        said.extend_from_slice(&piece);
+        if said.len() > MAX_SAID_BYTES {
+            said.truncate(MAX_SAID_BYTES);
+            break;
+        }
+    }
+    let words = host_words(String::from_utf8_lossy(&said).trim());
+    (!words.is_empty() && words != NOT_HOSTING).then(|| format!("The host says: {words}"))
 }
 
 pub async fn ping_lerevar_server(host: &str, port: u16) -> Result<(), String> {
@@ -114,11 +150,12 @@ pub(crate) async fn probe_ping(client: &Client, host: &str, port: u16) -> Result
             }
         })?;
 
-    if !response.status().is_success() {
-        return Err(ProbeError::Other(format!(
-            "Lerevar server ping failed (HTTP {})",
-            response.status()
-        )));
+    let status = response.status();
+    if !status.is_success() {
+        let said = host_says(response).await;
+        return Err(ProbeError::Other(said.unwrap_or_else(|| {
+            format!("Lerevar server ping failed (HTTP {status})")
+        })));
     }
     Ok(())
 }
@@ -145,9 +182,8 @@ pub async fn fetch_manifest_summary(
     })?;
 
     if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
-        return Err(
-            "No instance is hosting sync yet. On the host instance, use \"Activate Lerevar syncing\" or save & host from the data manager.".to_string(),
-        );
+        let said = host_says(response).await;
+        return Err(said.unwrap_or_else(|| NOT_HOSTING_YET.to_string()));
     }
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
@@ -185,9 +221,8 @@ pub async fn fetch_full_manifest(
     })?;
 
     if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
-        return Err(
-            "No instance is hosting sync yet. On the host instance, use \"Activate Lerevar syncing\" or save & host from the data manager.".to_string(),
-        );
+        let said = host_says(response).await;
+        return Err(said.unwrap_or_else(|| NOT_HOSTING_YET.to_string()));
     }
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
