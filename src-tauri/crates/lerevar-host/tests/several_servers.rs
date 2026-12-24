@@ -168,6 +168,8 @@ async fn a_server_that_cannot_be_hosted_holds_up_nobody() {
         assert!(line(name).contains("WOULD NOT RUN"), "{said}");
     }
     assert!(!said.contains("unlisted"));
+    assert_eq!(said.matches("/friday ").count(), 1, "{said}");
+    assert_eq!(said.matches("\"friday\" is on the list").count(), 1);
 
     let mut daemon = Daemon::hosting(root);
     daemon.ready("/friday", "friday").await;
@@ -180,14 +182,13 @@ async fn a_server_that_cannot_be_hosted_holds_up_nobody() {
         ("open", "needs a password"),
         ("no-program", "Could not find a TES3MP server program"),
         ("broken", "Invalid load-order.json"),
-        ("friday", "same name"),
         ("admin", "answers there itself"),
     ] {
         let begins = format!("[{name}] This server could not be started");
         let log = daemon.log();
         let line = log.iter().find(|line| line.contains(&begins)).expect(name);
         assert!(line.contains(why), "{line}");
-        if ["friday", "admin"].contains(&name) {
+        if name == "admin" {
             continue;
         }
         for path in [format!("/{name}"), format!("/{name}/admin/status")] {
@@ -204,6 +205,9 @@ async fn a_server_that_cannot_be_hosted_holds_up_nobody() {
     assert_eq!((gone.0, never.0), (404, 404));
     assert_eq!(gone.1.replace("gone", "never"), never.1);
     assert_eq!(daemon.logged("unlisted"), 0);
+    // The server is there, so nothing says that it is not.
+    assert_eq!(daemon.logged("\"friday\" is on the list"), 1);
+    assert_eq!(daemon.logged("[friday] This server could not"), 0);
     assert_eq!(daemon.terminate(), Some(0));
     for name in ["low", "open", "gone"] {
         assert!(daemon.pids_of(name, "starts").is_empty(), "{name}");

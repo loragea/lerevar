@@ -73,7 +73,7 @@ impl Others {
                 for ListedServer { name, fate, .. } in servers {
                     match fate {
                         Fate::Refused(why) => log_not_started(name, why),
-                        Fate::NameTaken => log_not_started(name, REPEATED),
+                        Fate::NameTaken => log::warn!("{}", repeated(name)),
                         Fate::ToHost | Fate::Removed => {}
                     }
                 }
@@ -105,7 +105,13 @@ impl Others {
     }
 }
 
-pub const REPEATED: &str = "an earlier entry of the list has the same name";
+/// What there is to say about an entry whose name an earlier one has.
+pub fn repeated(name: &str) -> String {
+    format!(
+        "\"{name}\" is on the list of servers more than once. Its first entry counts, and this one \
+         is left out."
+    )
+}
 
 fn log_not_started(name: &str, why: &str) {
     log::error!(

@@ -18,7 +18,7 @@ use lerevar_core::runtime::{
 
 use crate::config::ResolvedConfig;
 use crate::manifest::missing_game_files_warning;
-use crate::servers::{look_over, Others, REPEATED};
+use crate::servers::{look_over, repeated, Others};
 use crate::tls::TlsSettings;
 
 /// Resolves everything a run would need (paths, exe, mod list, manifest) and
@@ -280,7 +280,10 @@ fn print_servers(
             }
             Fate::Refused(why) => would_not_run(why),
             Fate::Removed => "removed".to_string(),
-            Fate::NameTaken => would_not_run(REPEATED),
+            Fate::NameTaken => {
+                println!("    {}", repeated(&server.name));
+                continue;
+            }
         };
         println!("    /{:<12} {state}", server.name);
     }

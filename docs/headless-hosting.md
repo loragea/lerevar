@@ -544,7 +544,8 @@ has; the app uses a UUID. `displayName` is what players' apps call the server.
 `createdAt`, `createdBy`, `removedAt` and `removedBy` may be given too. A server with a
 `removedAt` is not hosted, and its address answers as if it had never been; its folder
 stays. `removedAt` is a time as in RFC 3339, `"2026-05-31T18:00:00Z"`. With anything
-else there, the server is not hosted either, and the log says why.
+else there, the server is not hosted either, and the log says why. Of two entries with
+one name the first counts.
 
 **4. Look, and restart.** `--check` then also prints every server:
 
