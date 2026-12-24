@@ -12,6 +12,7 @@ use std::io::ErrorKind;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use chrono::DateTime;
 use serde::Deserialize;
 
 use super::name::check_server_name;
@@ -41,8 +42,9 @@ pub struct ServerRecord {
     pub display_name: String,
     pub created_at: Option<String>,
     pub created_by: Option<String>,
-    /// Set for one that is not hosted any more. Its folder is still there.
-    pub removed_at: Option<String>,
+    /// Set for one that is not hosted any more. Its folder is still there. A time
+    /// as in RFC 3339, or the entry is refused.
+    pub removed_at: Option<serde_json::Value>,
     pub removed_by: Option<String>,
 }
 
@@ -134,7 +136,14 @@ pub fn sort_out(records: Vec<ServerRecord>, root_path: &Path, first_id: &str) ->
 const THE_FIRST: &str = "the first server";
 
 fn fate_of(record: &ServerRecord, same_id: Option<String>) -> Result<Fate, String> {
-    if record.removed_at.is_some() {
+    if let Some(removed_at) = &record.removed_at {
+        let time = removed_at.as_str().map(DateTime::parse_from_rfc3339);
+        if !matches!(time, Some(Ok(_))) {
+            return Err(format!(
+                "Its \"removedAt\" is {removed_at}, and that is not a time. Write it like \
+                 \"2026-05-31T18:00:00Z\", or take it out if the server is to run."
+            ));
+        }
         return Ok(Fate::Removed);
     }
     check_server_name(&record.name)?;
@@ -350,6 +359,28 @@ mod tests {
         assert_eq!(fates[0], Err(Fate::Removed));
         assert_eq!(fates[1], Ok(1));
         assert_eq!(fates[2], Err(Fate::NameTaken));
+    }
+
+    /// Days are counted from it, and whoever wrote something else there may have
+    /// meant the server to go or to stay.
+    #[test]
+    fn a_server_is_removed_at_a_time_or_refused() {
+        let folder = Folder::new();
+        folder.server("friday", 1);
+        let look = |removed_at: serde_json::Value| {
+            let mut friday = entry("friday", "1");
+            friday.removed_at = serde_json::from_value(removed_at).unwrap();
+            folder.look(vec![friday]).remove(0)
+        };
+        assert_eq!(look(serde_json::Value::Null), Ok(1));
+        for time in ["2026-05-31T18:00:00Z", "2026-05-31T18:00:00.5+02:00"] {
+            assert_eq!(look(time.into()), Err(Fate::Removed), "{time}");
+        }
+        for other in ["", "yesterday", "2026-05-31", "2026-05-31T18:00:00"] {
+            assert!(refused(&look(other.into()), "removedAt"), "{other}");
+        }
+        assert!(refused(&look(true.into()), "removedAt"));
+        assert!(refused(&look(1780250400.into()), "removedAt"));
     }
 
     #[test]
