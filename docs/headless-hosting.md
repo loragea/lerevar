@@ -563,7 +563,9 @@ servers for 10 seconds at most, and then says which it has not looked at and pas
 password, a TES3MP or a load order that can be read, with the port, the `id` or a
 folder of another, or with a name that will not do. Its address says that it could not
 be started, and the log and `--check` say why. Repair it and restart the daemon. If
-`servers.json` itself cannot be read, the first server runs alone. Only a fault of the first server
+`servers.json` itself cannot be read, the first server runs alone. So it does without
+a word if the daemon's user may not enter the `rootPath`, as with one in somebody's
+home: that is a host without a list. Only a fault of the first server
 [ends the daemon](#run-it).
 
 In the log, every line of another server begins with its name: `[friday] …`.

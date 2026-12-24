@@ -53,16 +53,23 @@ pub fn server_list_path(root_path: &Path) -> PathBuf {
     root_path.join("servers.json")
 }
 
-/// The entries of the list at `path`, or `None` where there is no list.
+/// The entries of the list at `path`, or `None` where there is no list. Nor is
+/// there one in a folder that this user may not even look into: the `rootPath` of
+/// a config from a desktop can be such a folder.
 pub fn read_server_list(path: &Path) -> Result<Option<Vec<ServerRecord>>, String> {
     let error = |error: &dyn std::fmt::Display| format!("Cannot read {}: {error}", path.display());
-    let contents = match std::fs::read_to_string(path) {
-        Ok(contents) => contents,
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+    match std::fs::metadata(path) {
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied
+            ) =>
+        {
             return Ok(None)
         }
-        Err(e) => return Err(error(&e)),
-    };
+        _ => {}
+    }
+    let contents = std::fs::read_to_string(path).map_err(|e| error(&e))?;
     // By itself, since another version may have other entries.
     let format: Format = serde_json::from_str(&contents).map_err(|e| error(&e))?;
     if format.version != VERSION {
@@ -381,6 +388,30 @@ mod tests {
         }
         assert!(refused(&look(true.into()), "removedAt"));
         assert!(refused(&look(1780250400.into()), "removedAt"));
+    }
+
+    /// As with the `rootPath` of a desktop's config, below a home that the
+    /// daemon's user may not enter.
+    #[cfg(unix)]
+    #[test]
+    fn a_list_that_cannot_be_looked_up_is_none_and_one_that_cannot_be_read_an_error() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = Folder::new();
+        let allow = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let home = folder.0.join("home");
+        std::fs::create_dir(&home).unwrap();
+        let list = server_list_path(&home);
+        std::fs::write(&list, r#"{"version": 1, "servers": []}"#).unwrap();
+        allow(&list, 0o000);
+        let unreadable = read_server_list(&list);
+        allow(&home, 0o000);
+        let closed = read_server_list(&list);
+        allow(&home, 0o700);
+        assert!(unreadable.is_err());
+        assert!(closed.unwrap().is_none());
     }
 
     #[test]
