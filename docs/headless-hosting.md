@@ -484,6 +484,13 @@ not ended after 10 seconds, because a script hangs for example, is killed, and t
 so. Either way everything that it started goes with it. Several servers end at the same time,
 so the end of the daemon takes a little over 10 seconds at most.
 
+**If the daemon itself is killed,** its game servers go on. The players notice nothing, and the
+world is saved as always. Under systemd they then get a SIGTERM each, end in order as well,
+and the daemon starts anew. Keep `KillMode=control-group`, the default, for that: with `mixed`
+or `process` they are killed or left behind. Without a service manager, end what is left with
+`kill <pid of tes3mp-server.x86_64>` before you start the daemon again. It finds the
+game port taken until then.
+
 ## More than one server
 
 One daemon can run several TES3MP servers under one address. The instance of the
