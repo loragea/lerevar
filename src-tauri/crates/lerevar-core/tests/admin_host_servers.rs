@@ -401,6 +401,77 @@ async fn a_new_token_takes_the_place_of_a_revoked_one() {
     app.hosts.read_server("old", &friday).await.unwrap();
 }
 
+/// The app from before had to be given each server of a host.
+#[tokio::test]
+async fn a_forgotten_token_is_gone_however_often_its_host_was_saved() {
+    let host = Stub::start(&[
+        ("/friday/admin/status", 200, status(json!("friday"))),
+        ("/monday/admin/status", 200, status(json!("monday"))),
+        ("/admin/servers", 200, servers(&["", "friday", "monday"])),
+    ])
+    .await;
+    let at = |path: &str| format!("{}{path}", host.address);
+    let config = joined(&[
+        ("first", at("")),
+        ("friday", at("/friday")),
+        ("monday", at("/monday")),
+        ("apart", at("/apart")),
+    ]);
+    for monday in [TOKEN, "revoked"] {
+        for opened in ["first", "friday"] {
+            let app = Profile::new();
+            app.save_as_is(json!([
+                {"id": "first", "address": at(""), "token": TOKEN},
+                {"id": "friday", "address": at("/friday"), "token": TOKEN},
+                {"id": "monday", "address": at("/monday"), "token": monday},
+                // On no list, so that it is a host of its own.
+                {"id": "apart", "address": at("/apart"), "token": "of another host"},
+            ]));
+            app.hosts.read_servers(opened).await.unwrap();
+            let hosts = app.hosts.list(&config).unwrap();
+            let ids: Vec<_> = hosts.iter().map(|host| &*host.id).collect();
+            assert_eq!(ids, [opened, "apart"]);
+            assert_eq!(hosts[0].joined.len(), 3);
+            app.hosts
+                .read_servers(opened)
+                .await
+                .expect("its token is good");
+
+            app.hosts.forget(opened).unwrap();
+            let file = std::fs::read_to_string(app.folder.join("co-admin-hosts.json")).unwrap();
+            assert!(!file.contains(TOKEN) && !file.contains("revoked"), "{file}");
+            assert!(file.contains("of another host"));
+        }
+    }
+}
+
+/// The list of a host may be on its way while the co-admin enters another token.
+#[tokio::test]
+async fn a_token_that_is_replaced_meanwhile_stays_replaced() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let app = Profile::new();
+    let saved = json!([
+        {"id": "first", "address": address, "token": TOKEN},
+        {"id": "friday", "address": format!("{address}/friday"), "token": TOKEN},
+    ]);
+    app.save_as_is(saved.clone());
+    let file = app.folder.join("co-admin-hosts.json");
+    let mut replaced = saved;
+    replaced[0]["token"] = "another".into();
+    let replaced = json!({ "hosts": replaced }).to_string();
+    let answer = move || async move {
+        std::fs::write(&file, replaced).unwrap();
+        servers(&["", "friday"]).to_string()
+    };
+    let router = axum::Router::new().route("/admin/servers", axum::routing::get(answer));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    app.hosts.read_servers("first").await.unwrap();
+    let file = std::fs::read_to_string(app.folder.join("co-admin-hosts.json")).unwrap();
+    assert!(file.contains("another"), "{file}");
+}
+
 /// A page may be open while the saved address turns out to be another server's than the
 /// first. What is done there must not reach the first, with a password for instance.
 #[tokio::test]

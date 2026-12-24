@@ -428,20 +428,31 @@ impl SavedHosts {
     }
 
     /// Reads which servers a saved host has. If its address turns out to be that of one
-    /// of them, the host is from now on the one above.
+    /// of them, the host is from now on the one above. Whatever else is saved for the
+    /// same host goes, with its token: this one was good just now.
     pub async fn read_servers(&self, id: &str) -> Result<HostServers, AdminProblem> {
-        let host = self.host(id)?;
-        let (server, servers) = servers_of(&host).await?;
-        if server == host.server {
+        let asked = self.host(id)?;
+        let (server, servers) = servers_of(&asked).await?;
+        let mut host = HostRecord {
+            server,
+            ..asked.clone()
+        };
+        let others = self.saved_as_well(&host, Some(&servers)).await?;
+        if host.server == asked.server && others.is_empty() {
             let own = host.host_address();
             self.keep_name(id, &own, first_name(&servers).as_deref())?;
             return Ok(servers);
         }
+        host.server_name = first_name(&servers);
+        let host = host.instead_of(&others);
         self.change(|hosts| {
-            let same = |known: &&mut HostRecord| known.id == id && known.address == host.address;
-            if let Some(known) = hosts.iter_mut().find(same) {
-                known.server = server;
-                known.server_name = first_name(&servers);
+            // Not if it was forgotten meanwhile, or got another token.
+            let same = |saved: &&mut HostRecord| {
+                saved.id == id && saved.address == asked.address && saved.token == asked.token
+            };
+            if let Some(saved) = hosts.iter_mut().find(same) {
+                *saved = host;
+                hosts.retain(|saved| !others.iter().any(|other| other.id == saved.id));
             }
         })?;
         Ok(servers)
