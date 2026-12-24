@@ -653,6 +653,7 @@ fn list_on(root: &Path) -> Vec<String> {
 
 /// One that is made cannot be made ready, or the host is ending by then.
 #[tokio::test]
+#[cfg_attr(not(unix), ignore = "only a host on Linux makes servers")]
 async fn a_server_that_is_not_hosted_in_the_end_is_not_there() {
     for (can_be_ready, status) in [
         (false, StatusCode::INTERNAL_SERVER_ERROR),
