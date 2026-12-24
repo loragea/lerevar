@@ -133,9 +133,9 @@ class HostServersStore {
   }
 
   /**
-   * Makes `server` on the host at `address`. Resolves when it is up. That is so as well when the list has it being
-   * made and then running: the answer to the request is lost if the connection
-   * dies in silence.
+   * Makes `server` on the host at `address`. Resolves when it is up. That is so
+   * as well when the list has it being made and then running: the answer to the
+   * request is lost if the connection dies in silence.
    */
   make = async (address: string, server: AdminNewServer) => {
     const { name, displayName } = server;
