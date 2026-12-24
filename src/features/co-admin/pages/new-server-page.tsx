@@ -12,6 +12,7 @@ import {
   BackLink,
   CO_ADMIN_CARD_CLASS,
   CO_ADMIN_TEXT_CLASS,
+  Notice,
 } from "@/features/co-admin/components/co-admin-ui";
 import { CopyAddressButton } from "@/features/co-admin/components/copy-address";
 import { PasswordInput } from "@/features/co-admin/components/password-input";
@@ -20,7 +21,11 @@ import {
   SavedHostPage,
 } from "@/features/co-admin/components/saved-host-page";
 import { HostProblem } from "@/features/co-admin/components/token-section";
-import { useHostServers } from "@/features/co-admin/hooks/use-host-servers";
+import {
+  gameIsDown,
+  tellStarted,
+  useHostServers,
+} from "@/features/co-admin/hooks/use-host-servers";
 import { problemOf } from "@/features/co-admin/lib/co-admin-api";
 import {
   serverHref,
@@ -52,7 +57,11 @@ function NewServer({ host }: { host: SavedHost }) {
       <Card className={CO_ADMIN_CARD_CLASS} disableHover disableTap>
         <CardContent className="flex flex-col gap-6 py-6 text-left">
           <h1 className="font-display text-2xl tracking-[0.08em] break-words text-gradient-gold">
-            {made ? `${made.displayName} is ready` : "New server"}
+            {!made
+              ? "New server"
+              : gameIsDown(made)
+                ? `${made.displayName} is made`
+                : `${made.displayName} is ready`}
           </h1>
           {made ? (
             <Ready hostId={host.id} server={made} />
@@ -104,9 +113,21 @@ function Making({ displayName }: { displayName: string }) {
 }
 
 function Ready({ hostId, server }: { hostId: string; server: HostServer }) {
-  const { address, name } = server;
+  const { address, name, error } = server;
   return (
     <>
+      {gameIsDown(server) ? (
+        <Notice>
+          <p className="break-words">
+            Its game did not start{error ? `: ${error}` : "."}
+          </p>
+          <p>
+            Players cannot play on it yet, but they can sync its mods. The host
+            keeps trying to start it, and the list of servers shows when it
+            runs.
+          </p>
+        </Notice>
+      ) : null}
       <p className={CO_ADMIN_TEXT_CLASS}>
         Give your players this address and the password. They enter both in
         Lerevar.
@@ -193,8 +214,7 @@ function NewServerForm({
         withMods,
       });
       if (here.current) onMade(made);
-      else
-        toast.success(`“${made.displayName}” is ready. Players can join it.`);
+      else tellStarted(made, "made");
     } catch (error) {
       const { kind, message } = problemOf(error);
       if (kind !== "noAnswer") {

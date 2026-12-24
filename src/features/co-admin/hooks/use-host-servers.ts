@@ -32,6 +32,23 @@ type HostState = {
 const inTheMaking = ({ state }: HostServer) =>
   state === "making" || state === "starting";
 
+/** Whether the host answers for the server and its game does not run. */
+export const gameIsDown = ({ state, gameServerRunning }: HostServer) =>
+  state === "running" && gameServerRunning === false;
+
+/** What became of a server that was started: `done`, and whether one can play. */
+export function tellStarted(server: HostServer, done: string) {
+  const { displayName, error } = server;
+  if (!gameIsDown(server)) {
+    toast.success(`“${displayName}” is ${done}. Players can join it.`);
+    return;
+  }
+  toast.warning(
+    `“${displayName}” is ${done}, but its game did not start${error ? `: ${error}` : "."} The host keeps trying.`,
+    { duration: READABLE_FOR_MS },
+  );
+}
+
 /**
  * The servers of one host. It outlives the pages, since making a server takes
  * minutes, in which the co-admin may look at something else.
@@ -127,7 +144,11 @@ class HostServersStore {
       let begun = false;
       look = ({ servers }) => {
         const listed = servers.find((server) => server.name === name);
-        if (begun && listed?.state === "running") resolve(listed);
+        // Without an error the game is still at its first start.
+        const settled =
+          listed?.state === "running" &&
+          (!gameIsDown(listed) || listed.error !== null);
+        if (begun && settled) resolve(listed);
         begun ||= listed?.state === "making";
       };
     });
@@ -153,19 +174,21 @@ class HostServersStore {
     if (!address) return false;
     const place = { hostId: this.hostId, address };
     try {
-      const left = await this.run({ kind, name, displayName }, async () => {
-        if (kind === "purge") return coAdminApi.purgeServer(place);
-        if (kind === "remove") await coAdminApi.removeServer(place);
-        else await coAdminApi.restoreServer(place);
-        return null;
-      });
-      const done = {
-        remove: `“${displayName}” is removed. Nothing of it is deleted.`,
-        restore: `“${displayName}” is back. Players can join it.`,
-        purge: `“${displayName}” is deleted.`,
-      }[kind];
-      if (left) toast.info(`${done} ${left}`, { duration: READABLE_FOR_MS });
-      else toast.success(done);
+      const action = { kind, name, displayName };
+      if (kind === "restore") {
+        const restore = () => coAdminApi.restoreServer(place);
+        tellStarted(await this.run(action, restore), "back");
+      } else if (kind === "remove") {
+        await this.run(action, () => coAdminApi.removeServer(place));
+        toast.success(`“${displayName}” is removed. Nothing of it is deleted.`);
+      } else {
+        const left = await this.run(action, () =>
+          coAdminApi.purgeServer(place),
+        );
+        const done = `“${displayName}” is deleted.`;
+        if (left) toast.info(`${done} ${left}`, { duration: READABLE_FOR_MS });
+        else toast.success(done);
+      }
       return true;
     } catch (error) {
       toast.error(problemOf(error).message, { duration: READABLE_FOR_MS });
