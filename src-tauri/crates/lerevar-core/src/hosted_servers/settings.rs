@@ -6,7 +6,8 @@
 //! until then players are asked for the old password and told the old name. A daemon that
 //! runs no game has no such start, so there it is in force at once.
 //!
-//! **The display name is on the list too,** and the list is written first, with the
+//! **The display name is on the list too,** and players are told what the list says when
+//! the game is started, whoever wrote it there. The list is written first, with the
 //! hostname that the cfg has until then. A host that is stopped between the two writes the
 //! cfg when it makes the server ready again ([`HostedServers::finish_renaming`]).
 //!
@@ -125,19 +126,10 @@ impl HostedServers {
     pub(crate) fn settings(&self, ctx: &ServerContext) -> Result<AdminServerSettings, Refusal> {
         let hosted = Hosted::of(ctx)?;
         let cfg = hosted.read_cfg(ctx)?;
-        let (display_name, fixed_because) = match &ctx.name {
-            None => (
-                instance_name_for_rebuild(&hosted.data_dir, &hosted.id),
-                Some(NAME_OF_THE_FIRST.to_string()),
-            ),
-            Some(name) => {
-                let listed = self.listed_display_name(name);
-                let told = ctx.display_name().unwrap_or_else(|| name.clone());
-                match listed {
-                    Ok(listed) => (listed, None),
-                    Err(why) => (told, Some(why)),
-                }
-            }
+        let of_the_next_start = ctx.display_name();
+        let fixed_because = match &ctx.name {
+            None => Some(NAME_OF_THE_FIRST.to_string()),
+            Some(name) => self.can_be_renamed(name).err(),
         };
         let wait_for_restart = started_with(ctx).is_some_and(|with| {
             let of = |settings: &Tes3mpServerSettings| {
@@ -146,10 +138,11 @@ impl HostedServers {
                 } = settings.clone();
                 (hostname, password, settings.max_players)
             };
-            of(&with) != of(&cfg) || hosted.name != ctx.display_name()
+            of(&with) != of(&cfg) || hosted.name != of_the_next_start
         });
         Ok(AdminServerSettings {
-            display_name,
+            display_name: of_the_next_start
+                .unwrap_or_else(|| instance_name_for_rebuild(&hosted.data_dir, &hosted.id)),
             display_name_fixed_because: fixed_because,
             max_players: cfg.max_players,
             has_password: require_server_password(false, &cfg.password).is_ok(),
@@ -157,15 +150,16 @@ impl HostedServers {
         })
     }
 
-    /// What the list calls the server, or why nobody can change that now.
-    fn listed_display_name(&self, name: &str) -> Result<String, String> {
+    /// Whether a co-admin can change the server's name on the list, or why not.
+    fn can_be_renamed(&self, name: &str) -> Result<(), String> {
         let management = self.management.as_ref().map_err(String::clone)?;
         let refused = |refusal: Refusal| refusal.message;
         management.own_the_list().map_err(refused)?;
         let records = management.list.records()?;
-        let record = records.into_iter().find(|record| record.name == name);
-        let record = record.ok_or_else(|| super::manage::off_the_list(name))?;
-        Ok(record.display_name)
+        match records.iter().any(|record| record.name == name) {
+            true => Ok(()),
+            false => Err(super::manage::off_the_list(name)),
+        }
     }
 
     /// Changes the server of `ctx`. All that is asked for is done, or nothing.
@@ -257,9 +251,6 @@ impl HostedServers {
                 "The host cannot write this server's tes3mp-server-default.cfg. Nothing was \
                  changed, and its log says why.",
             ));
-        }
-        if let Some(display_name) = values.display_name {
-            ctx.set_display_name(display_name);
         }
 
         if !supervised {

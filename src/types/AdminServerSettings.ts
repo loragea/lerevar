@@ -14,6 +14,7 @@ displayNameFixedBecause: string | null,
  */
 maxPlayers: number | null, hasPassword: boolean, 
 /**
- * Whether the game that runs now was started with other settings than these.
+ * Whether the game that runs now was started with other settings than these, which the
+ * host's owner can have changed too. Always `false` on a host that runs no game.
  */
 waitForRestart: boolean, };

@@ -450,7 +450,7 @@ impl Runner for Host {
         let ctx =
             ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache())
                 .with_name(&server.name)
-                .with_display_name(&server.display_name)
+                .with_display_name(&server.display_name, server.listed_in())
                 .with_sink(sink.clone())
                 .with_process_manager(Arc::new(ProcessManager::ending_whole_groups()))
                 .with_open_servers_allowed(resolved.config.allow_servers_without_password)

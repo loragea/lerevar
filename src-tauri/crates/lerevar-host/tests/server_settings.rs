@@ -353,6 +353,41 @@ async fn an_owners_own_change_waits_for_a_restart_too() {
     assert_eq!(written, cfg("On friday", port, "9", "friday"));
 }
 
+/// The list is where a server's name is, whoever writes it there.
+#[tokio::test]
+async fn a_name_that_the_owner_changes_in_the_list_counts_from_the_next_start_too() {
+    let Host { root, ada, .. } = host("owners-name");
+    let daemon = Daemon::hosting(root);
+    daemon.ready("/friday", "friday").await;
+    started(&daemon, "friday", 1).await;
+    let mut renamed = entry("friday");
+    renamed["displayName"] = "Of the owner".into();
+    write_list(&daemon.root, json!([renamed]));
+
+    let path = "/friday/admin/settings";
+    let (_, now) = daemon.ask(&ada, "GET", path).await;
+    assert_eq!(now["displayName"], "Of the owner");
+    assert_eq!(now["waitForRestart"], true);
+    assert_eq!(told(&daemon, "/friday", "friday").await.1, "On friday");
+
+    let (code, said) = daemon.ask(&ada, "POST", "/friday/admin/restart").await;
+    assert_eq!(code, 200, "{said}");
+    started(&daemon, "friday", 2).await;
+    assert_eq!(told(&daemon, "/friday", "friday").await.1, "Of the owner");
+    let (_, now) = daemon.ask(&ada, "GET", path).await;
+    assert_eq!(now["waitForRestart"], false, "{now}");
+
+    // A list that cannot be read has no other name for it.
+    std::fs::write(daemon.root.join("servers.json"), "{").unwrap();
+    let (code, said) = daemon.ask(&ada, "POST", "/friday/admin/restart").await;
+    assert_eq!(code, 200, "{said}");
+    started(&daemon, "friday", 3).await;
+    assert_eq!(told(&daemon, "/friday", "friday").await.1, "Of the owner");
+    let (_, now) = daemon.ask(&ada, "GET", path).await;
+    assert_eq!(now["displayName"], "Of the owner");
+    assert_ne!(now["displayNameFixedBecause"], Value::Null);
+}
+
 /// It may have a password in it, which is no other server's.
 #[tokio::test]
 async fn what_a_killed_host_left_beside_a_cfg_is_deleted_and_not_copied() {

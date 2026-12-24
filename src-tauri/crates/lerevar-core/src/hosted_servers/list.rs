@@ -130,6 +130,11 @@ impl ListedServer {
     pub fn data_dir(&self) -> PathBuf {
         self.root.join("data")
     }
+
+    /// The list that it is on, which is beside its folder.
+    pub fn listed_in(&self) -> PathBuf {
+        server_list_path(self.root.parent().unwrap_or(&self.root))
+    }
 }
 
 /// What becomes of each of `records`, as far as the list alone says. Of two that

@@ -108,7 +108,8 @@ pub struct AdminServerSettings {
     /// `null` when the server's cfg does not say.
     pub max_players: Option<u32>,
     pub has_password: bool,
-    /// Whether the game that runs now was started with other settings than these.
+    /// Whether the game that runs now was started with other settings than these, which the
+    /// host's owner can have changed too. Always `false` on a host that runs no game.
     pub wait_for_restart: bool,
 }
 

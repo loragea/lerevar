@@ -618,8 +618,11 @@ daemon has that `rootPath`.
 **You may edit `servers.json` while the daemon runs.** It reads the file again for every
 change that a co-admin makes, and keeps what it does not know. A server that you add is
 listed as not started. It starts with the daemon, or when a co-admin
-[restores](#removing-a-server) it. If the file cannot be read, the daemon changes nothing
-in it and refuses with that reason.
+[restores](#removing-a-server) it. A new `displayName` is what players are told from the next
+start of that server's game on, as when a [co-admin changes
+it](#changing-the-name-the-player-limit-and-the-password). The `hostname` in the server's cfg,
+which TES3MP itself shows, is yours to change then. If the file cannot be read, the daemon
+changes nothing in it and refuses with that reason.
 
 **What differs from the first server:** `--scan` leaves the others alone, so mods that
 you copy into their folders by hand have to be put into `load-order.json` by hand too.
@@ -861,14 +864,14 @@ plays stays in. A change restarts nothing: choose the moment, and
 before that comes back with the new settings.
 
 `waitForRestart` is `true` while the game runs with other settings than these. That is also so
-after you have edited the cfg yourself. It is `false` while the game is down, as its next start
-needs nobody.
+after you have edited the cfg, or the server's `displayName` in `servers.json`, yourself. It is
+`false` while the game is down, as its next start needs nobody.
 
 **A `--sync-only` daemon** has no game to restart, so there a change is in force for syncing at
 once, and `waitForRestart` is always `false`. If you run the game server beside it yourself,
 restart that right after, or players sync with one password and are asked for another.
-What you write into the cfg yourself is in force for syncing with the next such change, or
-when the daemon starts.
+What you write into the cfg or the list yourself is in force for syncing with the next such
+change, or when the daemon starts, and nothing tells co-admins that it is not yet.
 
 The settings are written to the server's `tes3mp-server-default.cfg`, and nothing else in it
 changes. The display name of a server beside the first is also written to `servers.json`. If
