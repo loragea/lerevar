@@ -1,9 +1,11 @@
+mod game_data;
 mod instance_paths;
 mod required_data_files;
 mod search;
 mod server_cfg;
 mod server_password;
 
+pub(crate) use game_data::OpenFolder;
 pub use instance_paths::{
     ensure_instance_path_available, instance_folder_name, instance_paths, unique_instance_name,
     InstancePaths, INSTANCE_DATA_DIR_NAME,

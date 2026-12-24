@@ -114,7 +114,8 @@ below it — the daemon searches a few levels deep, so
 
 If `home` under `[Plugins]` in the cfg names another folder than `./server`, the
 daemon goes by that, for `data/` as for `scripts/config.lua`. That folder, its
-`data/` and the whole of `tes3mp/` may each be a link to another place.
+`data/` and the whole of `tes3mp/` may each be a link to another place. Links
+that lie inside `data/` are not followed.
 
 Then edit `tes3mp-server-default.cfg`. This file — not the Lerevar config — is
 the source of truth for the game port, the server password, and the player cap:
@@ -1430,9 +1431,10 @@ and play; `/health` on the sync port is a cheap external liveness check.
 ## Gotchas
 
 - **One TES3MP install per instance.** The daemon writes *inside* the install —
-  `requiredDataFiles.json` on every launch, `server/config.lua` game settings on
-  every manifest build. Two instances sharing one install (or sharing files
-  through hardlinks/symlinks) will fight over those files.
+  `requiredDataFiles.json` on every launch, which replaces a file or link of that
+  name, and the game settings in `server/scripts/config.lua` on every manifest
+  build. Two instances sharing one install (or sharing files through
+  hardlinks/symlinks) will fight over those files.
 - **The daemon never creates or edits the config file.** If it cannot find one
   it exits with the list of paths it tried. `--port` is runtime-only by design.
 - **A missing load order is an error, not an empty mod list.** The daemon

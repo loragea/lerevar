@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crc32fast::Hasher;
 
+use super::game_data::OpenFolder;
 use super::search::find;
 use super::server_cfg::server_homes;
 use crate::data::{RequiredDataFileEntry, ResolvedOpenMwConfig};
@@ -84,17 +85,19 @@ pub fn build_required_data_files(
     Ok(entries)
 }
 
+/// Writes the list for the server in `tes3mp_dir`, whatever is in its place. The game
+/// server writes in that folder too, and what it puts there is not written to: a link
+/// would have Lerevar overwrite any file of the host.
 pub fn write_required_data_files(
     tes3mp_dir: &Path,
     entries: &[RequiredDataFileEntry],
 ) -> Result<PathBuf, String> {
     let data_dir = find_tes3mp_server_data_dir(tes3mp_dir)?;
-    std::fs::create_dir_all(&data_dir)
-        .map_err(|e| format!("Failed to create {}: {e}", data_dir.display()))?;
-
     let path = data_dir.join(REQUIRED_DATA_FILES);
     let json = format_required_data_files_json(entries);
-    std::fs::write(&path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    OpenFolder::open(&data_dir)
+        .and_then(|folder| folder.replace(REQUIRED_DATA_FILES, json.as_bytes()))
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
     Ok(path)
 }
 
@@ -248,6 +251,43 @@ mod tests {
         // Nested a level deep, like a real instance: <tes3mp>/TES3MP-server/...
         std::fs::create_dir_all(dir.join("TES3MP-server/resources")).unwrap();
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_list_is_written_through_the_owners_links_and_no_others() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_install("links");
+        let secret = dir.join("secret");
+        let list = dir.join("disk/data").join(REQUIRED_DATA_FILES);
+        std::fs::create_dir_all(dir.join("disk/data")).unwrap();
+        let cfg = "[Plugins]\nhome = ./world\n";
+        let own = |name: &str| {
+            let tes3mp = dir.join(name);
+            std::fs::create_dir_all(&tes3mp).unwrap();
+            std::fs::write(tes3mp.join("tes3mp-server-default.cfg"), cfg).unwrap();
+            tes3mp
+        };
+        symlink(dir.join("disk"), own("home").join("world")).unwrap();
+        std::fs::create_dir_all(own("data").join("world")).unwrap();
+        symlink(dir.join("disk/data"), dir.join("data/world/data")).unwrap();
+        symlink(dir.join("home"), dir.join("whole")).unwrap();
+        let mut seen = Vec::new();
+        for tes3mp in ["home", "data", "whole"] {
+            // A script's.
+            std::fs::write(&secret, "secret").unwrap();
+            let _ = std::fs::remove_file(&list);
+            symlink(&secret, &list).unwrap();
+            let written = write_required_data_files(&dir.join(tes3mp), &[]);
+            let kept = std::fs::read_to_string(&secret).unwrap();
+            seen.push((tes3mp, written.is_ok(), list.is_symlink(), kept));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (tes3mp, written, is_link, kept) in seen {
+            assert!(written && !is_link, "{tes3mp}");
+            assert_eq!(kept, "secret", "{tes3mp}");
+        }
     }
 
     #[test]
