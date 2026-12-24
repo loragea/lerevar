@@ -101,6 +101,7 @@ pub fn load_or_create_lerevar_config_at(config_path: &Path) -> Result<LerevarCon
             morrowind_data_files: None,
             trusted_runtime_repos: Vec::new(),
             allow_servers_without_password: false,
+            game_ports: None,
         };
         std::fs::write(
             config_path,
@@ -915,6 +916,7 @@ mod tests {
             morrowind_data_files: Some("/games/Morrowind/Data Files".to_string()),
             trusted_runtime_repos: Vec::new(),
             allow_servers_without_password: false,
+            game_ports: None,
         };
         std::fs::write(&path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
 
@@ -938,6 +940,32 @@ mod tests {
         })
         .expect("legacy config should load");
         assert!(legacy.morrowind_data_files.is_none());
+    }
+
+    /// The owner of a headless host writes it by hand, and may open the same
+    /// config in the app.
+    #[test]
+    fn the_app_keeps_a_headless_hosts_game_ports() {
+        let scratch = scratch("game-ports");
+        let path = scratch.0.join("config.json");
+        let with_ports = LEGACY_CONFIG.replacen('{', r#"{"gamePorts": "25566-25570","#, 1);
+        std::fs::write(&path, with_ports).unwrap();
+        let state = Mutex::new(AppState {
+            lerevar_config: load_lerevar_config_at(&path).unwrap(),
+            lerevar_config_path: path.display().to_string(),
+            event_sink: Some(Arc::new(crate::reporter::NullEventSink)),
+            ..Default::default()
+        });
+        set_allow_servers_without_password(&state, true).unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            written.contains(r#""gamePorts": "25566-25570""#),
+            "{written}"
+        );
+        assert!(written.contains("allowServersWithoutPassword"), "{written}");
+        assert!(!serde_json::to_string(&LerevarConfig::default())
+            .unwrap()
+            .contains("gamePorts"));
     }
 
     /// The join path names an instance after the host's; two hosts using the
@@ -969,6 +997,7 @@ mod tests {
             morrowind_data_files: None,
             trusted_runtime_repos: Vec::new(),
             allow_servers_without_password: false,
+            game_ports: None,
         };
 
         assert_eq!(

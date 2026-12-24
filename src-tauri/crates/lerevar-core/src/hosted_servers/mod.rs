@@ -8,7 +8,10 @@
 //!
 //! A server is found by its name for every request, so one that is still being
 //! made ready, or that could not be, says so at its address and holds up nobody.
+//!
+//! Which servers there are is in `servers.json` (`list.rs`).
 
+mod list;
 mod name;
 
 use std::collections::BTreeMap;
@@ -16,6 +19,10 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::Router;
 
+pub use list::{
+    look_through, parse_game_ports, read_server_list, server_list_path, Fate, FirstServer,
+    ListedServer, ServerRecord,
+};
 pub use name::{check_server_name, is_route};
 
 use crate::lerevar_server::state::ServerContext;

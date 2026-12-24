@@ -1,0 +1,437 @@
+//! `servers.json`, the list of the servers a host runs beside its first one.
+//!
+//! It is in the config's `rootPath`, and so are the servers: the one called
+//! `friday` is the folder `friday` there, laid out like the first server's. So an
+//! entry names no path, and the whole of it can be moved. Its game port is the one
+//! in its `tes3mp-server-default.cfg`, as for the first.
+//!
+//! Later releases read this file too, so what it says keeps its meaning.
+
+use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use super::name::check_server_name;
+use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings, server_home};
+
+/// The only one there is so far.
+const VERSION: u32 = 1;
+
+#[derive(Debug, Deserialize)]
+struct Format {
+    version: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct ServerList {
+    servers: Vec<ServerRecord>,
+}
+
+/// One entry of the file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerRecord {
+    /// Its word in the address, and its folder.
+    pub name: String,
+    pub id: String,
+    /// What players' apps call it.
+    pub display_name: String,
+    pub created_at: Option<String>,
+    pub created_by: Option<String>,
+    /// Set for one that is not hosted any more. Its folder is still there.
+    pub removed_at: Option<String>,
+    pub removed_by: Option<String>,
+}
+
+/// Where a host with this `rootPath` has its list.
+pub fn server_list_path(root_path: &Path) -> PathBuf {
+    root_path.join("servers.json")
+}
+
+/// The entries of the list at `path`, or `None` where there is no list.
+pub fn read_server_list(path: &Path) -> Result<Option<Vec<ServerRecord>>, String> {
+    let error = |error: &dyn std::fmt::Display| format!("Cannot read {}: {error}", path.display());
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None)
+        }
+        Err(e) => return Err(error(&e)),
+    };
+    // By itself, since another version may have other entries.
+    let format: Format = serde_json::from_str(&contents).map_err(|e| error(&e))?;
+    if format.version != VERSION {
+        return Err(error(&format!(
+            "it has version {}, and this release knows version {VERSION}",
+            format.version
+        )));
+    }
+    let list: ServerList = serde_json::from_str(&contents).map_err(|e| error(&e))?;
+    Ok(Some(list.servers))
+}
+
+/// The first server, as far as the others must keep out of its way.
+pub struct FirstServer<'a> {
+    pub id: &'a str,
+    pub root: &'a Path,
+    pub data_dir: &'a Path,
+    /// `None` when its cfg does not say.
+    pub game_port: Option<u16>,
+}
+
+/// An entry of the list and what is to become of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedServer {
+    pub name: String,
+    pub id: String,
+    pub display_name: String,
+    pub root: PathBuf,
+    pub fate: Fate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fate {
+    Host {
+        game_port: u16,
+    },
+    /// Its address answers as if it had never been.
+    Removed,
+    /// Its address says that it could not be started, and this is why.
+    Refused(String),
+    /// As `Refused`, but an earlier entry has the address.
+    NameTaken(String),
+}
+
+impl ListedServer {
+    pub fn data_dir(&self) -> PathBuf {
+        self.root.join("data")
+    }
+}
+
+/// Which of `records` can be hosted beside `first` and beside each other. Of two
+/// that want the same thing the earlier has it.
+///
+/// Reads the game ports from the servers' cfgs.
+pub fn look_through(
+    records: Vec<ServerRecord>,
+    root_path: &Path,
+    first: &FirstServer,
+) -> Vec<ListedServer> {
+    let the_first = || "the first server".to_string();
+    let mut names = HashSet::new();
+    let mut ids = HashMap::from([(first.id.to_string(), the_first())]);
+    let mut ports: HashMap<u16, String> = HashMap::new();
+    ports.extend(first.game_port.map(|port| (port, the_first())));
+    let mut folders = vec![(own_folders(first.root, first.data_dir), the_first())];
+
+    let mut listed = Vec::new();
+    for record in records {
+        let ServerRecord { name, id, .. } = &record;
+        let root = root_path.join(name);
+        let same_id = ids.get(id).cloned();
+        ids.entry(id.clone()).or_insert(format!("\"{name}\""));
+
+        let fate = if !names.insert(name.clone()) {
+            Fate::NameTaken("an earlier entry of the list has the same name".to_string())
+        } else if record.removed_at.is_some() {
+            Fate::Removed
+        } else {
+            let own = own_folders(&root, &root.join("data"));
+            let port = may_be_hosted(&record, &root, &own, same_id, &ports, &folders);
+            if let Ok(port) = &port {
+                ports.insert(*port, format!("\"{name}\""));
+                folders.push((own, format!("\"{name}\"")));
+            }
+            port.map_or_else(Fate::Refused, |game_port| Fate::Host { game_port })
+        };
+        listed.push(ListedServer {
+            name: record.name,
+            id: record.id,
+            display_name: record.display_name,
+            root,
+            fate,
+        });
+    }
+    listed
+}
+
+/// The game port of a server that can be hosted.
+fn may_be_hosted(
+    record: &ServerRecord,
+    root: &Path,
+    own: &[PathBuf],
+    same_id: Option<String>,
+    ports: &HashMap<u16, String>,
+    folders: &[(Vec<PathBuf>, String)],
+) -> Result<u16, String> {
+    check_server_name(&record.name)?;
+    if record.id.trim().is_empty() {
+        return Err("Its entry has an empty id.".to_string());
+    }
+    if let Some(other) = same_id {
+        return Err(format!("It has the same id as {other}."));
+    }
+    if !root.is_dir() {
+        return Err(format!("There is no folder {}.", root.display()));
+    }
+    // A link would have two servers write the same world or the same mods.
+    let shared = folders.iter().find(|(theirs, _)| {
+        let mut pairs = own.iter().flat_map(|a| theirs.iter().map(move |b| (a, b)));
+        pairs.any(|(a, b)| a.starts_with(b) || b.starts_with(a))
+    });
+    if let Some((_, other)) = shared {
+        return Err(format!(
+            "It shares a folder with {other}. Everything in {} has to be its own, and so has the \
+             `home` in its tes3mp-server-default.cfg.",
+            root.display()
+        ));
+    }
+    let port = read_tes3mp_server_settings(&instance_tes3mp_dir(root))?.port;
+    if let Some(other) = ports.get(&port) {
+        return Err(format!(
+            "It has the same game port as {other}, UDP {port}. Give it one of its own in its \
+             tes3mp-server-default.cfg."
+        ));
+    }
+    Ok(port)
+}
+
+/// The folders a server writes to, whatever links lead there.
+fn own_folders(root: &Path, data_dir: &Path) -> Vec<PathBuf> {
+    let real = |path: &Path| path.canonicalize().ok();
+    let root = real(root).unwrap_or_else(|| root.to_path_buf());
+    let tes3mp = instance_tes3mp_dir(&root);
+    let world = server_home(&tes3mp);
+    [tes3mp, root.join("profile"), data_dir.to_path_buf()]
+        .into_iter()
+        .chain(world)
+        .map(|folder| real(&folder).unwrap_or(folder))
+        .collect()
+}
+
+/// Reads the config's `gamePorts`, the UDP ports the owner has opened for more
+/// servers: `25566-25570`, or a single one.
+pub fn parse_game_ports(text: &str) -> Result<RangeInclusive<u16>, String> {
+    let port = |text: &str| text.trim().parse::<u16>().ok().filter(|port| *port > 0);
+    let (from, to) = text.split_once('-').unwrap_or((text, text));
+    match (port(from), port(to)) {
+        (Some(from), Some(to)) if from <= to => Ok(from..=to),
+        _ => Err(format!(
+            "\"gamePorts\": {text:?} in the config is not a range of ports. Write it like \
+             \"25566-25570\"."
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Folder(PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Folder {
+        fn new() -> Self {
+            let name = format!("lerevar-server-list-{}", uuid::Uuid::new_v4());
+            let folder = Self(std::env::temp_dir().join(name));
+            folder.server("first", 25565);
+            folder
+        }
+
+        fn server(&self, name: &str, port: u16) {
+            let root = self.0.join(name);
+            std::fs::create_dir_all(root.join("data")).unwrap();
+            std::fs::create_dir_all(root.join("tes3mp")).unwrap();
+            let cfg = format!("[General]\nport = {port}\n");
+            std::fs::write(root.join("tes3mp/tes3mp-server-default.cfg"), cfg).unwrap();
+        }
+
+        fn read(&self, contents: &str) -> Result<Option<Vec<ServerRecord>>, String> {
+            let path = server_list_path(&self.0);
+            std::fs::write(&path, contents).unwrap();
+            read_server_list(&path)
+        }
+
+        /// What becomes of entries `(name, id)`.
+        fn fates(&self, entries: &[(&str, &str)]) -> Vec<Fate> {
+            let entries = entries.iter().map(|(name, id)| entry(name, id)).collect();
+            self.look(entries)
+        }
+
+        fn look(&self, records: Vec<ServerRecord>) -> Vec<Fate> {
+            let root = self.0.join("first");
+            let first = FirstServer {
+                id: "first-id",
+                root: &root,
+                data_dir: &root.join("data"),
+                game_port: Some(25565),
+            };
+            let listed = look_through(records, &self.0, &first);
+            listed.into_iter().map(|server| server.fate).collect()
+        }
+    }
+
+    fn entry(name: &str, id: &str) -> ServerRecord {
+        let entry = serde_json::json!({"name": name, "id": id, "displayName": name});
+        serde_json::from_value(entry).unwrap()
+    }
+
+    fn refused(fate: &Fate, why: &str) -> bool {
+        matches!(fate, Fate::Refused(reason) if reason.contains(why))
+    }
+
+    #[test]
+    fn a_list_of_another_kind_is_not_guessed_at() {
+        let folder = Folder::new();
+        let missing = read_server_list(&folder.0.join("none/servers.json"));
+        assert!(missing.unwrap().is_none());
+
+        let entry = r#"{"name": "friday", "id": "1", "displayName": "Friday", "newer": 1}"#;
+        let read = folder.read(&format!(r#"{{"version": 1, "servers": [{entry}]}}"#));
+        assert_eq!(read.unwrap().unwrap()[0].display_name, "Friday");
+
+        for unreadable in [
+            "",
+            "{}",
+            r#"{"version": 1}"#,
+            r#"{"servers": []}"#,
+            r#"{"version": 1, "servers": [{"name": "friday"}]}"#,
+        ] {
+            assert!(folder.read(unreadable).is_err(), "{unreadable}");
+        }
+        let newer = folder.read(r#"{"version": 2, "servers": {}}"#).unwrap_err();
+        assert!(newer.contains("version 2"), "{newer}");
+    }
+
+    #[test]
+    fn of_two_servers_that_want_the_same_the_later_is_not_hosted() {
+        let folder = Folder::new();
+        for (name, port) in [("friday", 1), ("sunday", 2), ("late", 1), ("low", 25565)] {
+            folder.server(name, port);
+        }
+        let fates = folder.fates(&[
+            ("friday", "1"),
+            ("friday", "2"),
+            ("sunday", "1"),
+            ("late", "4"),
+            ("low", "5"),
+            ("sunday", "6"),
+        ]);
+        assert_eq!(fates[0], Fate::Host { game_port: 1 });
+        assert!(matches!(fates[1], Fate::NameTaken(_)));
+        assert!(refused(&fates[2], "same id as \"friday\""), "{fates:?}");
+        assert!(refused(&fates[3], "same game port as \"friday\""));
+        assert!(refused(&fates[4], "same game port as the first server"));
+        assert!(matches!(fates[5], Fate::NameTaken(_)));
+        assert!(refused(
+            &folder.fates(&[("sunday", "first-id")])[0],
+            "same id as the first server"
+        ));
+    }
+
+    /// Its port is free for another, since it is not hosted.
+    #[test]
+    fn a_removed_server_keeps_its_name_and_not_its_port() {
+        let folder = Folder::new();
+        folder.server("friday", 1);
+        folder.server("sunday", 1);
+        let mut removed = entry("friday", "1");
+        removed.removed_at = Some("2026-01-01T00:00:00Z".to_string());
+        let fates = folder.look(vec![removed, entry("sunday", "2"), entry("friday", "3")]);
+        assert_eq!(fates[0], Fate::Removed);
+        assert_eq!(fates[1], Fate::Host { game_port: 1 });
+        assert!(matches!(fates[2], Fate::NameTaken(_)));
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_a_server_is_refused() {
+        let folder = Folder::new();
+        folder.server("friday", 1);
+        folder.server("Friday", 2);
+        folder.server("admin", 3);
+        std::fs::create_dir_all(folder.0.join("bare")).unwrap();
+        let fates = folder.fates(&[
+            ("Friday", "1"),
+            ("admin", "2"),
+            ("../friday", "3"),
+            ("missing", "4"),
+            ("bare", "5"),
+            ("friday", " "),
+        ]);
+        for (fate, why) in fates.iter().zip([
+            "a-z",
+            "answers there itself",
+            "a-z",
+            "There is no folder",
+            "tes3mp-server-default.cfg",
+            "empty id",
+        ]) {
+            assert!(refused(fate, why), "{why}: {fate:?}");
+        }
+    }
+
+    /// Two servers that write one world would destroy it.
+    #[cfg(unix)]
+    #[test]
+    fn no_server_shares_a_folder_with_another() {
+        use std::os::unix::fs::symlink;
+
+        let folder = Folder::new();
+        symlink(folder.0.join("first"), folder.0.join("whole")).unwrap();
+        folder.server("mods", 2);
+        std::fs::remove_dir(folder.0.join("mods/data")).unwrap();
+        symlink(folder.0.join("first/data"), folder.0.join("mods/data")).unwrap();
+        folder.server("friday", 3);
+        symlink(folder.0.join("friday"), folder.0.join("again")).unwrap();
+
+        // A copy whose cfg names the folder of the first server's world.
+        folder.server("world", 4);
+        let home = folder.0.join("first/tes3mp/server");
+        std::fs::create_dir_all(&home).unwrap();
+        let cfg = format!(
+            "[General]\nport = 4\n[Plugins]\nhome = {}\n",
+            home.display()
+        );
+        std::fs::write(folder.0.join("world/tes3mp/tes3mp-server-default.cfg"), cfg).unwrap();
+
+        let entries = [
+            ("first", "1"),
+            ("whole", "2"),
+            ("mods", "3"),
+            ("world", "4"),
+        ];
+        for (fate, (name, _)) in folder.fates(&entries).iter().zip(entries) {
+            assert!(refused(fate, "with the first server"), "{name}: {fate:?}");
+        }
+        let fates = folder.fates(&[("friday", "1"), ("again", "2")]);
+        assert_eq!(fates[0], Fate::Host { game_port: 3 });
+        assert!(refused(&fates[1], "with \"friday\""), "{fates:?}");
+    }
+
+    #[test]
+    fn a_range_of_ports_is_two_numbers_in_order() {
+        assert_eq!(parse_game_ports("25566-25570"), Ok(25566..=25570));
+        assert_eq!(parse_game_ports("25566 - 25570"), Ok(25566..=25570));
+        assert_eq!(parse_game_ports("25566"), Ok(25566..=25566));
+        for wrong in [
+            "",
+            "-",
+            "25570-25566",
+            "0-5",
+            "1-65536",
+            "1-2-3",
+            "a",
+            "1,2",
+        ] {
+            assert!(parse_game_ports(wrong).is_err(), "{wrong}");
+        }
+    }
+}

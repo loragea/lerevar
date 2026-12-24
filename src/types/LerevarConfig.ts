@@ -31,4 +31,11 @@ trustedRuntimeRepos?: Array<string>,
  * `/admin` route reaches it. Omitted when off, so that a config written
  * before the setting existed asks for passwords too.
  */
-allowServersWithoutPassword?: boolean, };
+allowServersWithoutPassword?: boolean, 
+/**
+ * The UDP ports the owner of a headless host has opened for servers beside
+ * the first, such as `25566-25570`
+ * ([`crate::hosted_servers::parse_game_ports`]). The app has no use for it
+ * and keeps it when it writes the file.
+ */
+gamePorts?: string | null, };
