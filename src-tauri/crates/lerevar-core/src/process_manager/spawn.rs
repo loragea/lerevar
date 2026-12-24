@@ -410,14 +410,31 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn scratch_dir(label: &str) -> PathBuf {
+    /// A folder for one test, which goes with it.
+    struct Scratch(PathBuf);
+
+    impl std::ops::Deref for Scratch {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch_dir(label: &str) -> Scratch {
         let dir = std::env::temp_dir().join(format!(
             "lerevar-find-executable-{label}-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        dir
+        Scratch(dir)
     }
 
     #[test]
