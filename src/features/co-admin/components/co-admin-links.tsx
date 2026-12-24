@@ -1,5 +1,6 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { useSavedHosts } from "@/features/co-admin/hooks/use-saved-hosts";
+import { hostHref, joinedHref } from "@/features/co-admin/lib/co-admin-hrefs";
 import { ShieldCheck } from "lucide-react";
 import { Link } from "wouter";
 
@@ -11,7 +12,9 @@ const QUIET_LINK =
 /** The way from a joined server to its co-admin page. */
 export function InstanceCoAdminLink({ instanceId }: { instanceId: string }) {
   const { hosts } = useSavedHosts();
-  const saved = hosts?.find((host) => host.instanceIds.includes(instanceId));
+  const saved = hosts?.find(({ joined }) =>
+    joined.some((server) => server.instanceId === instanceId),
+  );
   return (
     <p className={QUIET_LINE}>
       Did the server&apos;s owner give you a co-admin token?{" "}
@@ -19,7 +22,7 @@ export function InstanceCoAdminLink({ instanceId }: { instanceId: string }) {
         className={QUIET_LINK}
         href={
           saved
-            ? `/co-admin/hosts/${encodeURIComponent(saved.id)}`
+            ? joinedHref(saved.id, instanceId)
             : `/co-admin/add?instance=${encodeURIComponent(instanceId)}`
         }
       >
@@ -48,12 +51,7 @@ export function DashboardCoAdminCard() {
 
   const only = hosts.length === 1 ? hosts[0] : null;
   return (
-    <Link
-      href={
-        only ? `/co-admin/hosts/${encodeURIComponent(only.id)}` : "/co-admin"
-      }
-      className="block"
-    >
+    <Link href={only ? hostHref(only.id) : "/co-admin"} className="block">
       <Card className="border-border/80 bg-card/70 py-0 ring-1 ring-accent/20 hover:ring-accent/40">
         <CardContent className="flex items-center gap-4 py-4 text-left">
           <ShieldCheck className="size-6 shrink-0 text-accent" />

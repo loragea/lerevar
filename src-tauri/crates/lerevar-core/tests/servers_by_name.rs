@@ -473,10 +473,16 @@ async fn the_co_admin_page_works_at_a_servers_own_address() {
         ..LerevarConfig::default()
     };
     let saved = &hosts.list(&config).unwrap()[0];
-    assert_eq!(saved.instance_ids, ["joined-friday"]);
-    assert_eq!(saved.server_name.as_deref(), Some("friday"));
+    assert_eq!(saved.address.address, host.address);
+    assert_eq!(saved.server_name.as_deref(), Some("first"));
+    let joined: Vec<_> = saved
+        .joined
+        .iter()
+        .map(|joined| (joined.instance_id.as_str(), joined.server.as_str()))
+        .collect();
+    assert_eq!(joined, [("joined-friday", "friday"), ("joined-first", "")]);
 
-    let client = hosts.client(&id).unwrap();
+    let client = hosts.client(&id, &found.address.address).unwrap();
     let seen = async || read_server(&client).await.unwrap().seen;
     let off = LoadOrderEdit::SetPackageEnabled {
         package: "Mod of friday".to_string(),

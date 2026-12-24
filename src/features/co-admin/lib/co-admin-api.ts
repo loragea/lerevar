@@ -1,11 +1,16 @@
 import type {
+  AdminNewServer,
   AdminProblem,
   ChosenArchive,
   EditedServer,
   FoundAddress,
+  HostServer,
+  HostServers,
   LoadOrderEdit,
   ManagedServer,
   SavedHost,
+  AdminServerSettings,
+  AdminServerSettingsChange,
   StagedPackage,
 } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
@@ -17,9 +22,19 @@ import { invoke } from "@tauri-apps/api/core";
 export type Made = { Ok: ManagedServer } | { Err: AdminProblem };
 
 /**
- * What the co-admin page asks the backend for. A host is named by the id it is
- * saved under. The backend adds the address and the token, which never come
- * back here.
+ * One server of a saved host. The host is named by the id it is saved under, and
+ * the server by the address that is on the page: what is done there goes to that
+ * address or is refused, also if the host is saved with another one by now.
+ */
+export type ServerPlace = { hostId: string; address: string };
+
+/** For what is kept for each server. */
+export const keyOf = ({ hostId, address }: ServerPlace) =>
+  `${hostId} ${address}`;
+
+/**
+ * What the co-admin page asks the backend for. The backend adds the token, which
+ * never comes back here.
  */
 export const coAdminApi = {
   hosts: () => invoke<SavedHost[]>("list_co_admin_hosts"),
@@ -29,34 +44,57 @@ export const coAdminApi = {
     invoke<string>("add_co_admin_host", { address, lookedFor, token }),
   forgetHost: (hostId: string) =>
     invoke<void>("forget_co_admin_host", { hostId }),
-  server: (hostId: string) =>
-    invoke<ManagedServer>("get_co_admin_server", { hostId }),
-  edit: (hostId: string, seen: string, edit: LoadOrderEdit) =>
-    invoke<EditedServer>("edit_co_admin_load_order", { hostId, seen, edit }),
+  servers: (hostId: string) =>
+    invoke<HostServers>("list_co_admin_servers", { hostId }),
+  /**
+   * `place` is the host's own address. Answered when the server is up, which can
+   * take minutes.
+   */
+  makeServer: (place: ServerPlace, server: AdminNewServer) =>
+    invoke<HostServer>("make_co_admin_server", { ...place, new: server }),
+  removeServer: (place: ServerPlace) =>
+    invoke<HostServer>("remove_co_admin_server", place),
+  restoreServer: (place: ServerPlace) =>
+    invoke<HostServer>("restore_co_admin_server", place),
+  /** Returns what is left of the server, if anything. */
+  purgeServer: (place: ServerPlace) =>
+    invoke<string | null>("purge_co_admin_server", place),
+  server: (place: ServerPlace) =>
+    invoke<ManagedServer>("get_co_admin_server", place),
+  edit: (place: ServerPlace, seen: string, edit: LoadOrderEdit) =>
+    invoke<EditedServer>("edit_co_admin_load_order", { ...place, seen, edit }),
   /** Takes back the upload that was `stagedAt`, or removes what is installed. */
-  removePackage: (hostId: string, name: string, stagedAt: string | null) =>
+  removePackage: (place: ServerPlace, name: string, stagedAt: string | null) =>
     invoke<Made>("remove_co_admin_package", {
-      hostId,
+      ...place,
       package: name,
       stagedAt,
     }),
-  apply: (hostId: string, seen: string) =>
-    invoke<Made>("apply_co_admin_changes", { hostId, seen }),
-  discard: (hostId: string, seen: string) =>
-    invoke<Made>("discard_co_admin_changes", { hostId, seen }),
-  restart: (hostId: string) =>
-    invoke<Made>("restart_co_admin_game_server", { hostId }),
-  setDownloadPage: (hostId: string, page: string) =>
-    invoke<Made>("set_co_admin_download_page", { hostId, page }),
+  apply: (place: ServerPlace, seen: string) =>
+    invoke<Made>("apply_co_admin_changes", { ...place, seen }),
+  discard: (place: ServerPlace, seen: string) =>
+    invoke<Made>("discard_co_admin_changes", { ...place, seen }),
+  restart: (place: ServerPlace) =>
+    invoke<Made>("restart_co_admin_game_server", place),
+  setDownloadPage: (place: ServerPlace, page: string) =>
+    invoke<Made>("set_co_admin_download_page", { ...place, page }),
+  /** `null` from a host that is older than these settings. */
+  settings: (place: ServerPlace) =>
+    invoke<AdminServerSettings | null>("get_co_admin_settings", place),
+  changeSettings: (place: ServerPlace, change: AdminServerSettingsChange) =>
+    invoke<AdminServerSettings>("change_co_admin_settings", {
+      ...place,
+      change,
+    }),
   pickArchives: () => invoke<ChosenArchive[]>("pick_co_admin_archives"),
   upload: (
-    hostId: string,
+    place: ServerPlace,
     uploadId: string,
     path: string,
     packageName: string,
   ) =>
     invoke<StagedPackage>("upload_co_admin_archive", {
-      hostId,
+      ...place,
       uploadId,
       path,
       packageName,

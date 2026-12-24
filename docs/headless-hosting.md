@@ -684,19 +684,43 @@ private channel, and the host's address if they have not joined the server.
 The app shows the full address the token will be sent to, and warns when it is
 `http://`, before it asks for the token. It keeps the token once the host has
 accepted it, in `co-admin-hosts.json` beside the app's `config.json`, readable
-only by that user on Linux. After that the token goes to that address and nowhere
-else: a redirect is reported and not followed.
+only by that user on Linux. After that the token goes to that address and to the
+servers of the same host, and nowhere else: a redirect is reported and not followed.
 
-The page does everything described below: it shows whether the game server runs
-and with which mod list, uploads archives, edits the load order, applies or
-throws away what is staged, restarts the game server and sets the TES3MP
-download page. Two things to know:
+**One token opens every server of the host.** It does not matter which server's
+address it was entered for: at `https://mw.example.org/friday` the app looks for the
+host one step up. It takes that for the host only if the token is good there and
+`friday` is on the host's list.
+
+A host with one server opens on that server's page. With
+[several](#more-than-one-server) it opens on their list, which shows how each one is
+and has a button that copies the address for players.
+
+On a server's page a co-admin sees whether the game server runs and with which mod
+list, uploads archives, edits the load order, applies or throws away what is staged,
+restarts the game server, sets the TES3MP download page, and [changes the name, the
+player limit and the password](#changing-the-name-the-player-limit-and-the-password).
+The page says when a restart is due for a change to count.
+
+On the list, or at the bottom of the one server's page, **New server**
+[makes another one](#making-a-server), if you have [opened ports for
+that](#let-co-admins-make-servers); otherwise it says what is missing. The co-admin
+chooses the name in the address, the name players see, the password, the player limit,
+the server it is made from, and whether it gets that one's mods. They can close the app
+meanwhile, since the host finishes by itself. The password is not kept by the app and
+cannot be read there later.
+
+[Removing a server](#removing-a-server) is at the bottom of its page. Restoring it and
+deleting it for good are on the list. Removing and deleting ask for the server's name.
+
+Three things to know:
 
 - A package that is marked for removal comes back only by throwing away
   everything that is staged.
-- The page works with a host older than itself. Such a host cannot refuse a
-  change that is based on an outdated state, so the app looks once more right
-  before it sends one.
+- The page works with a host older than itself, and leaves out what that host cannot
+  do. Such a host cannot refuse a change that is based on an outdated state either, so
+  the app looks once more right before it sends one.
+- A forgotten token is forgotten for all servers of the host.
 
 ### Using a token
 
@@ -893,8 +917,8 @@ which after a change is often the old one. The new one travels in the request, s
 ### Making a server
 
 A co-admin can make a server on a host whose owner has [opened ports for
-that](#let-co-admins-make-servers). It is a request to the host's own address, not to that
-of a server:
+that](#let-co-admins-make-servers), in [the app](#in-the-desktop-app) or with a request to the
+host's own address, not to that of a server:
 
 ```
 curl -X POST -H "$A" -H 'Content-Type: application/json' --data @friday.json "$H/admin/servers"

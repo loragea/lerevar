@@ -5,77 +5,258 @@ import {
   BackLink,
   CO_ADMIN_CARD_CLASS,
   CO_ADMIN_TEXT_CLASS,
-  ConfirmButton,
-  Notice,
-  PlainHttpNotice,
   Section,
 } from "@/features/co-admin/components/co-admin-ui";
+import { CopyAddressButton } from "@/features/co-admin/components/copy-address";
 import { GameServerSection } from "@/features/co-admin/components/game-server-section";
 import { ModsSection } from "@/features/co-admin/components/mods-section";
+import { NewServerSection } from "@/features/co-admin/components/new-server-section";
+import {
+  AskingTheHost,
+  SavedHostPage,
+} from "@/features/co-admin/components/saved-host-page";
+import { RemoveServerButton } from "@/features/co-admin/components/server-row";
+import { SettingsSection } from "@/features/co-admin/components/settings-section";
 import { StagedChangesSection } from "@/features/co-admin/components/staged-changes-section";
+import {
+  HostProblem,
+  TokenSection,
+} from "@/features/co-admin/components/token-section";
 import { UploadSection } from "@/features/co-admin/components/upload-section";
-import { useCoAdminUploads } from "@/features/co-admin/context/upload-context";
+import { useAbandonUploads } from "@/features/co-admin/context/upload-context";
+import { useHostServers } from "@/features/co-admin/hooks/use-host-servers";
 import { useManagedServer } from "@/features/co-admin/hooks/use-managed-server";
-import { useSavedHosts } from "@/features/co-admin/hooks/use-saved-hosts";
-import { coAdminApi, problemOf } from "@/features/co-admin/lib/co-admin-api";
+import { useServerSettings } from "@/features/co-admin/hooks/use-server-settings";
+import {
+  coAdminApi,
+  type ServerPlace,
+} from "@/features/co-admin/lib/co-admin-api";
+import { serversHref } from "@/features/co-admin/lib/co-admin-hrefs";
 import { DownloadPageForm } from "@/features/instances/components/download-page-form";
 import { OpenDownloadPageButton } from "@/features/instances/components/download-page-link";
-import type { AdminProblem, ManagedServer, SavedHost } from "@/types";
-import { Loader2, RefreshCw } from "lucide-react";
-import { useCallback, useRef } from "react";
-import { toast } from "sonner";
-import { Link, useParams } from "wouter";
+import type { HostServer, ManagedServer, SavedHost } from "@/types";
+import { RefreshCw } from "lucide-react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useParams } from "wouter";
 import { navigate } from "wouter/use-browser-location";
 
+/** The server that the address of the page names, or the host's first. */
 export function CoAdminServerPage() {
-  const { hostId = "" } = useParams<{ hostId: string }>();
-  const { hosts } = useSavedHosts();
-  if (!hosts) return null;
-
-  const host = hosts.find(({ id }) => id === hostId);
-  if (!host) {
-    return (
-      <div className="mx-auto flex max-w-lg flex-col items-center gap-4 py-12 text-center">
-        <p className={CO_ADMIN_TEXT_CLASS}>This server is not saved here.</p>
-        <Button variant="outline" asChild>
-          <Link href="/co-admin">Co-admin</Link>
-        </Button>
-      </div>
-    );
-  }
-  return <HostPage key={host.id} host={host} />;
+  const { server = "" } = useParams<{ server?: string }>();
+  return (
+    <SavedHostPage>
+      {(host) => (
+        <ServerPage
+          key={server}
+          host={host}
+          name={server}
+          address={server ? `${host.address}/${server}` : host.address}
+        />
+      )}
+    </SavedHostPage>
+  );
 }
 
-/** A host, and under it the server it runs. */
-function HostPage({ host }: { host: SavedHost }) {
-  const managed = useManagedServer(host.id);
+/**
+ * `address` stays what it is while the page is open. The list may show meanwhile
+ * that it is not the host's own but that of one of its servers.
+ */
+function ServerPage({
+  host,
+  name,
+  address,
+}: {
+  host: SavedHost;
+  name: string;
+  address: string;
+}) {
+  const servers = useHostServers(host.id);
+  const listed = servers.find(address);
+  // The first server is at the host's address, whatever the host says of others.
+  if (name === "" || listed?.state === "running") {
+    return (
+      <RunningServer
+        host={host}
+        name={name}
+        address={address}
+        servers={servers}
+      />
+    );
+  }
+  return (
+    <ServerCard
+      host={host}
+      name={name}
+      several
+      title={listed?.displayName ?? name}
+      address={address}
+      refreshing={servers.reading}
+      disabled={servers.reading || servers.action !== null}
+      onRefresh={() => void servers.refresh()}
+    >
+      {servers.problem ? (
+        <HostProblem host={host} problem={servers.problem} outdated={false} />
+      ) : servers.list ? (
+        <NotRunning server={listed} />
+      ) : (
+        <AskingTheHost />
+      )}
+    </ServerCard>
+  );
+}
+
+/** For a server that cannot be changed now. Its row in the list has more. */
+function NotRunning({ server }: { server: HostServer | undefined }) {
+  const words = {
+    making: "This server is still being made. That can take minutes.",
+    starting: "This server is starting. That can take minutes.",
+    failed: "This server could not be started.",
+    notStarted: "This server has not been started.",
+    removed: "This server is removed. You can restore it.",
+    running: "",
+  };
+  return (
+    <p className={`text-left ${CO_ADMIN_TEXT_CLASS}`}>
+      {server ? words[server.state] : "This host has no such server."}
+    </p>
+  );
+}
+
+/** A host, and under it one server it runs. */
+function RunningServer({
+  host,
+  name,
+  address,
+  servers,
+}: {
+  host: SavedHost;
+  name: string;
+  address: string;
+  servers: ReturnType<typeof useHostServers>;
+}) {
+  const place = { hostId: host.id, address };
+  const managed = useManagedServer(place);
   const { server, problem, action, refreshing } = managed;
-  const instanceId = host.instanceIds[0];
+  const [refreshes, setRefreshes] = useState(0);
+  const { list, several } = servers;
+  const listed = servers.find(address);
+
+  const refresh = () => {
+    setRefreshes((count) => count + 1);
+    void managed.refresh();
+    void servers.refresh();
+  };
+
+  return (
+    <ServerCard
+      host={host}
+      name={name}
+      several={several}
+      title={
+        server?.status.instanceName ??
+        listed?.displayName ??
+        host.serverName ??
+        "Server"
+      }
+      address={address}
+      refreshing={refreshing}
+      disabled={refreshing || action !== null}
+      onRefresh={refresh}
+    >
+      {problem ? (
+        <HostProblem host={host} problem={problem} outdated={server !== null} />
+      ) : null}
+      {server ? (
+        <ServerPanel
+          place={place}
+          server={server}
+          managed={managed}
+          settingsAsOf={`${refreshes}/${server.status.tes3mpServerStartedAt}`}
+          onSettings={refresh}
+        />
+      ) : problem ? null : (
+        <AskingTheHost />
+      )}
+      {several && listed && !listed.first ? (
+        <>
+          <Separator className="bg-border/60" />
+          <RemoveSection place={place} server={listed} servers={servers} />
+        </>
+      ) : null}
+      {several || !list ? null : (
+        <>
+          <Separator className="bg-border/60" />
+          <NewServerSection
+            hostId={host.id}
+            list={list}
+            action={servers.action}
+          />
+        </>
+      )}
+      {/* With several servers it is on the page that lists them. */}
+      {several ? null : (
+        <>
+          <Separator className="bg-border/60" />
+          <TokenSection host={host} several={false} />
+        </>
+      )}
+    </ServerCard>
+  );
+}
+
+function ServerCard({
+  host,
+  name,
+  several,
+  title,
+  address,
+  refreshing,
+  disabled,
+  onRefresh,
+  children,
+}: {
+  host: SavedHost;
+  name: string;
+  several: boolean;
+  title: string;
+  address: string;
+  refreshing: boolean;
+  disabled: boolean;
+  onRefresh: () => void;
+  children: ReactNode;
+}) {
+  const joined = host.joined.find(({ server }) => server === name);
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-1 pb-10">
-      <BackLink
-        href={
-          instanceId
-            ? `/instances/${encodeURIComponent(instanceId)}`
-            : "/co-admin"
-        }
-        label={instanceId ? "Server" : "Co-admin"}
-      />
+      <div className="flex flex-wrap gap-2">
+        {joined ? (
+          <BackLink
+            href={`/instances/${encodeURIComponent(joined.instanceId)}`}
+            label="Server"
+          />
+        ) : null}
+        {several ? (
+          <BackLink href={serversHref(host.id)} label="All servers" />
+        ) : joined ? null : (
+          <BackLink href="/co-admin" label="Co-admin" />
+        )}
+      </div>
       <Card className={CO_ADMIN_CARD_CLASS} disableHover disableTap>
         <CardHeader className="flex flex-col gap-2 border-b border-border/50 pt-5 pb-4 text-left">
           <h1 className="font-display text-3xl tracking-[0.08em] break-words text-gradient-gold">
-            {server?.status.instanceName ?? host.serverName ?? "Server"}
+            {title}
           </h1>
           <div className="flex w-full flex-wrap items-center gap-3">
-            <p className="min-w-0 flex-1 font-mono text-sm break-all text-foreground/65">
-              Co-admin at {host.address}
+            <p className="min-w-0 flex-1 basis-60 font-mono text-sm break-all text-foreground/65">
+              Co-admin at {address}
             </p>
+            {several ? <CopyAddressButton address={address} /> : null}
             <Button
               variant="outline"
               size="sm"
-              disabled={refreshing || action !== null}
-              onClick={() => void managed.refresh()}
+              disabled={disabled}
+              onClick={onRefresh}
             >
               <RefreshCw
                 className={refreshing ? "animate-spin" : undefined}
@@ -86,70 +267,75 @@ function HostPage({ host }: { host: SavedHost }) {
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-6 py-5">
-          {problem ? (
-            <HostProblem
-              host={host}
-              problem={problem}
-              outdated={server !== null}
-            />
-          ) : null}
-          {server ? (
-            <ServerPanel hostId={host.id} server={server} managed={managed} />
-          ) : problem ? null : (
-            <p
-              className={`flex items-center gap-2 text-left ${CO_ADMIN_TEXT_CLASS}`}
-            >
-              <Loader2 className="size-4 animate-spin" />
-              Asking the host…
-            </p>
-          )}
-          <Separator className="bg-border/60" />
-          <ThisComputerSection host={host} />
+          {children}
         </CardContent>
       </Card>
     </div>
   );
 }
 
-function HostProblem({
-  host,
-  problem,
-  outdated,
+function RemoveSection({
+  place,
+  server,
+  servers,
 }: {
-  host: SavedHost;
-  problem: AdminProblem;
-  /** Whether the page still shows what it read before. */
-  outdated: boolean;
+  place: ServerPlace;
+  server: HostServer;
+  servers: ReturnType<typeof useHostServers>;
 }) {
+  const abandon = useAbandonUploads();
+  const remove = async () => {
+    if (!(await servers.act("remove", server))) return;
+    abandon(place.hostId, place.address);
+    navigate(serversHref(place.hostId), { replace: true });
+  };
+
   return (
-    <Notice>
-      <p className="break-words">{problem.message}</p>
-      {outdated ? <p>What you see below is how it was before that.</p> : null}
-      {problem.kind === "tokenRefused" ? (
-        <Button variant="outline" className="h-10 w-fit text-base" asChild>
-          <Link href={`/co-admin/add?host=${encodeURIComponent(host.id)}`}>
-            Enter a new token
-          </Link>
-        </Button>
-      ) : null}
-    </Notice>
+    <Section
+      title="Remove this server"
+      description="The game stops, and nobody can join any more. Nothing is deleted, and any co-admin can restore it."
+    >
+      <RemoveServerButton
+        server={server}
+        removing={
+          servers.action?.kind === "remove" &&
+          servers.action.name === server.name
+        }
+        disabled={servers.action !== null}
+        onRemove={() => void remove()}
+      />
+    </Section>
   );
 }
 
 function ServerPanel({
-  hostId,
+  place,
   server,
   managed,
+  settingsAsOf,
+  onSettings,
 }: {
-  hostId: string;
+  place: ServerPlace;
   server: ManagedServer;
   managed: ReturnType<typeof useManagedServer>;
+  /** Changes when the settings are to be read again. */
+  settingsAsOf: string;
+  /** They were changed. */
+  onSettings: () => void;
 }) {
   const { action, editing, run, refresh, edit } = managed;
-  const busy = action !== null;
+  const { settings, saving, save } = useServerSettings(place, settingsAsOf);
+  const busy = action !== null || saving;
   const page = server.status.tes3mpDownloadPage ?? "";
 
   const changesRef = useRef<HTMLDivElement>(null);
+
+  const restart = () =>
+    run(
+      "restart",
+      () => coAdminApi.restart(place),
+      "The game server is back. Players can connect again.",
+    );
 
   const onNews = useCallback(() => void refresh(), [refresh]);
 
@@ -179,16 +365,10 @@ function ServerPanel({
         status={server.status}
         restarting={action === "restart"}
         disabled={busy}
-        onRestart={() =>
-          run(
-            "restart",
-            () => coAdminApi.restart(hostId),
-            "The game server is back. Players can connect again.",
-          )
-        }
+        onRestart={restart}
       />
       <Separator className="bg-border/60" />
-      <UploadSection hostId={hostId} server={server} onNews={onNews} />
+      <UploadSection place={place} server={server} onNews={onNews} />
       <Separator className="bg-border/60" />
       <ModsSection
         server={server}
@@ -196,7 +376,7 @@ function ServerPanel({
         disabled={busy}
         onEdit={edit}
         onRemove={(name, stagedAt) =>
-          run("remove", () => coAdminApi.removePackage(hostId, name, stagedAt))
+          run("remove", () => coAdminApi.removePackage(place, name, stagedAt))
         }
       />
       <Separator className="bg-border/60" />
@@ -210,14 +390,14 @@ function ServerPanel({
           onApply={(seen) =>
             run(
               "apply",
-              () => coAdminApi.apply(hostId, seen),
+              () => coAdminApi.apply(place, seen),
               "Applied. Players get the new mods at their next sync.",
             )
           }
           onDiscard={(seen) =>
             run(
               "discard",
-              () => coAdminApi.discard(hostId, seen),
+              () => coAdminApi.discard(place, seen),
               "The waiting changes are thrown away.",
             )
           }
@@ -246,54 +426,29 @@ function ServerPanel({
           onWrite={(address) =>
             run(
               "downloadPage",
-              () => coAdminApi.setDownloadPage(hostId, address),
+              () => coAdminApi.setDownloadPage(place, address),
               address ? "Download page saved" : "Download page removed",
             )
           }
         />
       </Section>
+      {settings ? (
+        <>
+          <Separator className="bg-border/60" />
+          <SettingsSection
+            settings={settings}
+            saving={saving}
+            restarting={action === "restart"}
+            disabled={busy}
+            onSave={async (change) => {
+              const saved = await save(change);
+              if (saved) onSettings();
+              return saved;
+            }}
+            onRestart={restart}
+          />
+        </>
+      ) : null}
     </>
-  );
-}
-
-function ThisComputerSection({ host }: { host: SavedHost }) {
-  const { abandon } = useCoAdminUploads(host.id);
-
-  const forget = async () => {
-    try {
-      await coAdminApi.forgetHost(host.id);
-      // No page is left to stop them from.
-      abandon();
-      navigate("/co-admin", { replace: true });
-    } catch (error) {
-      toast.error(problemOf(error).message);
-    }
-  };
-
-  return (
-    <Section
-      title="Your token"
-      description="It is kept on this computer. Whoever has it can change this server's mods, so do not pass it on. If somebody else may have seen it, ask the server's owner to revoke it."
-    >
-      {host.readableOnTheWay ? <PlainHttpNotice /> : null}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" className="h-10 text-base" asChild>
-          <Link href={`/co-admin/add?host=${encodeURIComponent(host.id)}`}>
-            Enter a new token
-          </Link>
-        </Button>
-        <ConfirmButton
-          title="Forget this server's token?"
-          description="It is deleted from this computer, and uploads that are not through are stopped. To come back you need the token again. Nothing changes on the server."
-          confirm="Forget"
-          onConfirm={() => void forget()}
-          trigger={
-            <Button variant="outline" className="h-10 text-base">
-              Forget the token
-            </Button>
-          }
-        />
-      </div>
-    </Section>
   );
 }

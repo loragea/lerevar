@@ -61,3 +61,5 @@ libc = "0.2"
 # active on that build. Mirrors the same pattern in ../../Cargo.toml (the
 # app crate depending on core with test-util enabled).
 lerevar-core = { path = ".", features = ["test-util"] }
+# A clock that jumps, for a host that takes an hour to answer.
+tokio = { version = "1.52.3", features = ["test-util"] }

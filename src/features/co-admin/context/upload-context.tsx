@@ -1,4 +1,9 @@
-import { coAdminApi, problemOf } from "@/features/co-admin/lib/co-admin-api";
+import {
+  coAdminApi,
+  keyOf,
+  problemOf,
+  type ServerPlace,
+} from "@/features/co-admin/lib/co-admin-api";
 import type {
   AdminUploadProgress,
   ChosenArchive,
@@ -18,7 +23,7 @@ import {
 
 export type CoAdminUpload = {
   id: string;
-  hostId: string;
+  place: ServerPlace;
   archive: ChosenArchive;
   packageName: string;
   /** `chosen` is not sent before the co-admin says so. */
@@ -35,15 +40,15 @@ export type CoAdminUpload = {
 
 type UploadContextValue = {
   uploads: CoAdminUpload[];
-  choose: (hostId: string) => Promise<void>;
+  choose: (place: ServerPlace) => Promise<void>;
   rename: (id: string, packageName: string) => void;
-  /** Sends everything chosen for a host, one archive after the other. */
-  start: (hostId: string) => void;
+  /** Sends everything chosen for a server, one archive after the other. */
+  start: (place: ServerPlace) => void;
   retry: (id: string) => void;
   cancel: (id: string) => void;
   dismiss: (id: string) => void;
-  /** Stops and forgets every upload to a host. */
-  abandon: (hostId: string) => void;
+  /** Stops and forgets every upload to a host, or to one of its servers. */
+  abandon: (hostId: string, address?: string) => void;
 };
 
 const NOT_SENT = {
@@ -93,7 +98,7 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
     sending.current = next.id;
     update(next.id, { state: "sending", ...NOT_SENT });
     coAdminApi
-      .upload(next.hostId, next.id, next.archive.path, next.packageName.trim())
+      .upload(next.place, next.id, next.archive.path, next.packageName.trim())
       .then((staged) => ({ state: "done" as const, staged }))
       .catch((error) => {
         const { kind, message } = problemOf(error);
@@ -112,13 +117,13 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
       });
   }, [uploads, update]);
 
-  const choose = useCallback(async (hostId: string) => {
+  const choose = useCallback(async (place: ServerPlace) => {
     const archives = await coAdminApi.pickArchives();
     setUploads((current) => [
       ...current,
       ...archives.map((archive) => ({
         id: crypto.randomUUID(),
-        hostId,
+        place,
         archive,
         packageName: archive.packageName,
         state: "chosen" as const,
@@ -127,10 +132,10 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
     ]);
   }, []);
 
-  const start = useCallback((hostId: string) => {
+  const start = useCallback((place: ServerPlace) => {
     setUploads((current) =>
       current.map((upload) =>
-        upload.hostId === hostId &&
+        keyOf(upload.place) === keyOf(place) &&
         upload.state === "chosen" &&
         !upload.archive.problem
           ? { ...upload, state: "waiting" }
@@ -155,12 +160,13 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
       },
       dismiss: (id: string) =>
         setUploads((current) => current.filter((upload) => upload.id !== id)),
-      abandon: (hostId: string) => {
+      abandon: (hostId: string, address?: string) => {
+        const is = ({ place }: CoAdminUpload) =>
+          place.hostId === hostId &&
+          (address === undefined || place.address === address);
         const current = uploads.find(({ id }) => id === sending.current);
-        if (current?.hostId === hostId) {
-          void coAdminApi.cancelUpload(current.id);
-        }
-        setUploads((all) => all.filter((upload) => upload.hostId !== hostId));
+        if (current && is(current)) void coAdminApi.cancelUpload(current.id);
+        setUploads((all) => all.filter((upload) => !is(upload)));
       },
     }),
     [uploads, choose, start, update],
@@ -171,17 +177,24 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** The uploads to one host. */
-export function useCoAdminUploads(hostId: string) {
+function useUploadContext() {
   const context = useContext(UploadContext);
   if (!context) {
-    throw new Error(
-      "useCoAdminUploads must be used within CoAdminUploadProvider",
-    );
+    throw new Error("The uploads must be used within CoAdminUploadProvider");
   }
-  const uploads = useMemo(
-    () => context.uploads.filter((upload) => upload.hostId === hostId),
-    [context.uploads, hostId],
-  );
-  return { ...context, uploads, abandon: () => context.abandon(hostId) };
+  return context;
 }
+
+/** The uploads to one server. */
+export function useCoAdminUploads(place: ServerPlace) {
+  const context = useUploadContext();
+  const key = keyOf(place);
+  const uploads = useMemo(
+    () => context.uploads.filter((upload) => keyOf(upload.place) === key),
+    [context.uploads, key],
+  );
+  return { ...context, uploads };
+}
+
+/** Stops and forgets every upload to a host, or to one of its servers. */
+export const useAbandonUploads = () => useUploadContext().abandon;

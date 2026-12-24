@@ -20,7 +20,8 @@ Tauri 2 application, three parts:
     `admins.json` token store and the role→capability table behind the
     server's `/admin` routes), the co-admin's side of those routes
     (`admin_client/`: the HTTP client, `server.rs` for what a co-admin sees and
-    changes, `saved_hosts.rs` for the tokens the app remembers — which never go
+    changes on one server, `settings.rs` for its name, player limit and password,
+    `servers.rs` for the servers of a host, `saved_hosts.rs` for the tokens the app remembers — which never go
     to the web view, a log or an event — and `upload.rs`), the embedded HTTP server (`lerevar_server/`),
     the servers a host runs beside its first one, each below its name in the
     address (`hosted_servers/`; `list.rs` is the format of `servers.json`,
