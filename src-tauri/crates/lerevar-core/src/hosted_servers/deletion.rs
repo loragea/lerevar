@@ -86,10 +86,11 @@ pub(super) fn may_go(times: Times, now: Now) -> Option<MayGo> {
     let fresh = times.created.is_some_and(|created| {
         let last = [Some(removed), times.used, Some(now.latest)];
         let mut last = last.into_iter().flatten();
-        // Before it was made there was no clock to trust.
+        // Before it was made there was no clock to trust. And a world that is older
+        // than its entry is one that an owner has put on the list.
         created <= now.earliest
             && removed >= created
-            && last.all(|time| (time - created).num_days() < FRESH_DAYS)
+            && last.all(|time| (time - created).num_days().abs() < FRESH_DAYS)
     });
     if fresh {
         return Some(MayGo {
@@ -287,7 +288,7 @@ mod tests {
         assert!(may_go(times, now("2026-03-02T11:59")).unwrap().now);
         assert!(!may_go(times, now("2026-03-02T12:00")).unwrap().now);
         // Its entry is new and its world is not, or was played on after that.
-        for used in ["2026-03-02T12:00", "2026-04-01T00:00"] {
+        for used in ["2025-11-20T21:00", "2026-03-02T12:00", "2026-04-01T00:00"] {
             let times = Times {
                 used: Some(at(used)),
                 ..times

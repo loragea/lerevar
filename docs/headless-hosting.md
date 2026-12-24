@@ -572,7 +572,9 @@ and have a co-admin upload them to `https://mw.example.org/friday`:
 
 `name`, `id` and `displayName` are required. The `id` is any text that no other server
 has; the app uses a UUID. `displayName` is what players' apps call the server.
-`createdAt`, `createdBy`, `removedAt` and `removedBy` may be given too. A server with a
+`createdAt`, `createdBy`, `removedAt` and `removedBy` may be given too. Leave `createdAt`
+out for a world that you bring along: a co-admin may [delete](#removing-a-server) a server
+that was made less than a day ago without waiting. A server with a
 `removedAt` is not hosted, and its address answers as if it had never been; its folder
 stays. [Co-admins](#removing-a-server) set these two when they remove a server. `removedAt` is a time as in RFC 3339, `"2026-05-31T18:00:00Z"`. With anything
 else there, the server is not hosted either, and the log says why. Of two entries with
