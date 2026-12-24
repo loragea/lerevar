@@ -229,19 +229,19 @@ function NewServerForm({
       const heard =
         !before && now.list?.servers.some((server) => server.name === name);
       const readable = { duration: READABLE_FOR_MS };
-      if (now.problem) toast.error(message, readable);
-      else if (heard) {
+      if (heard && !now.problem) {
         toast.info(
           `The connection to the host broke, but “${displayName.trim()}” is on its list.`,
           readable,
         );
-      } else {
-        const lost = "The connection to the host broke. Try it again.";
-        if (here.current) setProblem(lost);
-        else toast.error(lost, readable);
+        if (here.current) navigate(serversHref(host.id), { replace: true });
         return;
       }
-      if (here.current) navigate(serversHref(host.id), { replace: true });
+      const lost = now.problem
+        ? "The connection to the host broke, and it does not answer now. It may be making the server all the same. If you try again and it says that the name is taken, look at the list of servers."
+        : "The connection to the host broke. Try it again.";
+      if (here.current) setProblem(lost);
+      else toast.error(lost, readable);
     }
   };
 
