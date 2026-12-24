@@ -1,0 +1,471 @@
+//! The TES3MP dedicated server that a headless host keeps running.
+//!
+//! A game server that dies is started again, after a short pause and then at
+//! longer ones for as long as it takes, while the host goes on serving mods and
+//! its co-admins. [`keep_running`] does that for one server, the one of its
+//! [`ServerContext`]; a host with several runs one loop for each.
+//!
+//! **There is one way to start it,** `start`, for the first start, the one after
+//! a death and the one a co-admin asks for ([`restart`]). It reads the server's
+//! cfg anew, so an owner's change is in force from then on, and a server whose
+//! password was taken out of it does not come up open. The plugins it requires
+//! are those of the manifest that players are served, whatever is on disk by
+//! then, or a mod updated since would lock every player out.
+//!
+//! **Starting and stopping are done under one lock,** and whoever gets it looks
+//! again. A server found not running with the lock in hand has died: a restart
+//! holds it from the stop to the launch. The lock is not
+//! [`ServerContext::admin_write_lock`], which is held for as long as mods are
+//! being hashed. Whoever needs both takes that one first.
+//!
+//! **A server runs only while it is wanted.** [`stop_for_good`] takes that back
+//! before it waits for the lock, so that nothing is started again behind it.
+
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+use crate::admin::AdminGameServerDown;
+use crate::instance_data::load_manifest;
+use crate::instance_setup::{
+    instance_tes3mp_dir, password_to_host_with, read_tes3mp_server_settings, Tes3mpServerSettings,
+};
+use crate::lerevar_server::state::ServerContext;
+use crate::process_manager::{
+    launch_tes3mp_server, launch_tes3mp_server_requiring, ProcessManager, ProcessRole,
+};
+use crate::sync_host::{set_hosting_sync_password, SyncHostState};
+
+/// How long the loop waits for what.
+#[derive(Debug, Clone, Copy)]
+pub struct Pauses {
+    /// Between two looks at whether the server still runs.
+    pub look: Duration,
+    /// Between a death and the first start after it.
+    pub first: Duration,
+    /// Between a start that failed and the next one. A server that stops again
+    /// within this time of its launch has not come up either.
+    pub again: Duration,
+    /// How long a start waits for the game port. A server that was just killed
+    /// may hold it for a moment longer.
+    pub port: Duration,
+}
+
+impl Default for Pauses {
+    fn default() -> Self {
+        Self {
+            look: Duration::from_secs(1),
+            first: Duration::from_secs(5),
+            again: Duration::from_secs(30),
+            port: Duration::from_secs(5),
+        }
+    }
+}
+
+/// What a host knows about its game server beyond the process itself.
+#[derive(Debug, Default)]
+pub struct GameServer {
+    pauses: Pauses,
+    /// False on the desktop app and on a `--sync-only` daemon, where nobody
+    /// asked for a game server and `POST /admin/restart` must not start one.
+    supervising: AtomicBool,
+    should_run: AtomicBool,
+    starting_or_stopping: Mutex<()>,
+    /// How many times it was launched.
+    launches: AtomicU64,
+    state: Mutex<State>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// When the process was launched whose end nobody has noticed yet.
+    launched: Option<Instant>,
+    /// Since the server went down, until it has stayed up again.
+    down: Option<Down>,
+}
+
+#[derive(Debug)]
+struct Down {
+    since: DateTime<Utc>,
+    last_start_error: Option<String>,
+    next_try: Instant,
+}
+
+impl GameServer {
+    pub fn with_pauses(pauses: Pauses) -> Self {
+        Self {
+            pauses,
+            ..Self::default()
+        }
+    }
+
+    /// Declares that this host has a game server and wants it to run. Comes
+    /// before the first start, so that a co-admin can restart one that has
+    /// never come up.
+    pub fn mark_supervising(&self) {
+        self.should_run.store(true, Ordering::SeqCst);
+        self.supervising.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether `POST /admin/restart` has a game server to restart at all.
+    pub fn is_supervising(&self) -> bool {
+        self.supervising.load(Ordering::SeqCst)
+    }
+
+    /// Nobody starts or stops the server while this is held, which can take a
+    /// few seconds to get.
+    pub(crate) fn hold(&self) -> MutexGuard<'_, ()> {
+        // It guards no data that a panic could have left half done.
+        self.starting_or_stopping
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Since when the server is down and why it could not be started, for one
+    /// that is not running.
+    pub fn down(&self) -> Option<AdminGameServerDown> {
+        self.state().down.as_ref().map(|down| AdminGameServerDown {
+            since: down.since.to_rfc3339(),
+            last_start_error: down.last_start_error.clone(),
+        })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn should_run(&self) -> bool {
+        self.should_run.load(Ordering::SeqCst)
+    }
+
+    fn still_wanted(&self) -> Result<(), StartError> {
+        if self.should_run() {
+            Ok(())
+        } else {
+            Err(StartError::ShuttingDown)
+        }
+    }
+
+    fn note_launch(&self) {
+        self.launches.fetch_add(1, Ordering::SeqCst);
+        self.state().launched = Some(Instant::now());
+    }
+
+    fn note_death(&self, how: &str) {
+        let first = self.pauses.first;
+        self.state().down = Some(Down {
+            since: Utc::now(),
+            last_start_error: None,
+            next_try: Instant::now() + first,
+        });
+        log::error!(
+            "The TES3MP server stopped on its own{how}. Starting it again in {first:?}; players can \
+             sync meanwhile"
+        );
+    }
+
+    fn note_failed_start(&self, error: String) {
+        let mut state = self.state();
+        let (since, pause) = match &state.down {
+            Some(down) => (down.since, self.pauses.again),
+            None => (Utc::now(), self.pauses.first),
+        };
+        log::error!("The TES3MP server did not start, next try in {pause:?}: {error}");
+        state.down = Some(Down {
+            since,
+            last_start_error: Some(error),
+            next_try: Instant::now() + pause,
+        });
+    }
+}
+
+/// Why the game server was not started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartError {
+    /// The owner's settings forbid it. A server that was running still is.
+    Refused(String),
+    /// The host is being stopped.
+    ShuttingDown,
+    Failed(String),
+}
+
+impl From<String> for StartError {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// What a restart did, as `POST /admin/restart` reports it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestartOutcome {
+    /// Always true on the success path; the field exists so the body reads as
+    /// an answer rather than as bare metadata.
+    pub restarted: bool,
+    /// The new child's pid, or `None` if the process manager cannot say. On
+    /// Linux this is the pid of TES3MP's wrapper script, which is also the
+    /// process group the daemon signals.
+    pub pid: Option<u32>,
+    /// RFC 3339 instant the new child was launched.
+    pub started_at: Option<String>,
+    /// Whether a server was actually running to stop. `false` means the
+    /// restart started one that was already gone, which is worth seeing.
+    pub was_running: bool,
+}
+
+/// The hosted instance and the process manager that runs its game server.
+struct Supervised {
+    manager: Arc<ProcessManager>,
+    id: String,
+    root: PathBuf,
+    data_dir: PathBuf,
+}
+
+impl Supervised {
+    fn of(ctx: &ServerContext) -> Result<Self, String> {
+        let host = ctx.sync_host.lock();
+        Self::hosted(ctx, &*host.map_err(|_| "Sync host lock poisoned")?)
+    }
+
+    fn hosted(ctx: &ServerContext, host: &SyncHostState) -> Result<Self, String> {
+        let manager = ctx
+            .process_manager
+            .clone()
+            .ok_or("This host does not supervise a TES3MP server")?;
+        let missing = || "No instance is being hosted".to_string();
+        Ok(Self {
+            manager,
+            id: host.hosting_instance_id.clone().ok_or_else(missing)?,
+            root: host.hosting_instance_root.clone().ok_or_else(missing)?,
+            data_dir: host.hosting_data_dir.clone().ok_or_else(missing)?,
+        })
+    }
+
+    fn is_running(&self) -> Result<bool, String> {
+        self.manager.is_running(&self.id, ProcessRole::Server)
+    }
+}
+
+/// Starts the game server of `ctx` and starts it again whenever it is down,
+/// until [`stop_for_good`]. Call [`GameServer::mark_supervising`] first.
+///
+/// An error is one of the host itself, after which it could no longer tell
+/// whether its game server runs. Why a server does not start is none: that is
+/// in the log and in [`GameServer::down`].
+pub async fn keep_running(ctx: Arc<ServerContext>) -> Result<(), String> {
+    loop {
+        let looking = Arc::clone(&ctx);
+        let go_on = tokio::task::spawn_blocking(move || look(&looking))
+            .await
+            .map_err(|error| format!("Watching the TES3MP server failed: {error}"))??;
+        if !go_on {
+            return Ok(());
+        }
+        tokio::time::sleep(ctx.game_server.pauses.look).await;
+    }
+}
+
+/// One look at the game server, which starts it when that is due. Returns
+/// whether to look again.
+fn look(ctx: &ServerContext) -> Result<bool, String> {
+    let server = &ctx.game_server;
+    if !server.should_run() {
+        return Ok(false);
+    }
+    let supervised = Supervised::of(ctx)?;
+    if supervised.is_running()? {
+        let mut state = server.state();
+        let stays_up = state
+            .launched
+            .is_some_and(|launched| launched.elapsed() >= server.pauses.again);
+        if stays_up && state.down.take().is_some() {
+            log::info!("The TES3MP server stays up again");
+        }
+        return Ok(true);
+    }
+
+    let held = server.hold();
+    if !server.should_run() {
+        return Ok(false);
+    }
+    if supervised.is_running()? {
+        return Ok(true);
+    }
+
+    let ended = server.state().launched.take();
+    if let Some(launched) = ended {
+        let how = supervised
+            .manager
+            .last_exit(&supervised.id, ProcessRole::Server)
+            .map(|status| format!(" ({status})"))
+            .unwrap_or_default();
+        let ran = launched.elapsed();
+        if ran >= server.pauses.again {
+            server.note_death(&how);
+        } else {
+            server.note_failed_start(format!(
+                "It stopped again {} s after its launch{how}.",
+                ran.as_secs()
+            ));
+        }
+        return Ok(true);
+    }
+
+    let next_try = server.state().down.as_ref().map(|down| down.next_try);
+    if next_try.is_some_and(|at| Instant::now() < at) {
+        return Ok(true);
+    }
+    match start(ctx, &supervised, &held) {
+        Ok(()) => Ok(true),
+        Err(StartError::ShuttingDown) => Ok(false),
+        Err(StartError::Refused(error) | StartError::Failed(error)) => {
+            server.note_failed_start(error);
+            Ok(true)
+        }
+    }
+}
+
+/// Stops the game server and starts it again at a co-admin's word, or starts
+/// one that is down without waiting for the next try.
+///
+/// Blocking, for a few seconds at most.
+pub fn restart(ctx: &ServerContext) -> Result<RestartOutcome, StartError> {
+    let server = &ctx.game_server;
+    let launches = server.launches.load(Ordering::SeqCst);
+    let supervised = Supervised::of(ctx)?;
+    let held = server.hold();
+
+    let mut was_running = supervised.is_running()?;
+    if was_running && server.launches.load(Ordering::SeqCst) != launches {
+        // The loop has started it since this was asked for.
+        was_running = false;
+    } else if let Err(error) = start(ctx, &supervised, &held) {
+        if let StartError::Refused(reason) | StartError::Failed(reason) = &error {
+            if !supervised.is_running()? {
+                server.note_failed_start(reason.clone());
+            }
+        }
+        return Err(error);
+    }
+
+    let Supervised { manager, id, .. } = &supervised;
+    Ok(RestartOutcome {
+        restarted: true,
+        pid: manager.pid(id, ProcessRole::Server).ok().flatten(),
+        started_at: manager
+            .started_at(id, ProcessRole::Server)
+            .ok()
+            .flatten()
+            .map(|started| started.to_rfc3339()),
+        was_running,
+    })
+}
+
+/// Stops the game server, and nothing starts it again. Returns whether there
+/// was one to stop.
+///
+/// Blocking: a start that has begun gives up or ends first, and the whole process
+/// group has been killed when this returns.
+pub fn stop_for_good(ctx: &ServerContext) -> Result<bool, String> {
+    ctx.game_server.should_run.store(false, Ordering::SeqCst);
+    // A poisoned lock is one of the faults after which the host stops its
+    // server, so it must not be what leaves it running.
+    let host = ctx.sync_host.lock();
+    let supervised = Supervised::hosted(ctx, &host.unwrap_or_else(PoisonError::into_inner))?;
+    let _held = ctx.game_server.hold();
+    supervised
+        .manager
+        .stop_blocking(Some(ctx.sink.clone()), &supervised.id, ProcessRole::Server)
+}
+
+/// Everything that starting the daemon does for its game server. `_held` shows
+/// that the caller has the lock.
+fn start(
+    ctx: &ServerContext,
+    supervised: &Supervised,
+    _held: &MutexGuard<'_, ()>,
+) -> Result<(), StartError> {
+    let Supervised {
+        manager,
+        id,
+        root,
+        data_dir,
+    } = supervised;
+    let server = &ctx.game_server;
+    server.still_wanted()?;
+
+    let password = || {
+        password_to_host_with(ctx.open_servers_allowed, root).map_err(|error| {
+            StartError::Refused(format!("{error} Only the host's owner can change this."))
+        })
+    };
+    // Before the stop, so that a refusal leaves a running server up.
+    password()?;
+    let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(root))?;
+    let manifest = load_manifest(data_dir)?;
+
+    manager.stop_blocking(Some(ctx.sink.clone()), id, ProcessRole::Server)?;
+    server.state().launched = None;
+    wait_for_game_port(server, &settings)?;
+    server.still_wanted()?;
+    let (told, port) = (manifest.tes3mp_server_port, settings.port);
+    if told != port {
+        log::warn!(
+            "tes3mp-server-default.cfg now says game port {port}, but players are told {told} \
+             until the daemon is restarted or a co-admin applies"
+        );
+    }
+
+    // An apply that ends after this finds the server up and sets it again.
+    ctx.tes3mp_plugin_list_stale.store(false, Ordering::Relaxed);
+    // Once more, as the owner may have changed it during the wait: TES3MP reads
+    // the cfg when it is launched, and the sync port has to ask for the same.
+    set_hosting_sync_password(&ctx.sync_host, id, password()?)?;
+    let (sink, manager) = (ctx.sink.clone(), Arc::clone(manager));
+    let required = &manifest.required_data_files;
+    if required.is_empty() {
+        // One from before manifests carried the list.
+        launch_tes3mp_server(sink, manager, id, root, data_dir)?;
+    } else {
+        launch_tes3mp_server_requiring(sink, manager, id, root, required)?;
+    }
+    server.note_launch();
+    log::info!(
+        "TES3MP dedicated server launched for instance \"{id}\" on port {}",
+        settings.port
+    );
+    Ok(())
+}
+
+/// TES3MP itself only exits when its port is taken, and says why in its own log.
+fn wait_for_game_port(
+    server: &GameServer,
+    settings: &Tes3mpServerSettings,
+) -> Result<(), StartError> {
+    let port = settings.port;
+    let address: IpAddr = settings
+        .local_address
+        .parse()
+        .unwrap_or(Ipv4Addr::UNSPECIFIED.into());
+    let deadline = Instant::now() + server.pauses.port;
+    loop {
+        // Any other error is left for TES3MP to run into.
+        let taken = UdpSocket::bind((address, port))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse);
+        if !taken {
+            return Ok(());
+        }
+        server.still_wanted()?;
+        if Instant::now() >= deadline {
+            return Err(StartError::Failed(format!(
+                "Another program on the host uses its game port, UDP {port}."
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

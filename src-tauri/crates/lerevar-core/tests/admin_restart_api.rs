@@ -34,6 +34,15 @@ fn write(path: &std::path::Path, contents: &[u8]) {
     std::fs::write(path, contents).unwrap();
 }
 
+/// Sets the password in a server cfg whose game port nobody else has: a restart
+/// waits for a port that is taken.
+fn write_server_cfg(path: &std::path::Path, password: &str) {
+    let free = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    let cfg = format!("[General]\nhostname = Restart Test\nport = {port}\npassword = {password}\n");
+    write(path, cfg.as_bytes());
+}
+
 /// A hosted instance on disk: one package, a TES3MP tree, a built manifest.
 /// Returns `(instance_root, data_dir)`.
 fn fixture(label: &str) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -50,10 +59,7 @@ fn fixture(label: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     write(&data_dir.join("ModA/plugin.esp"), b"ModA plugin payload");
 
     let tes3mp_dir = instance_root.join("tes3mp");
-    write(
-        &tes3mp_dir.join("tes3mp-server-default.cfg"),
-        b"[General]\nhostname = Restart Test\nport = 25565\npassword = swordfish\n",
-    );
+    write_server_cfg(&tes3mp_dir.join("tes3mp-server-default.cfg"), "swordfish");
     std::fs::create_dir_all(tes3mp_dir.join("server/data")).unwrap();
     write(
         &tes3mp_dir.join("server/scripts/config.lua"),
@@ -212,7 +218,7 @@ async fn restart_on_a_sync_only_host_is_a_conflict() {
     .with_process_manager(manager.clone())
     .shared();
     assert!(
-        !ctx.server_restart.is_supervising(),
+        !ctx.game_server.is_supervising(),
         "nothing has been launched, so nothing is supervised"
     );
 
@@ -252,7 +258,6 @@ async fn restart_on_a_sync_only_host_is_a_conflict() {
             .unwrap(),
         "a refused restart must not have launched anything"
     );
-    assert_eq!(ctx.server_restart.completed_restarts(), 0);
 
     server.abort();
     let _ = std::fs::remove_dir_all(instance_root.parent().unwrap());
@@ -300,7 +305,7 @@ async fn restart_replaces_the_running_game_server_and_clears_the_stale_flag() {
         &data_dir,
     )
     .expect("launch the fake TES3MP server");
-    ctx.server_restart.mark_supervising();
+    ctx.game_server.mark_supervising();
 
     let original_pid = manager
         .pid(INSTANCE_ID, ProcessRole::Server)
@@ -347,7 +352,7 @@ async fn restart_replaces_the_running_game_server_and_clears_the_stale_flag() {
 
     // ---- A server that lost its password is left as it was -----------------------
     let server_cfg = instance_root.join("tes3mp/tes3mp-server-default.cfg");
-    write(&server_cfg, b"[General]\nport = 25565\npassword =\n");
+    write_server_cfg(&server_cfg, "");
     let open = client
         .post(format!("{base}/admin/restart"))
         .bearer_auth(&token)
@@ -360,7 +365,7 @@ async fn restart_replaces_the_running_game_server_and_clears_the_stale_flag() {
         manager.pid(INSTANCE_ID, ProcessRole::Server).unwrap(),
         Some(original_pid)
     );
-    write(&server_cfg, b"[General]\nport = 25565\npassword = marlin\n");
+    write_server_cfg(&server_cfg, "marlin");
 
     // ---- The restart itself ------------------------------------------------------
     let response = client
@@ -433,13 +438,6 @@ async fn restart_replaces_the_running_game_server_and_clears_the_stale_flag() {
     assert_eq!(restart_event["admin"], serde_json::json!("ada"));
     assert_eq!(restart_event["pid"], serde_json::json!(new_pid));
     assert_eq!(restart_event["wasRunning"], serde_json::json!(true));
-
-    // ---- The window closed, so a later death is a death again -------------------
-    assert!(!ctx.server_restart.restart_in_flight());
-    assert_eq!(ctx.server_restart.completed_restarts(), 1);
-    assert!(ctx
-        .server_restart
-        .is_unrequested_death(ctx.server_restart.mark()));
 
     manager
         .stop_blocking(None, INSTANCE_ID, ProcessRole::Server)

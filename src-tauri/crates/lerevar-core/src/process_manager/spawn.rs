@@ -5,11 +5,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use crate::data::RequiredDataFileEntry;
 use crate::instance_data::{
     launch_cfg_path, launch_settings_overlay_path, resolve_instance_openmw_config,
     write_instance_launch_cfg,
 };
-use crate::instance_setup::{instance_tes3mp_dir, write_required_data_files_for_resolved};
+use crate::instance_setup::{
+    build_required_data_files, instance_tes3mp_dir, write_required_data_files,
+};
 use crate::openmw_ini_importer::{begin_openmw_launch, lerevar_openmw_scaffold_path};
 use crate::reporter::{emit_event, EventSink};
 use crate::runtime::TargetPlatform;
@@ -135,10 +138,21 @@ fn pipe_process_output(
     instance_id: String,
     role: ProcessRole,
     stream: ProcessStream,
-    reader: impl BufRead + Send + 'static,
+    mut reader: impl BufRead + Send + 'static,
 ) {
     thread::spawn(move || {
-        for line in reader.lines().map_while(Result::ok) {
+        let mut bytes = Vec::new();
+        // To the end, whatever the output holds: a player's name may not be
+        // UTF-8, and a process whose output nobody reads any more dies of its
+        // next line.
+        while reader
+            .read_until(b'\n', &mut bytes)
+            .is_ok_and(|read| read > 0)
+        {
+            let text = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+            let text = text.strip_suffix(b"\r").unwrap_or(text);
+            let line = String::from_utf8_lossy(text).into_owned();
+            bytes.clear();
             emit_event(
                 &*sink,
                 "process-output",
@@ -265,6 +279,8 @@ pub fn launch_tes3mp_client(
     Ok(())
 }
 
+/// Launches the dedicated server and has it require the plugins that are on disk
+/// now.
 pub fn launch_tes3mp_server(
     sink: Arc<dyn EventSink>,
     manager: Arc<ProcessManager>,
@@ -278,7 +294,20 @@ pub fn launch_tes3mp_server(
     let (_launch_cfg, _launch_settings) = prepare_launch_cfg(data_dir)?;
     let tes3mp_dir = instance_tes3mp_dir(instance_root);
     let resolved = resolve_instance_openmw_config(data_dir)?;
-    write_required_data_files_for_resolved(&tes3mp_dir, &resolved)?;
+    let required = build_required_data_files(&resolved, &tes3mp_dir)?;
+    launch_tes3mp_server_requiring(sink, manager, instance_id, instance_root, &required)
+}
+
+/// Launches the dedicated server and has it require `required` of players.
+pub fn launch_tes3mp_server_requiring(
+    sink: Arc<dyn EventSink>,
+    manager: Arc<ProcessManager>,
+    instance_id: &str,
+    instance_root: &Path,
+    required: &[RequiredDataFileEntry],
+) -> Result<(), String> {
+    let tes3mp_dir = instance_tes3mp_dir(instance_root);
+    write_required_data_files(&tes3mp_dir, required)?;
     let exe = find_executable(&tes3mp_dir, SERVER_EXE_NAMES, 5).ok_or_else(|| {
         format!(
             "Could not find TES3MP server executable under {}",
@@ -338,12 +367,33 @@ pub fn launch_tes3mp_server(
     Ok(())
 }
 
-/// Locate the TES3MP dedicated server executable under `tes3mp_dir`, using
-/// the same name/preference rules as `launch_tes3mp_server`. Read-only
-/// lookup for callers that need existence without launching (the headless
-/// `lerevar-host` daemon's `--check`).
-pub fn find_tes3mp_server_exe(tes3mp_dir: &Path) -> Option<PathBuf> {
-    find_executable(tes3mp_dir, SERVER_EXE_NAMES, 5)
+/// The program that `launch_tes3mp_server` would run under `tes3mp_dir`, or why
+/// there is none to run, for the headless `lerevar-host`.
+pub fn find_tes3mp_server_exe(tes3mp_dir: &Path) -> Result<PathBuf, String> {
+    let exe = find_executable(tes3mp_dir, SERVER_EXE_NAMES, 5).ok_or_else(|| {
+        format!(
+            "Could not find a TES3MP server program under {}. Put a TES3MP release there.",
+            tes3mp_dir.display()
+        )
+    })?;
+    #[cfg(unix)]
+    if !may_be_run(&exe) {
+        return Err(format!(
+            "{} may not be run by this user; `chmod +x` allows it.",
+            exe.display()
+        ));
+    }
+    Ok(exe)
+}
+
+#[cfg(unix)]
+fn may_be_run(program: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(program.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a NUL-terminated string that outlives the call.
+    unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
 }
 
 pub fn stop_tes3mp_process(
@@ -396,6 +446,39 @@ mod tests {
 
         let found = find_executable(&dir, CLIENT_EXE_NAMES, 5).unwrap();
         assert_eq!(found, dir.join("tes3mp.exe"));
+    }
+
+    /// A player's name can be in any encoding.
+    #[cfg(unix)]
+    #[test]
+    fn output_that_is_not_utf8_does_not_end_the_reading() {
+        let mut child = Command::new("sh")
+            .args(["-c", r"printf 'J\366rg joined\r\nand left\n'"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let sink = Arc::new(crate::reporter::CollectingEventSink::default());
+        pipe_process_output(
+            sink.clone(),
+            "inst".to_string(),
+            ProcessRole::Server,
+            ProcessStream::Stdout,
+            BufReader::new(child.stdout.take().unwrap()),
+        );
+        child.wait().unwrap();
+
+        let started = std::time::Instant::now();
+        while sink.events().len() < 2 {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "only read {:?}",
+                sink.events()
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let events = sink.events();
+        let lines: Vec<_> = events.iter().map(|(_, event)| &event["line"]).collect();
+        assert_eq!(lines, ["J\u{fffd}rg joined", "and left"]);
     }
 
     #[test]

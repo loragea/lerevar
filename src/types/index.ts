@@ -63,6 +63,7 @@ export * from "./ProcessRole";
 export * from "./PortConflict";
 export * from "./PortRole";
 export * from "./AdminAddress";
+export * from "./AdminGameServerDown";
 export * from "./AdminLoadOrderSummary";
 export * from "./AdminManifestSummary";
 export * from "./AdminPendingChanges";

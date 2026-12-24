@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use crate::admin::ServerRestartState;
+use crate::game_server::GameServer;
 use crate::process_manager::ProcessManager;
 use crate::reporter::{EventSink, NullEventSink};
 use crate::sync_host::{SharedHostingManifestCache, SharedSyncHost};
@@ -32,18 +32,15 @@ pub struct ServerContext {
     pub admin_write_lock: Arc<tokio::sync::Mutex<()>>,
     /// Whether a running TES3MP server is enforcing a plugin list older than
     /// the served manifest. Set by an apply that finds the game server up
-    /// (apply deliberately does not restart it), cleared by a successful
-    /// `POST /admin/restart`. Read by `GET /admin/status`.
+    /// (apply deliberately does not restart it), cleared by every start of the
+    /// server. Read by `GET /admin/status`.
     pub tes3mp_plugin_list_stale: Arc<AtomicBool>,
-    /// Shared with whoever supervises the TES3MP dedicated server: it says
-    /// there is one to restart, and it is how an admin-requested stop is told
-    /// apart from a crash. The daemon holds the same `Arc` and its death
-    /// watcher consults it; an embedder that never calls
-    /// [`ServerRestartState::mark_supervising`] gets a `409` from
-    /// `POST /admin/restart`, which is the desktop app and a `--sync-only`
-    /// daemon.
-    pub server_restart: Arc<ServerRestartState>,
-    /// The owner's `allow_servers_without_password`. A restart reads the server's
+    /// Whether the TES3MP dedicated server should run, and since when it does
+    /// not. With an embedder that never calls [`GameServer::mark_supervising`],
+    /// which is the desktop app and a `--sync-only` daemon, `POST
+    /// /admin/restart` answers `409`.
+    pub game_server: Arc<GameServer>,
+    /// The owner's `allow_servers_without_password`. A start reads the server's
     /// cfg anew and must not start an open server that the owner did not allow.
     pub open_servers_allowed: bool,
 }
@@ -64,7 +61,7 @@ impl ServerContext {
             process_manager: None,
             admin_write_lock: Arc::new(tokio::sync::Mutex::new(())),
             tes3mp_plugin_list_stale: Arc::new(AtomicBool::new(false)),
-            server_restart: Arc::new(ServerRestartState::new()),
+            game_server: Arc::new(GameServer::default()),
             open_servers_allowed: false,
         }
     }
@@ -81,6 +78,11 @@ impl ServerContext {
 
     pub fn with_process_manager(mut self, process_manager: Arc<ProcessManager>) -> Self {
         self.process_manager = Some(process_manager);
+        self
+    }
+
+    pub fn with_game_server(mut self, game_server: GameServer) -> Self {
+        self.game_server = Arc::new(game_server);
         self
     }
 

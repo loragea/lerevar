@@ -43,6 +43,20 @@ pub struct AdminManifestSummary {
     pub age_seconds: Option<i64>,
 }
 
+/// A game server that is not running although the host wants it to. The host
+/// keeps trying to start it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AdminGameServerDown {
+    /// RFC 3339. Starts that failed since do not move it.
+    pub since: String,
+    /// Why the last start failed, or `null` when none has been tried since the
+    /// server died.
+    #[serde(default)]
+    pub last_start_error: Option<String>,
+}
+
 /// The host's state as an admin sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -64,6 +78,10 @@ pub struct AdminStatus {
     /// restart moves it forward, which is how an admin confirms the game
     /// server really did come back rather than never having stopped.
     pub tes3mp_server_started_at: Option<String>,
+    /// Set while the TES3MP dedicated server is down without anybody having
+    /// stopped it. `null` from a host older than the field.
+    #[serde(default)]
+    pub tes3mp_server_down: Option<AdminGameServerDown>,
     /// Staged, not-yet-applied changes, or `null` when nothing is pending.
     /// `null` and an object with empty lists would mean the same thing, so
     /// only one of them is ever sent: nothing pending is `null`.
@@ -160,8 +178,8 @@ pub struct AdminPendingChanges {
     pub has_load_order: bool,
 }
 
-/// Assembles the status from what is on disk under `data_dir` plus the two
-/// facts only the embedder knows.
+/// Assembles the status from what is on disk under `data_dir` plus what only
+/// the embedder knows.
 ///
 /// Reads `load-order.json` and `manifest.json` directly rather than through
 /// the manifest cache: this is an occasional admin call, and it must report
@@ -171,6 +189,7 @@ pub fn build_admin_status(
     data_dir: Option<&Path>,
     tes3mp_server_running: Option<bool>,
     tes3mp_server_started_at: Option<String>,
+    tes3mp_server_down: Option<AdminGameServerDown>,
     tes3mp_plugin_list_stale: bool,
 ) -> AdminStatus {
     let hosting = instance_id.is_some() && data_dir.is_some();
@@ -207,6 +226,7 @@ pub fn build_admin_status(
         manifest,
         tes3mp_server_running,
         tes3mp_server_started_at,
+        tes3mp_server_down,
         pending_changes,
         tes3mp_plugin_list_stale,
         tes3mp_download_page: data_dir.and_then(advertised_download_page),
@@ -276,7 +296,7 @@ mod tests {
 
     #[test]
     fn a_host_with_nothing_on_disk_reports_nulls_rather_than_zeroes() {
-        let status = build_admin_status(None, None, None, None, false);
+        let status = build_admin_status(None, None, None, None, None, false);
         assert!(!status.hosting);
         assert!(status.instance_id.is_none());
         assert!(status.instance_name.is_none());
@@ -291,8 +311,8 @@ mod tests {
 
     #[test]
     fn nothing_pending_serializes_as_a_present_null() {
-        let value =
-            serde_json::to_value(build_admin_status(None, None, Some(false), None, true)).unwrap();
+        let status = build_admin_status(None, None, Some(false), None, None, true);
+        let value = serde_json::to_value(status).unwrap();
         assert_eq!(value["pendingChanges"], serde_json::Value::Null);
         assert!(
             value.as_object().unwrap().contains_key("pendingChanges"),
@@ -301,6 +321,20 @@ mod tests {
         assert_eq!(value["tes3mpServerRunning"], serde_json::json!(false));
         assert_eq!(value["tes3mpPluginListStale"], serde_json::json!(true));
         assert_eq!(value["tes3mpServerStartedAt"], serde_json::Value::Null);
+    }
+
+    /// Released hosts and apps meet each other, so neither side may need the
+    /// other to know the field.
+    #[test]
+    fn a_status_without_the_down_field_is_read() {
+        let status = build_admin_status(None, None, Some(false), None, None, false);
+        let mut older = serde_json::to_value(&status).unwrap();
+        let fields = older.as_object_mut().unwrap();
+        assert!(fields.remove("tes3mpServerDown").is_some());
+        assert_eq!(
+            serde_json::from_value::<AdminStatus>(older).unwrap(),
+            status
+        );
     }
 
     #[test]
@@ -335,6 +369,7 @@ mod tests {
             Some(&data_dir),
             Some(true),
             Some("2026-09-06T10:00:00+00:00".to_string()),
+            None,
             false,
         );
         let changes = status.pending_changes.expect("a pending set");

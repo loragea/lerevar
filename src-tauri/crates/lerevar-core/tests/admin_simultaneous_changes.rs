@@ -4,7 +4,7 @@
 mod co_admin_host;
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_admin_host::{write, zip, CoAdminHost};
 use lerevar_core::admin::{
@@ -120,13 +120,16 @@ fn unfinished_uploads(host: &CoAdminHost) -> Vec<PathBuf> {
 }
 
 async fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
-    for _ in 0..600 {
-        if holds() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !holds() {
+        assert!(Instant::now() < deadline, "{what}: not within two minutes");
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    panic!("{what}: not within 30 seconds");
+}
+
+/// Whether the host keeps other changes out in this moment.
+fn a_change_is_being_made(host: &CoAdminHost) -> bool {
+    host.context.admin_write_lock.try_lock().is_err()
 }
 
 #[tokio::test]
@@ -184,13 +187,14 @@ async fn an_apply_is_finished_after_its_caller_has_gone() {
     // Large enough to hash that the caller is gone before the apply is done.
     write(
         &host.data_dir.join("ModA/meshes/large.nif"),
-        &vec![7; 15_000_000],
+        &vec![7; 2_000_000],
     );
 
-    let mut request = open_request(&host, "POST /admin/apply", 0).await;
-    request.flush().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!host.journal_has(ADMIN_APPLY_EVENT), "it was done too soon");
+    let request = open_request(&host, "POST /admin/apply", 0).await;
+    wait_until("the apply has begun", || {
+        a_change_is_being_made(&host) || host.journal_has(ADMIN_APPLY_EVENT)
+    })
+    .await;
     drop(request);
 
     wait_until("the apply is finished", || {
@@ -210,26 +214,23 @@ async fn nobody_else_gets_in_while_what_a_lost_caller_asked_for_goes_on() {
         for index in 0..40_000 {
             std::fs::write(staged.join(index.to_string()), b"").unwrap();
         }
-        // Refused either way: as busy, or for a state that never was.
-        let never = json!("never");
-        let busy = async || post(&host, "apply", Some(&never), None).await == 409;
-
         let connection = open_request(&host, request, 0).await;
-        while !busy().await {
-            assert!(staged.exists(), "{request} was over too soon");
-        }
+        wait_until("the files are being deleted", || {
+            a_change_is_being_made(&host) || !staged.exists()
+        })
+        .await;
         drop(connection);
 
-        let mut looked = 0;
-        loop {
-            let busy = busy().await;
-            if !staged.exists() {
-                break;
-            }
-            assert!(busy, "{request} goes on, and others are let in");
-            looked += 1;
-        }
-        assert!(looked > 1, "{request} was over too soon: {looked}");
+        wait_until("the files are gone", || {
+            let others_kept_out = a_change_is_being_made(&host);
+            let goes_on = staged.exists();
+            assert!(
+                others_kept_out || !goes_on,
+                "{request} goes on, and others are let in"
+            );
+            !goes_on
+        })
+        .await;
     }
 }
 

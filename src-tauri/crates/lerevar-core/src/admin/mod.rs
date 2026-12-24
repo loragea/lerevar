@@ -35,7 +35,6 @@ pub const ADMIN_DOWNLOAD_PAGE_EVENT: &str = "admin-download-page";
 
 pub mod apply;
 pub mod capability;
-pub mod restart;
 pub mod staging;
 pub mod status;
 pub mod store;
@@ -49,9 +48,6 @@ pub use capability::ROLE_TEST_STATUS_ONLY;
 pub use capability::{
     capabilities_for_role, known_role_names, role_grants, role_is_known, Capability, ROLE_ADMIN,
 };
-pub use restart::{
-    restart_tes3mp_server, RestartMark, RestartOutcome, RestartWindow, ServerRestartState,
-};
 pub use staging::{
     available_package_names, clear_staging, data_package_names, load_pending, pending_path,
     save_pending, staged_archive_path, staged_package_dir, staging_dir, staging_revision,
@@ -59,9 +55,9 @@ pub use staging::{
     MAX_PACKAGE_NAME_LEN, PENDING_FILE, PENDING_SET_VERSION, STAGING_DIR,
 };
 pub use status::{
-    build_admin_status, current_revision, read_load_order, read_pending, AdminLoadOrder,
-    AdminLoadOrderSummary, AdminManifestSummary, AdminPendingChanges, AdminPendingReply,
-    AdminStatus, EXPECTED_REVISION_HEADER,
+    build_admin_status, current_revision, read_load_order, read_pending, AdminGameServerDown,
+    AdminLoadOrder, AdminLoadOrderSummary, AdminManifestSummary, AdminPendingChanges,
+    AdminPendingReply, AdminStatus, EXPECTED_REVISION_HEADER,
 };
 pub(crate) use store::write_private;
 pub use store::{

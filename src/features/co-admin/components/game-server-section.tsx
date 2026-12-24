@@ -22,6 +22,7 @@ export function GameServerSection({
 }) {
   const running = status.tes3mpServerRunning;
   const startedAt = status.tes3mpServerStartedAt;
+  const down = status.tes3mpServerDown;
 
   const restart = (
     <ConfirmButton
@@ -64,6 +65,21 @@ export function GameServerSection({
           </span>
         ) : null}
       </div>
+
+      {down ? (
+        <Notice>
+          <p>
+            The game server has been down since{" "}
+            {new Date(down.since).toLocaleString()}, and the host keeps trying
+            to start it. Players can still sync mods.
+          </p>
+          {down.lastStartError ? (
+            <p className="break-words">
+              The last start failed: {down.lastStartError}
+            </p>
+          ) : null}
+        </Notice>
+      ) : null}
 
       {!status.hosting ? (
         <Notice>

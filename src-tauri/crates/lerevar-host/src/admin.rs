@@ -21,8 +21,7 @@ use crate::cli::{AdminAction, Cli};
 use crate::{config, instance};
 
 /// Runs one `admin` subcommand. `Ok(0)` on success; an `Err` becomes exit 1
-/// through `main`, the daemon's existing convention for "config or startup
-/// failure" (69 stays reserved for the TES3MP server dying).
+/// through `main`, the daemon's convention for "config or startup failure".
 pub fn run(cli: &Cli, action: &AdminAction) -> Result<i32, String> {
     let resolved = config::resolve_and_load_config(cli.config.as_deref())?;
     let instance = instance::select_owned_instance(&resolved.config, cli.instance.as_deref())?;

@@ -177,6 +177,8 @@ fn patch_server_defaults_cfg(contents: &str, settings: &NewInstanceConfig) -> St
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tes3mpServerSettings {
     pub hostname: String,
+    /// The address the server listens on, empty when the cfg names none.
+    pub local_address: String,
     pub port: u16,
     pub password: String,
 }
@@ -198,6 +200,7 @@ pub fn read_tes3mp_server_settings(tes3mp_dir: &Path) -> Result<Tes3mpServerSett
 fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings, String> {
     let mut section = CfgSection::None;
     let mut hostname = String::new();
+    let mut local_address = String::new();
     let mut port: Option<u16> = None;
     let mut password = String::new();
 
@@ -216,6 +219,7 @@ fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings,
 
         match key {
             "hostname" => hostname = value.to_string(),
+            "localAddress" => local_address = without_comment(value).to_string(),
             "port" => {
                 port = Some(
                     without_comment(value)
@@ -230,6 +234,7 @@ fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings,
 
     Ok(Tes3mpServerSettings {
         hostname,
+        local_address,
         port: port.ok_or_else(|| {
             "Could not find General/port in tes3mp-server-default.cfg".to_string()
         })?,
