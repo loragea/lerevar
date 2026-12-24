@@ -130,30 +130,33 @@ pub fn command(root: &Path, sync_port: u16) -> Command {
     command
 }
 
-pub fn free_tcp_port() -> u16 {
-    let free = TcpListener::bind("0.0.0.0:0").unwrap();
-    free.local_addr().unwrap().port()
-}
-
-/// So many UDP ports in a row that nothing uses, and none of which
-/// [`free_udp_port`] gives to anybody.
-pub fn free_udp_ports(many: u16) -> std::ops::RangeInclusive<u16> {
+/// So many ports in a row that are `free`, and that nobody is given again. A port that
+/// the system picks can be picked twice before the first daemon has it, and then the
+/// other test asks a daemon that is not its own.
+fn free_ports(many: u16, free: impl Fn(u16) -> bool) -> std::ops::RangeInclusive<u16> {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     // Tests in other processes begin somewhere else.
     let start = (std::process::id() % 100) as u16 * 100;
     loop {
+        // Below those that the system gives to whoever connects.
         let from = 12000 + (start + NEXT.fetch_add(many, Ordering::SeqCst)) % 18000;
         let ports = from..=from + many - 1;
-        let is_free = |port| UdpSocket::bind(("0.0.0.0", port)).is_ok();
-        if ports.clone().all(is_free) {
+        if ports.clone().all(&free) {
             return ports;
         }
     }
 }
 
+pub fn free_tcp_port() -> u16 {
+    *free_ports(1, |port| TcpListener::bind(("0.0.0.0", port)).is_ok()).start()
+}
+
+pub fn free_udp_ports(many: u16) -> std::ops::RangeInclusive<u16> {
+    free_ports(many, |port| UdpSocket::bind(("0.0.0.0", port)).is_ok())
+}
+
 pub fn free_udp_port() -> u16 {
-    let free = UdpSocket::bind("0.0.0.0:0").unwrap();
-    free.local_addr().unwrap().port()
+    *free_udp_ports(1).start()
 }
 
 impl Daemon {
