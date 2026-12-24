@@ -750,11 +750,15 @@ pub(super) const NO_GAME_PORTS: &str =
     host again.";
 
 pub(super) fn no_port_left(range: &RangeInclusive<u16>) -> String {
+    let (first, last) = (range.start(), range.end());
+    let opened = if first == last {
+        first.to_string()
+    } else {
+        format!("{first} to {last}")
+    };
     format!(
-        "Every game port that the owner has opened, {} to {}, is a server's. Deleting a removed \
-         server for good frees its port.",
-        range.start(),
-        range.end()
+        "No game port is free. The host's owner has opened {opened}. Deleting a removed server \
+         for good frees its port."
     )
 }
 
