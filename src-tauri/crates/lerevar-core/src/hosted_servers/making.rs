@@ -473,11 +473,11 @@ impl Own<'_> {
             find_tes3mp_server_exe(&tes3mp)?;
         }
         ServerCfg {
-            hostname: &new.display_name,
+            hostname: Some(&new.display_name),
             max_players: new.max_players,
-            port: self.port,
-            password: &new.password,
-            listed: false,
+            port: Some(self.port),
+            password: Some(&new.password),
+            listed: Some(false),
         }
         .write(&tes3mp)?;
         // Which has the password of the other server in it.

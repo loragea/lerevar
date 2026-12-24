@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::data::NewInstanceConfig;
+use crate::instance_data::replace_file;
 use log::info;
 
 const SERVER_DEFAULTS_CFG: &str = "tes3mp-server-default.cfg";
@@ -36,11 +37,11 @@ pub fn apply_server_defaults(
     info!("Applying server defaults in {}", tes3mp_dir.display());
     ServerCfg {
         // TES3MP leaves out the blanks around a value, so they are not written.
-        hostname: settings.server_host_name.trim(),
+        hostname: Some(settings.server_host_name.trim()),
         max_players: Some(settings.max_players),
-        port: settings.server_port,
-        password: settings.password.trim(),
-        listed: settings.master_server_enabled,
+        port: Some(settings.server_port),
+        password: Some(settings.password.trim()),
+        listed: Some(settings.master_server_enabled),
     }
     .write(tes3mp_dir)?;
 
@@ -145,15 +146,16 @@ fn without_comment(value: &str) -> &str {
     value.split('#').next().unwrap_or("").trim()
 }
 
-/// What makes one server's cfg another's than the next one's.
+/// What makes one server's cfg another's than the next one's. What is `None` stays
+/// as the cfg has it.
+#[derive(Clone, Copy, Default)]
 pub(crate) struct ServerCfg<'a> {
-    pub hostname: &'a str,
-    /// As it is with `None`.
+    pub hostname: Option<&'a str>,
     pub max_players: Option<u32>,
-    pub port: u16,
-    pub password: &'a str,
+    pub port: Option<u16>,
+    pub password: Option<&'a str>,
     /// Whether TES3MP's public list has it.
-    pub listed: bool,
+    pub listed: Option<bool>,
 }
 
 impl ServerCfg<'_> {
@@ -161,15 +163,29 @@ impl ServerCfg<'_> {
     /// is added, and one that is there twice stays once: TES3MP starts with neither.
     fn written_into(&self, contents: &str) -> String {
         let (general, master_server) = (CfgSection::General, CfgSection::MasterServer);
-        let max_players = self.max_players.map(|players| players.to_string());
-        let mut wanted = vec![
-            (general, "hostname", self.hostname.to_string()),
-            (general, "port", self.port.to_string()),
-            (general, "password", self.password.to_string()),
-            (master_server, "enabled", self.listed.to_string()),
+        let number = |number: u32| number.to_string();
+        let wanted = [
+            (general, "hostname", self.hostname.map(str::to_string)),
+            (general, "port", self.port.map(u32::from).map(number)),
+            (general, "password", self.password.map(str::to_string)),
+            (
+                master_server,
+                "enabled",
+                self.listed.map(|listed| listed.to_string()),
+            ),
+            (general, "maximumPlayers", self.max_players.map(number)),
         ];
-        wanted.extend(max_players.map(|players| (general, "maximumPlayers", players)));
+        let wanted = wanted
+            .into_iter()
+            .filter_map(|(section, name, value)| Some((section, name, value?)));
+        let wanted: Vec<_> = wanted.collect();
 
+        // Of a file from Windows each line ends in one more character.
+        let line_end = if contents.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         let mut lines: Vec<String> = Vec::new();
         let mut written: Vec<(CfgSection, &str)> = Vec::new();
         let mut section = CfgSection::None;
@@ -178,7 +194,9 @@ impl ServerCfg<'_> {
                 section = next;
             }
             let key = match setting_key(line) {
-                Some("players") if section == general => Some("maximumPlayers"),
+                Some("players") if section == general && self.max_players.is_some() => {
+                    Some("maximumPlayers")
+                }
                 key => key,
             };
             let setting = wanted
@@ -188,7 +206,7 @@ impl ServerCfg<'_> {
                 None => lines.push(line.to_string()),
                 Some((_, name, _)) if written.contains(&(section, *name)) => {}
                 Some((_, name, value)) => {
-                    lines.push(format!("{name} = {value}"));
+                    lines.push(format!("{name} = {value}{}", comment_of(name, line)));
                     written.push((section, *name));
                 }
             }
@@ -206,33 +224,49 @@ impl ServerCfg<'_> {
                 None => lines.extend([section.header().to_string(), line]),
             }
         }
-        lines.join("\n") + "\n"
+        lines.join(line_end) + line_end
     }
 
-    /// Writes these settings into the cfg in `tes3mp_dir`, and sees that they are
-    /// read from it again as they were given.
+    /// Writes these settings into the cfg in `tes3mp_dir`, if they are read from it
+    /// again as they were given. It has all of them or none, also when the host is
+    /// stopped meanwhile.
     pub fn write(&self, tes3mp_dir: &Path) -> Result<(), String> {
         let path = find_server_defaults_cfg(tes3mp_dir)?;
         let shown = path.display();
-        let read = || {
-            std::fs::read_to_string(&path).map_err(|error| format!("Cannot read {shown}: {error}"))
-        };
-        let contents = self.written_into(&read()?);
-        std::fs::write(&path, contents)
-            .map_err(|error| format!("Cannot write {shown}: {error}"))?;
-
-        let contents = read()?;
-        let settings = parse_server_general_settings(&contents)?;
-        let listed = cfg_value(&contents, CfgSection::MasterServer, "enabled");
-        let as_given = settings.port == self.port
-            && settings.password == self.password
-            && settings.hostname == self.hostname
-            && listed.map(without_comment) == Some(if self.listed { "true" } else { "false" });
-        if !as_given {
+        let contents = std::fs::read_to_string(&path)
+            .map_err(|error| format!("Cannot read {shown}: {error}"))?;
+        let contents = self.written_into(&contents);
+        if !self.is_read_from(&contents) {
             return Err(format!("{shown} does not take the settings of the server"));
         }
-        Ok(())
+        replace_file(&path, contents.as_bytes())
+            .map_err(|error| format!("Cannot write {shown}: {error}"))
     }
+
+    fn is_read_from(&self, contents: &str) -> bool {
+        let Ok(settings) = parse_server_general_settings(contents) else {
+            return false;
+        };
+        let listed = cfg_value(contents, CfgSection::MasterServer, "enabled");
+        let listed = listed.map(without_comment);
+        self.port.is_none_or(|port| settings.port == port)
+            && self.password.is_none_or(|own| settings.password == own)
+            && self.hostname.is_none_or(|own| settings.hostname == own)
+            && (self.max_players.is_none() || settings.max_players == self.max_players)
+            && self
+                .listed
+                .is_none_or(|own| listed == Some(if own { "true" } else { "false" }))
+    }
+}
+
+/// What stands behind the number in `line`, which stays. To TES3MP a `#` behind any
+/// other value is part of it.
+fn comment_of<'a>(name: &str, line: &'a str) -> &'a str {
+    let is_number = matches!(name, "port" | "maximumPlayers");
+    let Some(at) = line.find('#').filter(|_| is_number) else {
+        return "";
+    };
+    &line[line[..at].trim_end().len()..]
 }
 
 /// The value of `key` in `section`, if the cfg has one.
@@ -249,13 +283,27 @@ fn cfg_value<'a>(contents: &'a str, section: CfgSection, key: &str) -> Option<&'
     value
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Tes3mpServerSettings {
     pub hostname: String,
     /// The address the server listens on, empty when the cfg names none.
     pub local_address: String,
     pub port: u16,
     pub password: String,
+    /// `None` when the cfg has no number there.
+    pub max_players: Option<u32>,
+}
+
+/// Without the password, since this may end up in a log.
+impl std::fmt::Debug for Tes3mpServerSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tes3mpServerSettings")
+            .field("hostname", &self.hostname)
+            .field("local_address", &self.local_address)
+            .field("port", &self.port)
+            .field("max_players", &self.max_players)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,6 +341,7 @@ fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings,
     let mut local_address = String::new();
     let mut port: Option<u16> = None;
     let mut password = String::new();
+    let mut max_players = None;
 
     for line in contents.lines() {
         if let Some(next) = parse_cfg_section(line) {
@@ -318,6 +367,7 @@ fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings,
                 );
             }
             "password" => password = value.to_string(),
+            "maximumPlayers" => max_players = without_comment(value).parse().ok(),
             _ => {}
         }
     }
@@ -329,6 +379,7 @@ fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings,
             "Could not find General/port in tes3mp-server-default.cfg".to_string()
         })?,
         password,
+        max_players,
     })
 }
 
@@ -529,22 +580,22 @@ mod tests {
 
     fn cfg_of(settings: &NewInstanceConfig) -> ServerCfg<'_> {
         ServerCfg {
-            hostname: &settings.server_host_name,
+            hostname: Some(&settings.server_host_name),
             max_players: Some(settings.max_players),
-            port: settings.server_port,
-            password: &settings.password,
-            listed: settings.master_server_enabled,
+            port: Some(settings.server_port),
+            password: Some(&settings.password),
+            listed: Some(settings.master_server_enabled),
         }
     }
 
     #[test]
     fn what_a_cfg_does_not_have_is_added_and_what_it_has_twice_stays_once() {
         let settings = ServerCfg {
-            hostname: "Friday",
+            hostname: Some("Friday"),
             max_players: None,
-            port: 25566,
-            password: "#1",
-            listed: false,
+            port: Some(25566),
+            password: Some("#1"),
+            listed: Some(false),
         };
         let odd = "[General]\nport = 1\nplayers = 5\nport = 2\n[Other]\nport = 3\npassword = a\n";
         assert_eq!(
@@ -565,6 +616,34 @@ mod tests {
             cfg_value(&bare, CfgSection::MasterServer, "enabled"),
             Some("false")
         );
+    }
+
+    /// What an owner has written stays, to the ends of the lines.
+    #[test]
+    fn only_what_is_given_is_changed() {
+        let cfg = "# mine\r\n[General]\r\nhostname = A # b\r\n\r\nport = 1 # UDP\r\n\
+                   maximumPlayers = 4  # for now\r\npassword = #1\r\n[Plugins]\r\n\
+                   password = x\r\n[MasterServer]\r\nenabled = true\r\n";
+        assert_eq!(ServerCfg::default().written_into(cfg), cfg);
+        let given = ServerCfg {
+            max_players: Some(9),
+            password: Some("#2"),
+            ..ServerCfg::default()
+        };
+        let expected = cfg.replace("= 4 ", "= 9 ").replace("#1", "#2");
+        assert_eq!(given.written_into(cfg), expected);
+        let named = ServerCfg {
+            hostname: Some("B"),
+            ..ServerCfg::default()
+        };
+        assert_eq!(named.written_into(cfg), cfg.replace("A # b", "B"));
+    }
+
+    #[test]
+    fn settings_shown_in_a_log_have_no_password() {
+        let cfg = "[General]\nport = 1\npassword = s3cret\n";
+        let settings = parse_server_general_settings(cfg).unwrap();
+        assert!(!format!("{settings:?}").contains("s3cret"));
     }
 
     #[test]
