@@ -5,10 +5,13 @@
 
 use std::sync::{Arc, Mutex};
 
-use lerevar_core::admin::{AdminNewServer, StagedPackage};
+use lerevar_core::admin::{
+    AdminNewServer, AdminServerSettings, AdminServerSettingsChange, StagedPackage,
+};
 use lerevar_core::admin_client::load_order::LoadOrderEdit;
 use lerevar_core::admin_client::server::{self, EditedServer, Made, ManagedServer};
 use lerevar_core::admin_client::servers::{self, HostServer, HostServers};
+use lerevar_core::admin_client::settings;
 use lerevar_core::admin_client::{
     AdminAddress, AdminProblem, AdminUploads, ChosenArchive, FoundAddress, SavedHost, SavedHosts,
 };
@@ -134,6 +137,26 @@ pub async fn set_co_admin_download_page(
     page: String,
 ) -> Answer<Made> {
     explained_after(server::set_download_page(&hosts.client(&host_id, &server)?, &page).await)
+}
+
+#[tauri::command]
+pub async fn get_co_admin_settings(
+    hosts: State<'_, SavedHosts>,
+    host_id: String,
+    server: String,
+) -> Answer<Option<AdminServerSettings>> {
+    explained(settings::read_settings(&hosts.client(&host_id, &server)?).await)
+}
+
+/// The change may have a password in it, which goes to the host and nowhere else.
+#[tauri::command]
+pub async fn change_co_admin_settings(
+    hosts: State<'_, SavedHosts>,
+    host_id: String,
+    server: String,
+    change: AdminServerSettingsChange,
+) -> Answer<AdminServerSettings> {
+    explained(settings::change_settings(&hosts.client(&host_id, &server)?, &change).await)
 }
 
 #[tauri::command]

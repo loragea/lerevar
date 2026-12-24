@@ -85,6 +85,8 @@ export * from "./StagedPackage";
 export * from "./AdminNewServer";
 export * from "./AdminServer";
 export * from "./AdminServerState";
+export * from "./AdminServerSettings";
+export * from "./AdminServerSettingsChange";
 export * from "./HostServer";
 export * from "./HostServers";
 export * from "./JoinedServer";

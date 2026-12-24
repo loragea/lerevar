@@ -505,6 +505,8 @@ pub fn run() {
             co_admin::discard_co_admin_changes,
             co_admin::restart_co_admin_game_server,
             co_admin::set_co_admin_download_page,
+            co_admin::get_co_admin_settings,
+            co_admin::change_co_admin_settings,
             co_admin::list_co_admin_servers,
             co_admin::make_co_admin_server,
             co_admin::remove_co_admin_server,

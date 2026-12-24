@@ -142,7 +142,8 @@ token, and does the rest in the app:
 5. **Restart the game server** when the players are ready for it, since it throws everyone out. Until then it runs with the old mod list.
 
 Several co-admins can work at the same time. The page also sets the link to where
-the server's TES3MP can be downloaded. If the owner has opened ports for it, co-admins make more servers on the
+the server's TES3MP can be downloaded, and the server's name, player limit and
+password. If the owner has opened ports for it, co-admins make more servers on the
 same host there, each with its own address, mods and world, and remove them again.
 How to make a token, and how to do the same from a terminal, is in
 [docs/headless-hosting.md](docs/headless-hosting.md#co-admins).

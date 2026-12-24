@@ -698,7 +698,9 @@ and has a button that copies the address for players.
 
 On a server's page a co-admin sees whether the game server runs and with which mod
 list, uploads archives, edits the load order, applies or throws away what is staged,
-restarts the game server and sets the TES3MP download page.
+restarts the game server, sets the TES3MP download page, and [changes the name, the
+player limit and the password](#changing-the-name-the-player-limit-and-the-password).
+The page says when a restart is due for a change to count.
 
 On the list, or at the bottom of the one server's page, **New server**
 [makes another one](#making-a-server), if you have [opened ports for

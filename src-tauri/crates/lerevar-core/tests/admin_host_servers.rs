@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_admin_host::scratch;
-use lerevar_core::admin::AdminNewServer;
+use lerevar_core::admin::{AdminNewServer, AdminServerSettings, AdminServerSettingsChange};
 use lerevar_core::admin_client::servers::{
     make_server, purge_server, read_servers, remove_server, restore_server, HostServers,
 };
+use lerevar_core::admin_client::settings::{change_settings, read_settings};
 use lerevar_core::admin_client::{AdminClient, AdminProblemKind, SavedHost, SavedHosts};
 use lerevar_core::data::LerevarConfig;
 use serde_json::{json, Value};
@@ -327,7 +328,7 @@ async fn an_address_that_was_saved_before_leads_to_its_host() {
 }
 
 #[tokio::test]
-async fn an_older_host_has_one_server() {
+async fn an_older_host_has_one_server_and_no_settings() {
     let host = Stub::start(&[
         ("/lerevar/admin/status", 200, status(json!(null))),
         ("/lerevar/admin/load-order", 200, load_order()),
@@ -339,6 +340,8 @@ async fn an_older_host_has_one_server() {
     // What the page takes for a host with one server.
     assert_eq!(problem.kind, AdminProblemKind::Unsupported);
     app.hosts.read_server(&id, "").await.unwrap();
+    let settings = read_settings(&app.hosts.client(&id, "").unwrap()).await;
+    assert_eq!(settings, Ok(None), "and that is no fault");
 }
 
 #[tokio::test]
@@ -424,12 +427,18 @@ async fn no_request_about_the_servers_follows_a_redirect() {
     let router = axum::Router::new().fallback(redirect);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
+    let change = AdminServerSettingsChange {
+        password: Some("guar".to_string()),
+        ..AdminServerSettingsChange::default()
+    };
     let problems = [
         read_servers(&client).await.unwrap_err(),
         make_server(&client, &new("friday")).await.unwrap_err(),
         remove_server(&client, "friday").await.unwrap_err(),
         restore_server(&client, "friday").await.unwrap_err(),
         purge_server(&client, "friday").await.unwrap_err(),
+        read_settings(&client).await.unwrap_err(),
+        change_settings(&client, &change).await.unwrap_err(),
     ];
     for problem in problems {
         assert_eq!(problem.kind, AdminProblemKind::Redirected);
@@ -460,4 +469,30 @@ async fn a_server_may_take_an_hour_to_make() {
     // What is at hand is not waited for that long.
     let problem = read_servers(&client).await.unwrap_err();
     assert_eq!(problem.kind, AdminProblemKind::NoAnswer);
+}
+
+#[tokio::test]
+async fn a_change_of_settings_has_only_what_changes() {
+    let change = AdminServerSettingsChange {
+        max_players: Some(8),
+        ..AdminServerSettingsChange::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&change).unwrap(),
+        json!({"maxPlayers": 8})
+    );
+    let settings = json!({
+        "displayName": "Friday\u{202e}", "displayNameFixedBecause": "x".repeat(100_000),
+        "maxPlayers": 8, "hasPassword": true, "waitForRestart": true,
+    });
+    let host = Stub::start(&[("/admin/settings", 200, settings)]).await;
+    let AdminServerSettings {
+        display_name,
+        display_name_fixed_because,
+        ..
+    } = change_settings(&client(&host.address), &change)
+        .await
+        .unwrap();
+    assert_eq!(display_name, "Friday");
+    assert!(display_name_fixed_because.unwrap().chars().count() <= 601);
 }

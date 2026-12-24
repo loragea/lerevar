@@ -6,9 +6,10 @@ mod co_admin_host;
 use std::sync::{Arc, Mutex};
 
 use co_admin_host::{scratch, write, zip, CoAdminHost};
-use lerevar_core::admin::{revoke_admin, AdminNewServer};
+use lerevar_core::admin::{revoke_admin, AdminNewServer, AdminServerSettingsChange};
 use lerevar_core::admin_client::server::{edit_server, set_download_page};
 use lerevar_core::admin_client::servers::make_server;
+use lerevar_core::admin_client::settings::change_settings;
 use lerevar_core::admin_client::{
     load_order::LoadOrderEdit, AdminProblemKind, AdminUploads, SavedHosts,
 };
@@ -102,7 +103,7 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
         .await
         .unwrap();
     told += &serde_json::to_string(&staged).unwrap();
-    // This host cannot make servers, so that it fails.
+    // This host has neither of the two routes, so that both fail.
     let password = "the password of friday";
     let new = AdminNewServer {
         name: "friday".to_string(),
@@ -113,6 +114,12 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
         with_mods: true,
     };
     let refused = make_server(&client, &new).await.unwrap_err();
+    told += &serde_json::to_string(&refused.explained()).unwrap();
+    let change = AdminServerSettingsChange {
+        password: Some(password.to_string()),
+        ..AdminServerSettingsChange::default()
+    };
+    let refused = change_settings(&client, &change).await.unwrap_err();
     told += &serde_json::to_string(&refused.explained()).unwrap();
     revoke_admin(&host.data_dir, "ada").unwrap();
     let revoked = hosts.read_server(&id, "").await.unwrap_err();

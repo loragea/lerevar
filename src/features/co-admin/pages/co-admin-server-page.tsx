@@ -16,6 +16,7 @@ import {
   SavedHostPage,
 } from "@/features/co-admin/components/saved-host-page";
 import { RemoveServerButton } from "@/features/co-admin/components/server-row";
+import { SettingsSection } from "@/features/co-admin/components/settings-section";
 import { StagedChangesSection } from "@/features/co-admin/components/staged-changes-section";
 import {
   HostProblem,
@@ -25,6 +26,7 @@ import { UploadSection } from "@/features/co-admin/components/upload-section";
 import { useAbandonUploads } from "@/features/co-admin/context/upload-context";
 import { useHostServers } from "@/features/co-admin/hooks/use-host-servers";
 import { useManagedServer } from "@/features/co-admin/hooks/use-managed-server";
+import { useServerSettings } from "@/features/co-admin/hooks/use-server-settings";
 import {
   coAdminApi,
   type ServerPlace,
@@ -34,7 +36,7 @@ import { DownloadPageForm } from "@/features/instances/components/download-page-
 import { OpenDownloadPageButton } from "@/features/instances/components/download-page-link";
 import type { HostServer, ManagedServer, SavedHost } from "@/types";
 import { RefreshCw } from "lucide-react";
-import { useCallback, useRef, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useParams } from "wouter";
 import { navigate } from "wouter/use-browser-location";
 
@@ -107,10 +109,12 @@ function RunningServer({
   const place = { hostId: host.id, server: name };
   const managed = useManagedServer(place);
   const { server, problem, action, refreshing } = managed;
+  const [refreshes, setRefreshes] = useState(0);
   const { list, several } = servers;
   const listed = servers.find(name);
 
   const refresh = () => {
+    setRefreshes((count) => count + 1);
     void managed.refresh();
     void servers.refresh();
   };
@@ -135,7 +139,13 @@ function RunningServer({
         <HostProblem host={host} problem={problem} outdated={server !== null} />
       ) : null}
       {server ? (
-        <ServerPanel place={place} server={server} managed={managed} />
+        <ServerPanel
+          place={place}
+          server={server}
+          managed={managed}
+          settingsAsOf={`${refreshes}/${server.status.tes3mpServerStartedAt}`}
+          onSettings={refresh}
+        />
       ) : problem ? null : (
         <AskingTheHost />
       )}
@@ -274,16 +284,30 @@ function ServerPanel({
   place,
   server,
   managed,
+  settingsAsOf,
+  onSettings,
 }: {
   place: ServerPlace;
   server: ManagedServer;
   managed: ReturnType<typeof useManagedServer>;
+  /** Changes when the settings are to be read again. */
+  settingsAsOf: string;
+  /** They were changed. */
+  onSettings: () => void;
 }) {
   const { action, editing, run, refresh, edit } = managed;
-  const busy = action !== null;
+  const { settings, saving, save } = useServerSettings(place, settingsAsOf);
+  const busy = action !== null || saving;
   const page = server.status.tes3mpDownloadPage ?? "";
 
   const changesRef = useRef<HTMLDivElement>(null);
+
+  const restart = () =>
+    run(
+      "restart",
+      () => coAdminApi.restart(place),
+      "The game server is back. Players can connect again.",
+    );
 
   const onNews = useCallback(() => void refresh(), [refresh]);
 
@@ -313,13 +337,7 @@ function ServerPanel({
         status={server.status}
         restarting={action === "restart"}
         disabled={busy}
-        onRestart={() =>
-          run(
-            "restart",
-            () => coAdminApi.restart(place),
-            "The game server is back. Players can connect again.",
-          )
-        }
+        onRestart={restart}
       />
       <Separator className="bg-border/60" />
       <UploadSection place={place} server={server} onNews={onNews} />
@@ -386,6 +404,23 @@ function ServerPanel({
           }
         />
       </Section>
+      {settings ? (
+        <>
+          <Separator className="bg-border/60" />
+          <SettingsSection
+            settings={settings}
+            saving={saving}
+            restarting={action === "restart"}
+            disabled={busy}
+            onSave={async (change) => {
+              const saved = await save(change);
+              if (saved) onSettings();
+              return saved;
+            }}
+            onRestart={restart}
+          />
+        </>
+      ) : null}
     </>
   );
 }

@@ -85,7 +85,7 @@ function Servers({ host }: { host: SavedHost }) {
             <>
               <Section
                 title="On this host"
-                description="Open a server to change its mods. Players enter its address in Lerevar, and its password."
+                description="Open a server to change its mods and settings. Players enter its address in Lerevar, and its password."
               >
                 {rows(others)}
               </Section>

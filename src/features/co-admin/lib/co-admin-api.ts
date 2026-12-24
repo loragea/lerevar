@@ -9,6 +9,8 @@ import type {
   LoadOrderEdit,
   ManagedServer,
   SavedHost,
+  AdminServerSettings,
+  AdminServerSettingsChange,
   StagedPackage,
 } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
@@ -71,6 +73,14 @@ export const coAdminApi = {
     invoke<Made>("restart_co_admin_game_server", place),
   setDownloadPage: (place: ServerPlace, page: string) =>
     invoke<Made>("set_co_admin_download_page", { ...place, page }),
+  /** `null` from a host that is older than these settings. */
+  settings: (place: ServerPlace) =>
+    invoke<AdminServerSettings | null>("get_co_admin_settings", place),
+  changeSettings: (place: ServerPlace, change: AdminServerSettingsChange) =>
+    invoke<AdminServerSettings>("change_co_admin_settings", {
+      ...place,
+      change,
+    }),
   pickArchives: () => invoke<ChosenArchive[]>("pick_co_admin_archives"),
   upload: (
     place: ServerPlace,

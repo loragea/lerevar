@@ -13,6 +13,7 @@ pub mod problem;
 pub mod saved_hosts;
 pub mod server;
 pub mod servers;
+pub mod settings;
 pub mod upload;
 
 pub use archive::package_name_from_archive;
