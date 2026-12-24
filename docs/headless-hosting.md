@@ -112,6 +112,10 @@ below it — the daemon searches a few levels deep, so
 `tes3mp/TES3MP-0.8.1/tes3mp-server` is fine. It does not look for them inside
 `server/data/` itself: the server's scripts write there.
 
+If `home` under `[Plugins]` in the cfg names another folder than `./server`, the
+daemon goes by that, for `data/` as for `scripts/config.lua`. That folder, its
+`data/` and the whole of `tes3mp/` may each be a link to another place.
+
 Then edit `tes3mp-server-default.cfg`. This file — not the Lerevar config — is
 the source of truth for the game port, the server password, and the player cap:
 
