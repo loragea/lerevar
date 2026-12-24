@@ -1065,6 +1065,18 @@ given to the front, in that sequence, and leaves everything else in its
 existing relative order behind them. `load-order get [--pending]` and
 `load-order set <file.json>` are there for an edit none of those cover.
 
+`settings` shows the display name, the player limit and whether there is a password, and
+`settings set` [changes them](#changing-the-name-the-player-limit-and-the-password):
+
+```
+lerevar-cli admin --host $H settings
+lerevar-cli admin --host $H settings set --max-players 12 --password-file new.password
+lerevar-cli admin --host $H --server friday settings set --display-name "Friday evenings"
+```
+
+`--password-from-env` takes the new password from `LEREVAR_SERVER_PASSWORD` instead of a file.
+Afterwards the command says whether a restart is due, and how to ask for it.
+
 On a host with [several servers](#more-than-one-server), `--server friday` sends any of
 these to that server, as the address `https://mw.example.org/friday` does. The servers
 themselves are changed [at the host's address](#removing-a-server):

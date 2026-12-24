@@ -184,6 +184,14 @@ pub enum AdminAction {
         action: DownloadPageAction,
     },
 
+    /// Show a server's display name, player limit and whether it has a password.
+    ///
+    /// `set` changes them. --server says which server, on a host with more than one.
+    Settings {
+        #[command(subcommand)]
+        action: Option<SettingsAction>,
+    },
+
     /// List, make, remove, restore and delete the servers of the host.
     Server {
         #[command(subcommand)]
@@ -196,6 +204,33 @@ pub enum AdminAction {
         /// Skip the confirmation prompt.
         #[arg(long, short = 'y')]
         yes: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SettingsAction {
+    /// Change one or more of them. What is not named stays as it is.
+    ///
+    /// It is in force from the next start of the game on. Until then players need the old
+    /// password, and `lerevar-cli admin restart` starts it anew.
+    Set {
+        /// What players see the server called. The name of the first server is its
+        /// owner's to change.
+        #[arg(long, value_name = "TEXT")]
+        display_name: Option<String>,
+
+        /// How many can play at once.
+        #[arg(long, value_name = "N")]
+        max_players: Option<u32>,
+
+        /// The file with the new password in it, and nothing else.
+        #[arg(long, value_name = "PATH", conflicts_with = "password_from_env")]
+        password_file: Option<PathBuf>,
+
+        /// Take the new password from LEREVAR_SERVER_PASSWORD, which is not looked at
+        /// without this.
+        #[arg(long)]
+        password_from_env: bool,
     },
 }
 
