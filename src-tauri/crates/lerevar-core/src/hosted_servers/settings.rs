@@ -85,8 +85,7 @@ struct Hosted {
     id: String,
     tes3mp_dir: PathBuf,
     data_dir: PathBuf,
-    /// What players are asked for and told now.
-    password: String,
+    /// What players are told now that it is called.
     name: Option<String>,
 }
 
@@ -107,7 +106,6 @@ impl Hosted {
             id: host.hosting_instance_id.clone().ok_or_else(not_hosting)?,
             tes3mp_dir: instance_tes3mp_dir(root.ok_or_else(not_hosting)?),
             data_dir: host.hosting_data_dir.clone().ok_or_else(not_hosting)?,
-            password: host.hosting_sync_password.clone().unwrap_or_default(),
             name: host.hosting_name.clone(),
         })
     }
@@ -213,7 +211,20 @@ impl HostedServers {
         }
         let _held = hold_to_write_cfg(ctx);
 
-        let hostname = hosted.read_cfg(ctx)?.hostname;
+        let before = hosted.read_cfg(ctx)?;
+        let supervised = ctx.game_server.is_supervising();
+        // A start of the game would look at this itself.
+        let may_be_in_force = |password: &str| {
+            require_server_password(ctx.open_servers_allowed, password).map_err(|error| {
+                Refusal::not_now(format!(
+                    "{error} There is none in its cfg now. Set one too."
+                ))
+            })
+        };
+        if !supervised {
+            may_be_in_force(values.password.unwrap_or(&before.password))?;
+        }
+        let hostname = before.hostname;
         if let Some((change, name, display_name, _)) = &list {
             let list = &change.management.list;
             list.edit(name, |entry| {
@@ -251,9 +262,10 @@ impl HostedServers {
             ctx.set_display_name(display_name);
         }
 
-        let supervised = ctx.game_server.is_supervising();
         if !supervised {
-            let password = change.password.clone().unwrap_or(hosted.password);
+            // As the cfg has it now, whoever wrote it there.
+            let password = hosted.read_cfg(ctx)?.password;
+            may_be_in_force(&password)?;
             set_hosting_password_and_name(&ctx.sync_host, &hosted.id, password, ctx.display_name())
                 .map_err(Refusal::failed)?;
         }

@@ -867,6 +867,8 @@ needs nobody.
 **A `--sync-only` daemon** has no game to restart, so there a change is in force for syncing at
 once, and `waitForRestart` is always `false`. If you run the game server beside it yourself,
 restart that right after, or players sync with one password and are asked for another.
+What you write into the cfg yourself is in force for syncing with the next such change, or
+when the daemon starts.
 
 The settings are written to the server's `tes3mp-server-default.cfg`, and nothing else in it
 changes. The display name of a server beside the first is also written to `servers.json`. If

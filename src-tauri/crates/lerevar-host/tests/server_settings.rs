@@ -287,6 +287,36 @@ async fn without_a_game_a_change_is_in_force_at_once() {
     assert_eq!(daemon.logged("no password. In force now"), 1);
 }
 
+/// An owner has replaced a password that leaked, and a co-admin changes something else.
+#[tokio::test]
+async fn without_a_game_the_owners_new_password_is_in_force_with_the_next_change() {
+    let Host { root, ada, port } = host("leaked");
+    let daemon = Daemon::with_args(root, &["--sync-only"]);
+    daemon.ready("/friday", "friday").await;
+    let file = daemon.root.join("friday").join(CFG);
+    let path = "/friday/admin/settings";
+    std::fs::write(&file, cfg("On friday", port, "4", "herring")).unwrap();
+    let change = json!({"maxPlayers": 9});
+    let (code, said) = daemon.send(&ada, "POST", path, &change).await;
+    assert_eq!(code, 200, "{said}");
+    assert_eq!(daemon.get("/friday/manifest", "friday").await.0, 401);
+    assert_eq!(told(&daemon, "/friday", "herring").await.0, "herring");
+
+    // Without one the server would be open from now on, and nothing is changed.
+    let none = cfg("On friday", port, "9", "");
+    std::fs::write(&file, &none).unwrap();
+    let change = json!({"maxPlayers": 5});
+    let (code, said) = daemon.send(&ada, "POST", path, &change).await;
+    assert_eq!(code, 409, "{said}");
+    let said = said["error"].as_str().unwrap();
+    assert!(said.contains("needs a password"), "{said}");
+    assert_eq!(read_cfg(&daemon.root, "friday"), none);
+    assert_eq!(daemon.get("/friday/manifest", "").await.0, 401);
+    let change = json!({"maxPlayers": 5, "password": "salmon"});
+    assert_eq!(daemon.send(&ada, "POST", path, &change).await.0, 200);
+    assert_eq!(told(&daemon, "/friday", "salmon").await.0, "salmon");
+}
+
 /// What an owner writes into the cfg shows as well, and a cfg behind a link stays there.
 #[tokio::test]
 async fn an_owners_own_change_waits_for_a_restart_too() {
