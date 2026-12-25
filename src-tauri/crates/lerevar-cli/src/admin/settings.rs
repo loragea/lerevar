@@ -1,5 +1,5 @@
 //! `lerevar-cli admin settings`: the display name, the player limit and the password of
-//! one server.
+//! one server, and whether TES3MP's public list shows it.
 
 use std::io::Write;
 
@@ -25,6 +25,7 @@ pub async fn run(
             max_players,
             password_file,
             password_from_env,
+            listed,
         }) => {
             let password = match password_file {
                 Some(file) => Some(password_in(file)?),
@@ -35,11 +36,12 @@ pub async fn run(
                 display_name: display_name.clone(),
                 password,
                 max_players: *max_players,
+                listed_publicly: *listed,
             };
             if change.is_empty() {
                 return Err(
-                    "Say what to change: --display-name, --max-players, --password-file or \
-                     --password-from-env."
+                    "Say what to change: --display-name, --max-players, --password-file, \
+                     --password-from-env or --listed."
                         .to_string(),
                 );
             }

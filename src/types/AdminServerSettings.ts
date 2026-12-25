@@ -14,6 +14,11 @@ displayNameFixedBecause: string | null,
  */
 maxPlayers: number | null, hasPassword: boolean, 
 /**
+ * Whether TES3MP's public list shows it. `null` from a host that is older than this
+ * setting, which co-admins cannot change there.
+ */
+listedPublicly: boolean | null, 
+/**
  * Whether the game that runs now was started with other settings than these, which the
  * host's owner can have changed too. Always `false` on a host that runs no game.
  */

@@ -291,6 +291,11 @@ pub fn settings(settings: &AdminServerSettings, address: &str, out: Out) -> Resu
         false => "no, so anybody can join",
     };
     say!(out, "Password    {password}");
+    match settings.listed_publicly {
+        Some(true) => say!(out, "Listed      yes, in TES3MP's server browser"),
+        Some(false) => say!(out, "Listed      no"),
+        None => {}
+    }
     if settings.wait_for_restart {
         say!(
             out,

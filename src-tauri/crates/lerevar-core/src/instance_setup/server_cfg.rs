@@ -238,15 +238,11 @@ impl ServerCfg<'_> {
         let Ok(settings) = parse_server_general_settings(contents) else {
             return false;
         };
-        let listed = cfg_value(contents, CfgSection::MasterServer, "enabled");
-        let listed = listed.map(without_comment);
         self.port.is_none_or(|port| settings.port == port)
             && self.password.is_none_or(|own| settings.password == own)
             && self.hostname.is_none_or(|own| settings.hostname == own)
             && (self.max_players.is_none() || settings.max_players == self.max_players)
-            && self
-                .listed
-                .is_none_or(|own| listed == Some(if own { "true" } else { "false" }))
+            && self.listed.is_none_or(|own| settings.listed == own)
     }
 }
 
@@ -255,9 +251,13 @@ impl ServerCfg<'_> {
 pub(crate) fn is_listed_publicly(tes3mp_dir: &Path) -> bool {
     let cfg = find_server_defaults_cfg(tes3mp_dir).ok();
     let contents = cfg.and_then(|cfg| std::fs::read_to_string(cfg).ok());
-    let contents = contents.unwrap_or_default();
-    let listed = cfg_value(&contents, CfgSection::MasterServer, "enabled");
-    listed.is_some_and(|listed| without_comment(listed).eq_ignore_ascii_case("true"))
+    listed_in(&contents.unwrap_or_default())
+}
+
+/// To TES3MP every other word than this one means no, also this one with a comment behind it.
+fn listed_in(contents: &str) -> bool {
+    let listed = cfg_value(contents, CfgSection::MasterServer, "enabled");
+    listed.is_some_and(|listed| listed.eq_ignore_ascii_case("true"))
 }
 
 /// What stands behind the number in `line`, which stays. To TES3MP a `#` behind any
@@ -293,6 +293,8 @@ pub struct Tes3mpServerSettings {
     pub password: String,
     /// `None` when the cfg has no number there.
     pub max_players: Option<u32>,
+    /// Whether it reports to TES3MP's public list.
+    pub listed: bool,
 }
 
 /// Without the password, since this may end up in a log.
@@ -303,6 +305,7 @@ impl std::fmt::Debug for Tes3mpServerSettings {
             .field("local_address", &self.local_address)
             .field("port", &self.port)
             .field("max_players", &self.max_players)
+            .field("listed", &self.listed)
             .finish_non_exhaustive()
     }
 }
@@ -392,6 +395,7 @@ fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings,
         })?,
         password,
         max_players,
+        listed: listed_in(contents),
     })
 }
 
@@ -676,6 +680,20 @@ mod tests {
         let cfg = "[General]\nport = 1\npassword = s3cret\n";
         let settings = parse_server_general_settings(cfg).unwrap();
         assert!(!format!("{settings:?}").contains("s3cret"));
+    }
+
+    #[test]
+    fn a_server_is_listed_only_with_the_word_that_tes3mp_takes_for_yes() {
+        for (enabled, listed) in [
+            ("[MasterServer]\nenabled = True", true),
+            ("[MasterServer]\nenabled = true # for now", false),
+            ("[MasterServer]\nenabled = yes", false),
+            ("enabled = true", false),
+        ] {
+            let contents = format!("[General]\nport = 1\n{enabled}\n");
+            let settings = parse_server_general_settings(&contents).unwrap();
+            assert_eq!(settings.listed, listed, "{enabled}");
+        }
     }
 
     #[test]

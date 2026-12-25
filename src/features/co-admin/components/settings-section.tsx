@@ -1,9 +1,16 @@
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Notice, Section } from "@/features/co-admin/components/co-admin-ui";
 import { RestartButton } from "@/features/co-admin/components/game-server-section";
 import { PasswordInput } from "@/features/co-admin/components/password-input";
+import {
+  SERVER_BROWSER_LABEL,
+  SERVER_BROWSER_NOTE,
+  SERVER_BROWSER_REPORTS,
+} from "@/features/instances/lib/server-browser-text";
 import type { AdminServerSettings, AdminServerSettingsChange } from "@/types";
 import { Loader2, Save } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -12,7 +19,10 @@ const HELP = "font-serif text-sm text-foreground/60";
 
 const shown = (maxPlayers: number | null) => maxPlayers?.toString() ?? "";
 
-/** What the server is called, for how many players it is, and its password. */
+/**
+ * What the server is called, for how many players it is, its password, and whether
+ * strangers find it in TES3MP's server browser.
+ */
 export function SettingsSection({
   settings,
   saving,
@@ -33,10 +43,16 @@ export function SettingsSection({
   const [displayName, setDisplayName] = useState(settings.displayName);
   const [maxPlayers, setMaxPlayers] = useState(shown(settings.maxPlayers));
   const [password, setPassword] = useState("");
+  // `null` from a host that is older than this setting.
+  const [listed, setListed] = useState(settings.listedPublicly);
   useEffect(() => setDisplayName(settings.displayName), [settings.displayName]);
   useEffect(
     () => setMaxPlayers(shown(settings.maxPlayers)),
     [settings.maxPlayers],
+  );
+  useEffect(
+    () => setListed(settings.listedPublicly),
+    [settings.listedPublicly],
   );
 
   // Only what was changed here, so that nothing of another co-admin is undone.
@@ -48,6 +64,7 @@ export function SettingsSection({
     change.maxPlayers = Number(maxPlayers);
   }
   if (password) change.password = password;
+  if (listed !== settings.listedPublicly) change.listedPublicly = listed;
   const complete =
     (fixed || displayName.trim()) && (change.maxPlayers ?? 1) >= 1;
 
@@ -120,6 +137,29 @@ export function SettingsSection({
               : "The server has no password. If you set one, every player has to enter it, so tell them."}
           </p>
         </Field>
+        {listed !== null ? (
+          <div className="flex items-start gap-3 rounded-lg border border-border/50 bg-background/30 px-3 py-3">
+            <Checkbox
+              id="serverListedPublicly"
+              className="mt-1"
+              disabled={disabled}
+              checked={listed}
+              onCheckedChange={(checked) => setListed(checked === true)}
+            />
+            <div className="flex min-w-0 flex-col gap-1">
+              <Label htmlFor="serverListedPublicly" className="text-base">
+                {SERVER_BROWSER_LABEL}
+              </Label>
+              <p className={HELP}>
+                {SERVER_BROWSER_REPORTS} Strangers see it there.{" "}
+                {settings.hasPassword || password
+                  ? "They need the password to join."
+                  : "Without a password, anyone who finds it can join."}
+              </p>
+              <p className={HELP}>{SERVER_BROWSER_NOTE}</p>
+            </div>
+          </div>
+        ) : null}
         <Button
           type="submit"
           variant="outline"
