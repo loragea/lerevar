@@ -384,19 +384,21 @@ async fn scripts_that_fail_in_the_trial_change_nothing() {
     let game = pid(&server);
     server.copies.publish("good", 1, ":");
     // It finds the files that scripts have, may do with them what it wants, and is gone.
-    server.copies.publish(
-        "bad",
-        1,
-        "cat server/data/custom/own.txt && echo gone > server/data/custom/own.txt\n\
+    let host = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    host.set_nonblocking(true).unwrap();
+    let port = host.local_addr().unwrap().port().to_string();
+    let bad = "cat server/data/custom/own.txt && echo gone > server/data/custom/own.txt\n\
          mkdir -p server/data/cell/deep && chmod 0 server/data/cell/deep\n\
          grep -q swordfish tes3mp-server-default.cfg && echo '[Lerevar] script a failed: knows'\n\
-         [ \"$(ls /sys/class/net 2>/dev/null)\" ] && echo '[Lerevar] script a failed: net'\n\
-         echo '[Lerevar] script bad failed: it is broken'; exit 134",
-    );
+         command -v bash || echo '[Lerevar] script a failed: no bash'\n\
+         bash -c 'echo hello > /dev/udp/127.0.0.1/PORT'\n\
+         echo '[Lerevar] script bad failed: it is broken'; exit 134";
+    server.copies.publish("bad", 1, &bad.replace("PORT", &port));
     let (status, refused) = server.choose(0, &[("good", 1), ("bad", 1)]).await;
     assert_eq!(status, 409, "{refused}");
     let error = refused["error"].as_str().unwrap();
     assert!(error.contains("bad failed: it is broken"), "{error}");
+    assert!(host.recv(&mut [0; 9]).is_err(), "it has a network");
     assert_eq!(server.show().await["set"], 0);
     assert!(server.is_tidy());
     let own = std::fs::read(server.world().join("custom/own.txt")).unwrap();
