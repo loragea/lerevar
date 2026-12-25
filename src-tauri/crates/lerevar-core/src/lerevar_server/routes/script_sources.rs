@@ -1,0 +1,150 @@
+//! `/admin/script-sources…`: the repositories of server scripts that the owner of this host
+//! has approved ([`crate::server_scripts::sources`]).
+//!
+//! Only at the host's own address, as every server chooses from the same ones. Co-admins
+//! read them here and have the host look for news. No route approves one.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::middleware;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+
+use super::admin::{authenticate, blocking, error_response, require_capability};
+use crate::admin::{AdminScriptSourceFetch, AdminScriptSources, Capability};
+use crate::lerevar_server::state::ServerContext;
+use crate::server_scripts::sources::ScriptSources;
+use crate::server_scripts::SourceProblem;
+
+pub fn router(first: Arc<ServerContext>) -> Router {
+    let needs = |capability| middleware::from_fn_with_state(capability, require_capability);
+    let looking = Router::new()
+        .route("/admin/script-sources", get(list))
+        .route("/admin/script-sources/versions", get(versions))
+        .route("/admin/script-sources/changes", get(changes))
+        .route_layer(needs(Capability::Status));
+    let asking = Router::new()
+        .route("/admin/script-sources/fetch", post(fetch))
+        .route_layer(needs(Capability::Scripts));
+    looking
+        .merge(asking)
+        .layer(middleware::from_fn_with_state(first.clone(), authenticate))
+        .with_state(first)
+}
+
+/// Asks the host's copies on a blocking thread, as `git` reads them.
+async fn answer<T: Serialize + Send + 'static>(
+    ctx: Arc<ServerContext>,
+    status: StatusCode,
+    question: impl FnOnce(&Arc<ScriptSources>) -> Result<T, SourceProblem> + Send + 'static,
+) -> Response {
+    let Some(sources) = ctx.script_sources.clone() else {
+        return error_response(
+            StatusCode::NOT_FOUND,
+            "This host takes no server scripts. Only lerevar-host does.",
+        );
+    };
+    match blocking(move || Ok(question(&sources))).await {
+        Ok(Ok(answer)) => (status, Json(answer)).into_response(),
+        Ok(Err(problem)) => {
+            let status = match problem {
+                SourceProblem::NotApproved(_) | SourceProblem::NoSuchVersion(_) => {
+                    StatusCode::NOT_FOUND
+                }
+                SourceProblem::Refused(_) => StatusCode::CONFLICT,
+                SourceProblem::Failed(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            error_response(status, problem.to_string())
+        }
+        Err(error) => error.into_response(),
+    }
+}
+
+/// Which file is broken is for the log, and for the owner.
+fn list_of(sources: &ScriptSources) -> Result<AdminScriptSources, SourceProblem> {
+    sources.list().map_err(|why| {
+        log::error!("{why}");
+        SourceProblem::Failed(
+            "This host cannot read its list of approved script sources. Its log says why."
+                .to_string(),
+        )
+    })
+}
+
+async fn list(State(ctx): State<Arc<ServerContext>>) -> Response {
+    if ctx.script_sources.is_none() {
+        // As a host whose owner has approved none.
+        let sources = Vec::new();
+        return Json(AdminScriptSources { sources }).into_response();
+    }
+    answer(ctx, StatusCode::OK, |sources| list_of(sources)).await
+}
+
+#[derive(Deserialize)]
+struct OfWhat {
+    source: String,
+    path: String,
+}
+
+async fn versions(
+    State(ctx): State<Arc<ServerContext>>,
+    of: Result<Query<OfWhat>, QueryRejection>,
+) -> Response {
+    let Ok(Query(of)) = of else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Ask for versions with \"source\", an address, and \"path\", which may be empty.",
+        );
+    };
+    answer(ctx, StatusCode::OK, move |sources| {
+        sources.versions(&of.source, &of.path)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct BetweenWhat {
+    source: String,
+    path: String,
+    from: String,
+    to: String,
+}
+
+async fn changes(
+    State(ctx): State<Arc<ServerContext>>,
+    between: Result<Query<BetweenWhat>, QueryRejection>,
+) -> Response {
+    let Ok(Query(of)) = between else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Ask for changes with \"source\", an address, \"path\", which may be empty, and \
+             \"from\" and \"to\", two versions.",
+        );
+    };
+    answer(ctx, StatusCode::OK, move |sources| {
+        sources.changes(&of.source, &of.path, &of.from, &of.to)
+    })
+    .await
+}
+
+/// `POST /admin/script-sources/fetch`. The host fetches in its own time, and the list says
+/// when it is done.
+async fn fetch(State(ctx): State<Arc<ServerContext>>, body: Bytes) -> Response {
+    let Ok(fetch) = serde_json::from_slice::<AdminScriptSourceFetch>(&body) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Say what to look at in JSON with \"source\", an address, or null for all of them.",
+        );
+    };
+    answer(ctx, StatusCode::ACCEPTED, move |sources| {
+        sources.look_for_news(fetch.source.as_deref())?;
+        list_of(sources)
+    })
+    .await
+}

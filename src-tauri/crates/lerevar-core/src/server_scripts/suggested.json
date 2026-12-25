@@ -1,0 +1,182 @@
+[
+  {
+    "name": "periodicCellResets",
+    "source": "https://github.com/Learwolf/TES3MP-0.8-Scripts",
+    "path": "tes3mp-server 0.8.0/server/scripts/custom/periodicCellResets.lua",
+    "place": "periodicCellResets.lua",
+    "module": "custom.periodicCellResets",
+    "about": "Looted places fill up again after some hours: cells that nobody is in are reset. What players left lying there is gone then, unless the cell is on the script's list of exceptions.",
+    "tried": "db408eaf90e30f062d28e632149c4898f71cd733"
+  },
+  {
+    "name": "customMerchantRestock",
+    "source": "https://github.com/Learwolf/TES3MP-0.8-Scripts",
+    "path": "tes3mp-server 0.8.0/server/scripts/custom/customMerchantRestock.lua",
+    "place": "customMerchantRestock.lua",
+    "module": "custom.customMerchantRestock",
+    "about": "The merchants on its list have all of their gold again each time somebody barters with them. The list has Creeper and the mudcrab.",
+    "tried": "634030caf3a17d80e0119c54ee86562bb3bd299f"
+  },
+  {
+    "name": "kanaRevive",
+    "source": "https://github.com/Atkana/tes3mp-scripts",
+    "path": "0.8/kanaRevive/kanaRevive.lua",
+    "place": "kanaRevive.lua",
+    "module": "custom.kanaRevive",
+    "global": "kanaRevive",
+    "about": "A player who falls lies on the ground for a while before dying, and others can revive them by activating them.",
+    "tried": "1215325195c9cdef3498294efda9d9d43d5a6991"
+  },
+  {
+    "name": "kanaBank",
+    "source": "https://github.com/Atkana/tes3mp-scripts",
+    "path": "0.8/kanaBank/kanaBank.lua",
+    "place": "kanaBank.lua",
+    "module": "custom.kanaBank",
+    "global": "kanaBank",
+    "config": {
+      "allowOnContainerForUnloadedCells": true
+    },
+    "about": "A bank for each player, opened with /bank. It lets players use containers in cells that are not loaded.",
+    "tried": "1215325195c9cdef3498294efda9d9d43d5a6991"
+  },
+  {
+    "name": "kanaHousing",
+    "source": "https://github.com/Atkana/tes3mp-scripts",
+    "path": "0.7/kanaHousing/kanaHousing.lua",
+    "place": "kanaHousing.lua",
+    "module": "custom.kanaHousing",
+    "global": "kanaHousing",
+    "needs": [
+      "kanaFurniture"
+    ],
+    "about": "Players buy houses and live in them. An admin of the game says first which cells are houses and what they cost.",
+    "tried": "1a8920d2cec3416ad31eef5dd247cf9f23d22e90"
+  },
+  {
+    "name": "kanaFurniture",
+    "source": "https://github.com/Atkana/tes3mp-scripts",
+    "path": "0.7/kanaFurniture/kanaFurniture.lua",
+    "place": "kanaFurniture.lua",
+    "module": "custom.kanaFurniture",
+    "global": "kanaFurniture",
+    "needs": [
+      "decorateHelp"
+    ],
+    "about": "Players buy furniture and put it where they like.",
+    "tried": "45ff752b3cbbcdb935070d98ce7540f8dfa32424"
+  },
+  {
+    "name": "decorateHelp",
+    "source": "https://github.com/Atkana/tes3mp-scripts",
+    "path": "0.7/decorateHelp.lua",
+    "place": "decorateHelp.lua",
+    "module": "custom.decorateHelp",
+    "global": "decorateHelp",
+    "about": "Players move, turn and scale the things that they have put down.",
+    "tried": "0bc913de2a3d7caaafe7b9cc327382fb0ef0c477"
+  },
+  {
+    "name": "VisualHarvesting",
+    "source": "https://github.com/tes3mp-scripts/VisualHarvesting",
+    "path": "",
+    "place": "VisualHarvesting/",
+    "module": "custom.VisualHarvesting.main",
+    "needs": [
+      "DataManager"
+    ],
+    "about": "Plants vanish when they are picked and grow again later. Picking puts the ingredients straight into the bag.",
+    "tried": "0589a850e77089e0dbd8c62e1735769adeb09afd"
+  },
+  {
+    "name": "DataManager",
+    "source": "https://github.com/tes3mp-scripts/DataManager",
+    "path": "",
+    "place": "DataManager/",
+    "module": "custom.DataManager.main",
+    "global": "DataManager",
+    "about": "Does nothing by itself. Other scripts keep their settings and data with it.",
+    "tried": "f12dd59b27f0ca1a6c9ca78dba22db3a305d499e"
+  },
+  {
+    "name": "BetterVanillaLeveling",
+    "source": "https://github.com/tes3mp-scripts/BetterVanillaLeveling",
+    "path": "",
+    "place": "BetterVanillaLeveling/",
+    "module": "custom.BetterVanillaLeveling.main",
+    "needs": [
+      "DataManager"
+    ],
+    "about": "Every level gives the same attribute bonus, so that nobody has to count skill increases. It also has a highest level and another rule for health.",
+    "tried": "1d6790c8082162c3c14bae388e88ae5213550552"
+  },
+  {
+    "name": "tes3mp-mmar",
+    "source": "https://github.com/hristoast/tes3mp-mmar",
+    "path": "",
+    "place": "tes3mp-mmar/",
+    "module": "custom.tes3mp-mmar.main",
+    "needs": [
+      "DataManager"
+    ],
+    "about": "More than one place for Mark and Recall, each with a name, set and reached with chat commands. The spells are still needed.",
+    "tried": "f48090e49b52f19b46552cba89643eba7524ee96"
+  },
+  {
+    "name": "noteWriting",
+    "source": "https://github.com/Boyos999/Boyos-Tes3mp-Scripts",
+    "path": "Note Writing/noteWriting.lua",
+    "place": "noteWriting.lua",
+    "module": "custom.noteWriting",
+    "global": "noteWriting",
+    "needs": [
+      "playerPacketHelper"
+    ],
+    "about": "Players write notes on paper that they carry: /write and the text.",
+    "tried": "c1d262d58a210b314cc3a3faa8bb866bf4d1830a"
+  },
+  {
+    "name": "playerPacketHelper",
+    "source": "https://github.com/Boyos999/Boyos-Tes3mp-Scripts",
+    "path": "Player Packet Helper/playerPacketHelper.lua",
+    "place": "playerPacketHelper.lua",
+    "module": "custom.playerPacketHelper",
+    "global": "playerPacketHelper",
+    "about": "Does nothing by itself. Other scripts give and take items with it.",
+    "tried": "6c0ddc1144febb9b89f640539a0655b0ee1d9a6c"
+  },
+  {
+    "name": "altStart",
+    "source": "https://github.com/Boyos999/Boyos-Tes3mp-Scripts",
+    "path": "Alternate Start",
+    "place": "altStart/",
+    "module": "custom.altStart.altStart",
+    "global": "altStart",
+    "data": [
+      "Alternate Start/altStartLocations.json"
+    ],
+    "config": {
+      "useInstancedSpawn": false
+    },
+    "about": "New characters choose from a list where they begin. For this it turns off the starting place that each new player has for themselves.",
+    "tried": "0fe0e4718325d3e7ac1fd65b4482c38653776d67"
+  },
+  {
+    "name": "companionShare",
+    "source": "https://github.com/Nkfree/-TES3MP-Cooperative",
+    "path": "0.8.1/companionShare",
+    "place": "companionShare/",
+    "module": "custom.companionShare.main",
+    "about": "What companions carry is the same for all players, also when two of them look at it at the same time.",
+    "tried": "435068a8ecc588649815b3a74eeede8daeb2be06"
+  },
+  {
+    "name": "inspectPlayerEquipment",
+    "source": "https://github.com/Nkfree/-TES3MP-Cooperative",
+    "path": "0.8.1/inspectPlayerEquipment",
+    "place": "inspectPlayerEquipment/",
+    "module": "custom.inspectPlayerEquipment.main",
+    "about": "Look at what another player wears, with /gear and the player's name or number.",
+    "tried": "7720ede50eccb693974d44a7048801b2ce50b6a7"
+  }
+]

@@ -21,6 +21,15 @@ pub(super) fn around(
     Err(WHY.to_string())
 }
 
+pub(super) fn around_a_tool(
+    _: &Path,
+    _: bool,
+    _: &Path,
+    _: &super::Tool,
+) -> Result<Command, String> {
+    Err(WHY.to_string())
+}
+
 pub(super) fn dead_links(_: &FenceSettings, _: &Path) -> Result<Vec<PathBuf>, String> {
     Err(WHY.to_string())
 }

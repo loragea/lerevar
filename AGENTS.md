@@ -32,7 +32,10 @@ Tauri 2 application, three parts:
     end by itself before it is killed, and `fence/` is what a headless Linux host starts it
     in: `view.rs` says what it sees, `filter.rs` which system calls it may make, and
     `Fence::why_not` is the one place that knows whether there is a fence), the loop
-    that starts a headless host's dead game server again (`game_server.rs`), config (`config/`), the client-pulled
+    that starts a headless host's dead game server again (`game_server.rs`), the approved
+    sources of server scripts (`server_scripts/sources/`: `list.rs` is what the owner has
+    approved, `copy.rs` fetches a repository and takes it in, `read.rs` is all that comes out
+    of one, and `git.rs` the only code that runs `git`, in a fence of its own), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
     build comes from — a release of any GitHub repository over the releases
     API (`github_getters.rs`; official `tes3mp/tes3mp` by default), a
