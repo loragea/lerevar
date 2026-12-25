@@ -5,7 +5,7 @@
     "path": "tes3mp-server 0.8.0/server/scripts/custom/periodicCellResets.lua",
     "place": "periodicCellResets.lua",
     "module": "custom.periodicCellResets",
-    "about": "Looted places fill up again after some hours: cells that nobody is in are reset. What players left lying there is gone then, unless the cell is on the script's list of exceptions.",
+    "about": "Looted places fill up again after some hours: cells that nobody is in are reset. What players left lying there is gone then, in a bought house too. Its setting resetExteriorCellsOnly keeps all rooms as they are.",
     "tried": "db408eaf90e30f062d28e632149c4898f71cd733"
   },
   {
@@ -47,7 +47,7 @@
     "place": "kanaHousing.lua",
     "module": "custom.kanaHousing",
     "global": "kanaHousing",
-    "about": "Players buy houses and live in them. An admin of the game says first which cells are houses and what they cost.",
+    "about": "Players buy houses and live in them. An admin of the game says first which cells are houses and what they cost. Beside periodicCellResets, set its resetExteriorCellsOnly to true, or what is in the houses vanishes.",
     "tried": "1a8920d2cec3416ad31eef5dd247cf9f23d22e90"
   },
   {
@@ -59,7 +59,7 @@
     "needs": [
       "DataManager"
     ],
-    "about": "Plants vanish when they are picked and grow again later. Picking puts the ingredients straight into the bag.",
+    "about": "Plants vanish when they are picked, and grow again after 30 days of the game in which nobody came by. Picking puts the ingredients straight into the bag.",
     "tried": "0589a850e77089e0dbd8c62e1735769adeb09afd"
   },
   {
@@ -81,7 +81,7 @@
     "needs": [
       "DataManager"
     ],
-    "about": "Every level gives the same attribute bonus, so that nobody has to count skill increases. It also has a highest level and another rule for health.",
+    "about": "Every level gives the same attribute bonus, so that nobody has to count skill increases. It also has another rule for health.",
     "tried": "1d6790c8082162c3c14bae388e88ae5213550552"
   },
   {
