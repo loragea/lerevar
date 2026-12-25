@@ -110,6 +110,7 @@ pub fn build_manifest(
                 files,
                 total_size_bytes,
                 excluded_official,
+                excluded_spellings,
             } = hash_package_directory(&package_dir, shared_progress.clone())?;
             for path in &excluded_official {
                 log::warn!(
@@ -117,6 +118,14 @@ pub fn build_manifest(
                      remove it from the package.",
                     item.entry.name,
                     official_game_file_message(path)
+                );
+            }
+
+            for path in &excluded_spellings {
+                log::warn!(
+                    "Package \"{}\" has {path} twice, in other upper and lower case. This \
+                     one is left out of the manifest: Windows and the game know only one.",
+                    item.entry.name
                 );
             }
 

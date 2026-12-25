@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
@@ -21,7 +21,9 @@ use crate::AppState;
 
 use super::apply::apply_manifest_to_load_order;
 use super::coordinator::SyncCoordinator;
-use super::download::{download_manifest_files, persist_manifest, DownloadOutcome};
+use super::download::{
+    download_manifest_files, persist_manifest, unless_cancelled, DownloadOutcome, CANCELLED,
+};
 use super::fetch::{fetch_full_manifest, fetch_manifest_summary};
 use super::game_files::{check_instance_game_files, instance_game_folder, GameFilesProblemEvent};
 use super::metadata::{apply_manifest_metadata, write_synced_client_connection};
@@ -103,13 +105,44 @@ pub async fn sync_if_needed(
     )
     .await;
 
-    if cancel.load(Ordering::Relaxed) {
-        coordinator.finish(&instance_id);
-        return result;
-    }
+    coordinator.finish(&cancel);
+    result.map_err(|stop| match stop {
+        Stop::Told(error) => error,
+        Stop::For(error) => {
+            let (phase, message) = match error.as_str() {
+                CANCELLED => (SyncPhase::Cancelled, SYNC_PAUSED),
+                error => (SyncPhase::Failed, error),
+            };
+            emit_sync_progress(&*sink, &instance.id, phase, message, 0, 0, 0, 0, None);
+            error
+        }
+    })
+}
 
-    coordinator.finish(&instance_id);
-    result
+const SYNC_PAUSED: &str = "Sync paused — run Sync again to resume";
+
+/// Why a sync ended early. Every sync ends with an event, or the app shows it as running.
+enum Stop {
+    For(String),
+    /// The event is out already.
+    Told(String),
+}
+
+impl From<String> for Stop {
+    fn from(error: String) -> Self {
+        Stop::For(error)
+    }
+}
+
+/// Lets `work` read many or large files, and stops waiting for it when the sync is
+/// cancelled. It then goes on by itself, so it must be work that harms no later sync.
+async fn reading_unless_cancelled<T: Send + 'static>(
+    cancel: &AtomicBool,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    unless_cancelled(cancel, tokio::task::spawn_blocking(work))
+        .await?
+        .map_err(|e| format!("Reading the files failed: {e}"))
 }
 
 async fn sync_if_needed_inner(
@@ -120,14 +153,14 @@ async fn sync_if_needed_inner(
     port: u16,
     sync_password: Option<&str>,
     data_dir: &Path,
-    cancel: Arc<std::sync::atomic::AtomicBool>,
+    cancel: Arc<AtomicBool>,
     force: bool,
     trusted: &TrustedRuntimeRepos,
     game_folder: Option<&Path>,
     other_servers: &[PathBuf],
-) -> Result<SyncOutcome, String> {
+) -> Result<SyncOutcome, Stop> {
     if cancel.load(Ordering::Relaxed) {
-        return Err("Sync cancelled".to_string());
+        return Err(CANCELLED.to_string().into());
     }
 
     emit_sync_progress(
@@ -144,14 +177,22 @@ async fn sync_if_needed_inner(
 
     // The version lock, before anything is downloaded: the summary is where
     // the host states which TES3MP build it runs and wants its players on.
-    let mismatch = check_instance_runtime(&*sink, instance, trusted).await;
+    let check = check_instance_runtime(&*sink, instance, trusted);
+    let mismatch = unless_cancelled(&cancel, check).await?;
 
-    let remote = fetch_full_manifest(host, port, sync_password).await?;
+    let fetch = fetch_full_manifest(host, port, sync_password);
+    let remote = unless_cancelled(&cancel, fetch).await??;
     refuse_lerevars_own_folders(&remote, data_dir)?;
 
     // At every sync, even one with nothing to download: the host's list and
     // the player's own files may both have changed since the last.
-    if let Some(problem) = check_instance_game_files(&remote, game_folder, data_dir)? {
+    let (manifest, folder, dir) = (
+        remote.clone(),
+        game_folder.map(Path::to_path_buf),
+        data_dir.to_path_buf(),
+    );
+    let check = move || check_instance_game_files(&manifest, folder.as_deref(), &dir);
+    if let Some(problem) = reading_unless_cancelled(&cancel, check).await?? {
         log::warn!("{}", problem.message);
         emit_event(
             &*sink,
@@ -358,18 +399,18 @@ async fn sync_if_needed_inner(
                     current_file: None,
                 },
             );
-            return Err("Sync cancelled".to_string());
+            return Err(Stop::Told(CANCELLED.to_string()));
         }
     };
 
     if cancel.load(Ordering::Relaxed) {
-        return Err("Sync cancelled".to_string());
+        return Err(CANCELLED.to_string().into());
     }
 
     crate::instance_data::prune_local_against_manifest(data_dir, &remote)?;
 
     if cancel.load(Ordering::Relaxed) {
-        return Err("Sync cancelled".to_string());
+        return Err(CANCELLED.to_string().into());
     }
 
     let post_download_state = load_sync_state(data_dir, &remote)?;
@@ -390,7 +431,9 @@ async fn sync_if_needed_inner(
             0,
             None,
         );
-        validate_manifest_against_disk(data_dir, &remote)
+        let (manifest, dir) = (remote.clone(), data_dir.to_path_buf());
+        let validate = move || validate_manifest_against_disk(&dir, &manifest);
+        reading_unless_cancelled(&cancel, validate).await?
     };
 
     if !validation.valid {

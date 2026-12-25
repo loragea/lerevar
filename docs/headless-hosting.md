@@ -184,10 +184,12 @@ instance up first ([below](#set-up-an-instance-without-the-gui)) and then
 
 `lerevar-host --version` should answer straight away.
 
-`apt` installs two packages along that this one recommends. The daemon runs without them, but
+`apt` installs three packages along that this one recommends. The daemon runs without them, but
 
 - without `bubblewrap` a game server can reach whatever the daemon can:
   [The fence round the game server](#the-fence-round-the-game-server);
+- without `git` or without `bubblewrap` co-admins can choose no
+  [server scripts](#which-server-scripts-co-admins-may-choose);
 - without `libluajit-5.1-2` official TES3MP does not start. `apt` finds it only after an
   `apt update`, and says nothing when it does not. `--check` names every library that is missing.
 
@@ -230,8 +232,9 @@ user, `/etc/lerevar/`, and the systemd unit are yours to create — see
 [Run it under systemd](#run-it-under-systemd). The example unit's `ExecStart`
 points at `/usr/local/bin`, which is where the commands above put the binary;
 the packages rewrite it to `/usr/bin`. Install `bubblewrap` too, for
-[the fence](#the-fence-round-the-game-server), and LuaJIT, which official TES3MP needs:
-`libluajit-5.1-2` on Debian and Ubuntu, `luajit` on Fedora and Arch.
+[the fence](#the-fence-round-the-game-server), `git`, for
+[server scripts](#which-server-scripts-co-admins-may-choose), and LuaJIT, which official
+TES3MP needs: `libluajit-5.1-2` on Debian and Ubuntu, `luajit` on Fedora and Arch.
 
 ## Set up an instance without the GUI
 
@@ -594,7 +597,8 @@ lerevar-host [--config <path>] [--instance <id-or-name>] [--port <n>]
 
 With no subcommand it runs as the daemon, as below. `lerevar-host admin …`
 manages co-admin tokens and exits without binding anything — see
-[Co-admins](#co-admins).
+[Co-admins](#co-admins). So does `lerevar-host scripts …`, which says
+[which server scripts co-admins may choose](#which-server-scripts-co-admins-may-choose).
 
 | Flag | Effect |
 | --- | --- |
@@ -889,6 +893,9 @@ On a host with several servers, `https://mw.example.org/friday` is the address t
 `friday` at, in the app, with `lerevar-cli admin --host` and in every request below. An
 `admins.json` in another server's folder is not read.
 
+Co-admins can also choose server scripts, once you have said where from:
+[Which server scripts co-admins may choose](#which-server-scripts-co-admins-may-choose).
+
 ### In the desktop app
 
 This is all a co-admin needs, on Windows and on Linux. Give them the token over a
@@ -921,6 +928,18 @@ restarts the game server, sets the TES3MP download page, and [changes the name, 
 player limit, the password and whether TES3MP's server browser shows the
 server](#changing-the-settings-of-a-server).
 The page says when a restart is due for a change to count.
+
+Under **Scripts** on the same page they choose what else the server has: scripts for
+TES3MP from the places that you allow. As long as you allow none, the page shows them the
+line to send to you, `lerevar-host scripts approve --suggested`, and it writes one for the
+address of any other collection that they ask you for. They add scripts, take them out,
+choose another version after reading what its author wrote about it, and change settings.
+All of this is collected on their page, and other co-admins do not see it. **Try and use
+these scripts** sends it, the host tries the scripts apart from the server that people play
+on, and what works counts from the next restart. If somebody else has changed the scripts
+meanwhile, the page shows what they did, and keeps the co-admin's own changes to send again.
+When a script stops the game, the page says so on top, with the error and two ways out: to
+turn that script off, or to go back to the scripts from before.
 
 On the list, or at the bottom of the one server's page, **New server**
 [makes another one](#making-a-server), if you have [opened ports for
@@ -1157,6 +1176,120 @@ log, which says who changed the one of which server. TES3MP's own log file in th
 `profile/` is another matter: TES3MP writes there what a refused player gave as the password,
 which after a change is often the old one. The new one travels in the request, so use [HTTPS](#https).
 
+### Changing the server scripts
+
+At a server's own address, as for the settings. Co-admins choose from the repositories that
+the owner of the host has approved:
+
+```
+curl -H "$A" "$H/friday/admin/scripts"                           # shows them
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data @scripts.json "$H/friday/admin/scripts"              # changes them
+```
+
+`scripts.json` names all the scripts that the server is to have, each with its version, and in
+`set` the number that the first answer gave:
+
+```json
+{
+  "set": 4,
+  "scripts": [
+    {
+      "name": "welcome",
+      "source": "https://github.com/…",
+      "commit": "0123456789abcdef0123456789abcdef01234567"
+    }
+  ]
+}
+```
+
+A script that is not on Lerevar's own list needs a `recipe` as well, which says how it is loaded.
+[`found`](#the-sources-over-http) has it. What a script needs is added, and goes again with the
+last that needs it.
+
+**A choice is tried before it counts.** The host starts the server once more beside the real
+one, with the new scripts: in the [fence](#the-fence-round-the-game-server) and without any
+network, with an empty world, another password and copies of the files in `server/data/custom`.
+It has 20 seconds to start and then has to stay up for three. There is a second such start if
+scripts keep settings in files of their own: the first shows what each version sets by itself. The
+game goes on meanwhile. If the server does not come up, the answer is `409` with the script and its
+error, and nothing is changed. What a script does later, as when a player joins, no trial can tell.
+
+Your own `customScripts.lua` runs in the trial too. Without a network, and with the folders that
+you have opened with `write` only readable, it may fail there. That keeps nobody from choosing
+scripts as long as it fails in the same way with the scripts from before, which one more start
+shows. If it ends the server or never comes to an end, the answer says that the cause is this file
+and none of the chosen scripts.
+
+**The scripts count from the next start of the game,** also one after a crash. A change restarts
+nothing. `waitForRestart` is `true` while a game runs that was started with another choice.
+
+**Going back.** The last ten choices are kept, and `earlier` lists them. This makes the one
+with the number `to` count again, as a new choice and without a trial:
+
+```
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data '{"set": 5, "to": 4}' "$H/friday/admin/scripts/back"
+```
+
+A choice with a script that stopped the game has `stoppedTheGame` in that list. One with a script
+from a source that you have withdrawn cannot be taken, and `cannotGoBackBecause` says so, unless
+the server has that script now at the same version.
+
+The settings go back with the scripts. The world does not, and neither does anything else that
+scripts keep in `server/data/custom`.
+
+**A script's settings.** This lists what can be set in one script, each with a `key`, its `value`
+and the version's own as `default`:
+
+```
+curl -H "$A" "$H/friday/admin/scripts/welcome/settings"
+```
+
+To change some, add them to the script in `scripts.json`, by their keys. A value keeps its type,
+and `null` takes the version's own again. What is not named stays:
+
+```json
+"settings": {"config.price": 20, "config.greeting": null}
+```
+
+There are two kinds. Most scripts have constants at the top of their Lua. Lerevar offers those
+that are one number, one text, `true` or `false`, and that have a comment or lie in a table
+that is called a configuration. It leaves out the numbers of menus. Other scripts have a file
+`server/data/custom/__config_….json`, made by the script DataManager. There a key is the way to the
+value, as `/progression/threshold`, and a list is changed as a whole. For the rest, the settings
+are only in the script's code.
+
+Settings stay when a script gets another version. The file becomes that version's own with what
+differs in yours, whether a co-admin, you or the game set it. What the new version has no
+place for is listed as `dropped`. Lerevar writes the file once, at the first start with a choice.
+After that you may change it by hand as before, while the server is down.
+
+**If a script stops the game later,** `problem` names it with its error, until another choice
+counts or somebody has seen it:
+
+```
+curl -X POST -H "$A" "$H/friday/admin/scripts/dismiss"
+```
+
+**A copy of the world** is made at the first start with other scripts, and `worldCopies` says
+from when there is one. With a large world that start takes longer. Only you can
+[put a copy back](#day-2-operations).
+
+**Where they are:** in `data/.lerevar/scripts/` of the server, each choice in a folder of
+`sets/`. Do not change anything there. The game sees the scripts as `/lerevar/scripts`, which
+it cannot write. `server/scripts/customScripts.lua` and `server/scripts/custom` stay yours and
+are loaded first. A co-admin's script is refused if you have one of its name there. Data files
+that come with a script are put into `server/data/custom` once, and stay when the script goes.
+
+**A server with such scripts starts only in the fence.** Where there is none, a server that has
+some stays down until the fence works or a co-admin has taken all of them out.
+
+Besides the `409` of a trial there is one for scripts that cannot be together and for a host that
+takes none. It answers `412` when somebody else has changed the scripts since, `404` for a version
+or a choice that is not there and for a source that you do not allow, `400` for a choice that it
+cannot read, and `507` when the disk has no room. The log says who chose which scripts.
+
 ### Making a server
 
 A co-admin can make a server on a host whose owner has [opened ports for
@@ -1194,6 +1327,8 @@ with the name behind it, `https://mw.example.org/friday`.
   one puts there could lead to any file of the host. A script that needs a file of its own in
   there does not find it in the new server, and the owner has to put it there. A script that
   writes to a full path writes there for both.
+- The [server scripts](#changing-the-server-scripts) that co-admins have chosen for the other
+  server.
 - With `withMods`, a copy of the other server's mods, its load order and its settings.
   Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
   their path in the load order (`baseGameData`) and never copied.
@@ -1373,12 +1508,57 @@ is read from the file, or from `LEREVAR_SERVER_PASSWORD`, and is never an argume
 of a machine can read those. `remove` and `purge` say what will happen and ask first; `--yes`
 skips that.
 
-Nothing is live until `apply`, and a running TES3MP server keeps the old
+`scripts` is about the server scripts, small programs that change how the game plays: looted
+places fill up again, players own houses. The owner of the host decides where they may come
+from, and co-admins choose from that:
+
+```
+lerevar-cli admin --host $H scripts available          # what there is, and what it does
+lerevar-cli admin --host $H scripts add kanaHousing    # with all that it needs
+lerevar-cli admin --host $H restart                    # from here on it counts
+lerevar-cli admin --host $H scripts                    # what the server has
+```
+
+`add` first has the host start a server of its own with the scripts, which takes some seconds
+and which players do not notice. If that fails, the command says which script it was, and the
+server keeps what it had. Otherwise the game has the scripts from its next start on. `add` takes
+the version that `scripts available` shows; `--version <tag or commit>` takes another one, also
+of a script that is there already. `remove <name>` takes a script out, with all that does not
+work without it, and `remove --all` takes out all of them. A server that has scripts does not
+start on a host that has lost its fence. `remove --all` still works there, and lets it start.
+
+A script can still fail later, with players in the game, and then the game stops and is started
+again. `scripts` then begins with the name of the script, its error and what to do:
+
+```
+lerevar-cli admin --host $H scripts remove kanaHousing # take it out,
+lerevar-cli admin --host $H scripts back               # or go back to the choice from before
+lerevar-cli admin --host $H restart
+lerevar-cli admin --host $H scripts dismiss            # or keep it, and put the message away
+```
+
+`scripts back` goes to the last choice that can still be had and with which no script stopped the
+game, and `scripts back 6` to the one with that number in the list that `scripts` prints, with the
+settings from then. What a script has done to the world stays in each case. The owner can
+[put back the world](#day-2-operations) from before the change.
+
+`scripts settings <name>` lists what can be set in a script, and `set` changes it, which is tried
+and counts from the next start as well:
+
+```
+lerevar-cli admin --host $H scripts settings kanaBank
+lerevar-cli admin --host $H scripts settings kanaBank set 'denyBankerDelete=false'
+```
+
+A value keeps its kind: true or false, a number, a text. A list or a table is written as JSON.
+
+No change to the mods is live until `apply`, and a running TES3MP server keeps the old
 plugin list until `restart` — which prompts first, because it kicks everyone
 connected; `--yes` skips the prompt for a script.
 
 Every command takes `--json`, which prints the host's response body verbatim
-instead of a summary, for scripting. A non-2xx prints the host's own `error`
+instead of a summary, for scripting. `scripts` prints as JSON what it read of the
+host's answer. A non-2xx prints the host's own `error`
 string and exits 1; a request that never reached a server names the address it
 tried.
 
@@ -1387,8 +1567,8 @@ tried.
 
 Each admin record carries a **role**, and a role is a named set of
 capabilities (`status`, `stage`, `apply`, `restart`, `settings`, `servers`,
-`manage-admins`) declared in one table in the code. Only `admin` exists today and it grants all of them,
-which is why `--role` can be left off. Routes ask for a capability, never for
+`scripts`, `manage-admins`) declared in one table in the code. Only `admin` exists today and it
+grants all of them, which is why `--role` can be left off. Routes ask for a capability, never for
 "is this an admin", so narrower roles are a table entry rather than a rewrite.
 A role name in `admins.json` that this build does not know authenticates
 nothing — the daemon warns once and treats those records as inert.
@@ -1696,6 +1876,147 @@ or its start script would read before the server's own. A script could leave one
 choose the settings of the next start. In the fence it does not count, and is renamed to
 `tes3mp-server.cfg.unused`.
 
+## Which server scripts co-admins may choose
+
+Co-admins can give a server scripts, without a shell. They choose from repositories that you
+have approved, and nobody can approve one but whoever has a shell on this host. Until you do,
+they can choose none.
+
+The host needs [the fence](#the-fence-round-the-game-server) for it, and `git`. The packages
+recommend both. If `git` is not there: `sudo apt install git`.
+
+Lerevar knows the scripts that groups most often want, and what each needs. This approves the
+repositories that they are in and fetches a copy of each:
+
+```sh
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json scripts approve --suggested
+```
+
+It prints each address that is approved then, and why one is not. Run it as the user of the
+daemon, `lerevar` here, as the daemon could not read what root writes. A daemon that runs need
+not be started again.
+
+| Command | What it does |
+| --- | --- |
+| `scripts approve <address>…` | Approves other repositories, by the addresses that a browser shows, such as `https://github.com/ada/scripts`. For one that is approved already it fetches what is new. |
+| `scripts list` | Shows what is approved, when it was fetched, and what is wrong. |
+| `scripts withdraw <address>` | Takes an approval back and deletes the copy. A server keeps the scripts that it has from there. Co-admins can change their settings or take them out, and then not bring them back. |
+| `scripts accept-rewritten <address>` | See [below](#when-the-history-of-a-repository-has-changed). |
+| `scripts save-copies <folder> <address>…` | For [a host without internet](#a-host-without-internet). |
+
+A repository of your own choice needs nothing but its scripts. The host reads in their code and
+descriptions how each is loaded, and asks the co-admin where that does not say it.
+
+**To approve a repository is to trust its author** with what they publish now and later, and
+whoever gets into the author's account. Scripts are programs. The fence keeps them from the rest
+of the host, and [does not stop everything](#the-fence-round-the-game-server).
+
+**The copies** lie in `data/.lerevar/script-sources/` of the first server, with all versions, so
+that a script can still be had when its author deletes it. The list is `script-sources.json`
+beside `admins.json`. The host looks for news when a co-admin asks for it, at most once in ten
+minutes for one repository, and never by itself. A server goes on with the version it has until
+a co-admin chooses another.
+
+A copy may have 50 MB and take two minutes to fetch. For a larger repository say so when you
+approve it: `--limit 200`. `git` runs in a fence of its own, which shows it that one copy and no
+other file of yours.
+
+`--check` says how many are approved, and what is wrong with one:
+
+```
+  scripts:        8 sources approved
+```
+
+What a message means, as a rule:
+
+| It says | What to do |
+| --- | --- |
+| `There is no public repository at …` | The address has a mistake in it, or the repository is private or gone. |
+| `cannot find the server of …`, `cannot connect to the server of …` | The host has no way to the internet. Let it connect to `github.com` on port 443, or see [below](#a-host-without-internet). |
+| `The proxy … does not let this host through` | Allow `github.com:443` in the proxy. |
+| `git is not installed on this host` | Install `git`. |
+| `taken only where there is a fence` | [See that it works](#see-that-it-works). |
+
+**If the host needs a proxy,** the command and the daemon each have to be told, since `sudo`
+and systemd pass nothing on. The command: `sudo -u lerevar env https_proxy=http://proxy:3128
+lerevar-host …`. The daemon: `sudo systemctl edit lerevar-host`, and in there
+
+```ini
+[Service]
+Environment=https_proxy=http://proxy:3128
+```
+
+### A host without internet
+
+Fetch the copies on another Linux machine and bring them over. It needs internet, `git` and the
+same `lerevar-host`, which is one file from the tarball of the release and needs no setup there.
+On that machine:
+
+```sh
+lerevar-host scripts save-copies script-copies --suggested
+rsync -r script-copies/ you@your-host:/tmp/script-copies/
+```
+
+It makes the folder `script-copies` with one file for each repository, about 1 MB in all. You can
+name addresses in place of `--suggested`. Then on the host:
+
+```sh
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json \
+    scripts approve --suggested --from /tmp/script-copies
+rm -r /tmp/script-copies
+```
+
+Say the same after `approve` as after `save-copies`: `--suggested`, or the same addresses. The
+files are checked as if they came from the internet. If `lerevar` cannot read the folder, run
+`chmod -R a+rX /tmp/script-copies` first.
+
+For newer versions do the same again. A co-admin who asks this host for news is told that it has
+no way to the internet, and the copies that are there go on serving. When the host gets one
+later, it goes on from them, and nothing has to be done again.
+
+### When the history of a repository has changed
+
+A new version goes on from the one before. If the versions that were there are not in the
+history any more, the author has rewritten it, or somebody else has the address now. The host
+then keeps its copy as it was, and `scripts list` says `REWRITTEN`. Look at the address in a
+browser. If it is still the author's, accept it. The versions from before stay as well:
+
+```sh
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json \
+    scripts accept-rewritten https://github.com/ada/scripts
+```
+
+If it is not, `scripts withdraw` it.
+
+### The sources over HTTP
+
+What the app and `lerevar-cli` ask, with `$A` and `$H` as [above](#using-a-token). It is about the
+whole host and so has no server's name in it:
+
+```
+curl -H "$A" "$H/admin/script-sources"                      # what is approved, and the scripts in it
+curl -G -H "$A" "$H/admin/script-sources/versions" \
+     --data-urlencode "source=https://github.com/ada/scripts" --data-urlencode "path=bank.lua"
+curl -G -H "$A" "$H/admin/script-sources/found" \
+     --data-urlencode "source=https://github.com/ada/scripts" --data-urlencode "commit=…"
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data '{"source": null}' "$H/admin/script-sources/fetch"   # looks for news in all of them
+```
+
+`versions` has up to 100, the newest first. `path` is a file or a folder, and empty for the whole
+repository. `changes`, with `from` and `to` besides, has what is different between two versions.
+`found` has the scripts that the host finds in one version of the whole repository, each with how
+it is loaded, or with the question that is open. It reads the code and runs nothing of it. To
+answer the question, add `file=`, and `line=` with the line from the script's description that has
+`require` in it, or `needs=` with the names of the scripts that it needs, with commas between them.
+What is shown is not tried yet: that comes when a server chooses it.
+`fetch` answers `202` at once, and the list says `fetching` until it is done. A source or a version
+that is not there is a `404`, and a script that the host does not take, for its size or the names
+of its files, a `409`.
+
+The host works on two of `versions`, `changes` and `found` at a time. Another one waits, and gets a
+`503` with `Retry-After` if neither is done within ten seconds.
+
 ## Run it under systemd
 
 [`packaging/systemd/lerevar-host.service`](../packaging/systemd/lerevar-host.service)
@@ -1763,6 +2084,28 @@ not hashed, not served, and not required of clients.
 `tes3mp-server-default.cfg` and restart. The new values propagate to clients
 through the manifest. Co-admins change the last two
 [without a shell](#changing-the-settings-of-a-server).
+
+**Put back the world from before a change of scripts.** A script can spoil a world, and the
+scripts from before do not bring it back. So the first start after co-admins changed a server's
+scripts copies `server/data` to `data/.lerevar/scripts/worlds/<number>/data`. There is one copy
+for a day, from before that day's first change, and the last seven stay. A day begins at six in
+the morning by the host's clock, so an evening that goes on past midnight is one day. `copy.json`
+beside `data` says when the copy was made. Only somebody with a shell can put one back:
+
+```sh
+cd /srv/lerevar/mundus
+sudo systemctl stop lerevar-host
+sudo -u lerevar mv tes3mp/server/data tes3mp/server/data.spoilt
+sudo -u lerevar cp -a data/.lerevar/scripts/worlds/3/data tes3mp/server/data
+sudo systemctl start lerevar-host
+```
+
+Everything that players did since is only in `data.spoilt` then. Go back to the earlier scripts
+too, or the same happens again.
+
+Links in `server/data` are not copied. There is no copy of a world larger than 4 GB, or if less
+than 2 GB of the disk would stay free. The server starts all the same, and the log and the
+co-admins' page say why there is none.
 
 **Change the sync port.** Edit `syncPort` in the config and restart, or pass
 `--port` for a one-off (e.g. to test a second instance without touching the

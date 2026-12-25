@@ -118,7 +118,7 @@ pub(super) async fn download_one_file(run: &Run, job: &DownloadJob) -> Result<()
 
     part.put_in_place(&job.dest).await?;
     if let Some(look) = FileLook::at(&job.dest) {
-        run.state.mark_verified(&job.package_id, entry, look)?;
+        run.state.mark_downloaded(&job.package_id, entry, look)?;
     }
     Ok(())
 }

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
+use lerevar_core::server_scripts::sources::HIGHEST_LIMIT_MB;
 
 /// Headless Lerevar host: activates sync hosting for one owned instance and
 /// (unless `--sync-only`) launches its TES3MP dedicated server, and does the
@@ -74,6 +75,72 @@ pub enum Command {
     Admin {
         #[command(subcommand)]
         action: AdminAction,
+    },
+
+    /// Say which repositories co-admins may choose server scripts from. The
+    /// host keeps a copy of each. Works against a running daemon. Run it as the
+    /// daemon's user.
+    Scripts {
+        #[command(subcommand)]
+        action: ScriptsAction,
+    },
+}
+
+/// The repositories that a command is about.
+#[derive(Args, Debug)]
+pub struct Sources {
+    /// Addresses as a browser shows them: https://github.com/<owner>/<repository>
+    #[arg(value_name = "ADDRESS", required_unless_present = "suggested")]
+    pub addresses: Vec<String>,
+
+    /// All repositories on Lerevar's own list of scripts.
+    #[arg(long, conflicts_with = "addresses")]
+    pub suggested: bool,
+
+    /// How large the copy of each may become, in MB. 50 unless you say otherwise.
+    #[arg(long, value_name = "MB", value_parser = clap::value_parser!(u32).range(1..=HIGHEST_LIMIT_MB as i64))]
+    pub limit: Option<u32>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ScriptsAction {
+    /// Fetch repositories and let co-admins choose scripts from them. For one that
+    /// is approved already, fetch what is new.
+    Approve {
+        #[command(flatten)]
+        sources: Sources,
+
+        /// Take the copies from this folder and not from the internet. It is one that
+        /// `scripts save-copies` made on another machine.
+        #[arg(long, value_name = "FOLDER")]
+        from: Option<PathBuf>,
+    },
+
+    /// List the approved repositories and how their copies are.
+    List,
+
+    /// Take an approval back and delete the copy. Servers keep the scripts that they
+    /// have from it.
+    Withdraw {
+        #[arg(value_name = "ADDRESS")]
+        address: String,
+    },
+
+    /// Go on with a repository whose history is not the one from before.
+    AcceptRewritten {
+        #[arg(value_name = "ADDRESS")]
+        address: String,
+    },
+
+    /// Fetch repositories into a folder, for a host without internet. Runs on any
+    /// machine and approves nothing.
+    SaveCopies {
+        /// Made if it is not there.
+        #[arg(value_name = "FOLDER")]
+        folder: PathBuf,
+
+        #[command(flatten)]
+        sources: Sources,
     },
 }
 

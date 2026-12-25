@@ -22,6 +22,8 @@ use ts_rs::TS;
 
 use crate::data::InstanceConfig;
 
+use super::coordinator::SyncCoordinator;
+use super::download::unless_cancelled;
 use super::fetch::{fetch_manifest_summary, probe_ping, ProbeError};
 use super::host_address::{base_url, is_url_host, sync_port};
 use super::types::RemoteManifestSummary;
@@ -87,11 +89,19 @@ pub async fn resolve_reachable_address(
 /// so the sync stops there rather than going on with an address that did not
 /// answer. An instance missing its host or port is left alone (`Ok(false)`):
 /// the sync itself reports what is missing.
-pub async fn refresh_instance_host(instance: &mut InstanceConfig) -> Result<bool, String> {
-    refresh_instance_host_with(instance, |host, port| async move {
+///
+/// To the player it is a part of the sync, so `coordinator` can cancel it like one.
+pub async fn refresh_instance_host(
+    coordinator: &SyncCoordinator,
+    instance: &mut InstanceConfig,
+) -> Result<bool, String> {
+    let cancel = coordinator.begin(&instance.id)?;
+    let refresh = refresh_instance_host_with(instance, |host, port| async move {
         resolve_reachable_host(&host, port).await
-    })
-    .await
+    });
+    let refreshed = unless_cancelled(&cancel, refresh).await;
+    coordinator.finish(&cancel);
+    refreshed?
 }
 
 /// [`refresh_instance_host`] with the resolver injected, for tests.

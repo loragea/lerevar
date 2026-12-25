@@ -18,9 +18,9 @@
 // as the dropped `sync_paths`/`openmw_ini_importer` shims in `lib.rs`.
 pub use lerevar_core::config::lerevar_config::{
     add_instance, complete_onboarding, generate_default_global_openmw_config,
-    list_trusted_runtime_repos, load_or_create_lerevar_config, set_allow_servers_without_password,
-    set_root_path, set_sync_port, trust_runtime_repo, untrust_runtime_repo, update_synced_instance,
-    validate_global_openmw_config,
+    list_trusted_runtime_repos, load_or_create_lerevar_config, open_lerevar_config_at,
+    set_allow_servers_without_password, set_root_path, set_sync_port, trust_runtime_repo,
+    untrust_runtime_repo, update_synced_instance, validate_global_openmw_config,
 };
 
 /// Same path as `app.path().app_data_dir()` / `config.json` (see Tauri

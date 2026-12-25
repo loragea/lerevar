@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::FenceSettings;
+use super::{FenceSettings, Running};
 
 const WHY: &str = "Only a host on Linux can have a fence round its game servers.";
 
@@ -11,12 +11,15 @@ pub(super) fn try_out(_: &FenceSettings) -> Result<(PathBuf, bool), String> {
     Err(WHY.to_string())
 }
 
-pub(super) fn around(
+pub(super) fn around(_: &Path, _: bool, _: &FenceSettings, _: &Running) -> Result<Command, String> {
+    Err(WHY.to_string())
+}
+
+pub(super) fn around_a_tool(
     _: &Path,
     _: bool,
-    _: &FenceSettings,
     _: &Path,
-    _: &Path,
+    _: &super::Tool,
 ) -> Result<Command, String> {
     Err(WHY.to_string())
 }

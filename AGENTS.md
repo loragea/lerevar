@@ -34,7 +34,18 @@ Tauri 2 application, three parts:
     end by itself before it is killed, and `fence/` is what a headless Linux host starts it
     in: `view.rs` says what it sees, `filter.rs` which system calls it may make, and
     `Fence::why_not` is the one place that knows whether there is a fence), the loop
-    that starts a headless host's dead game server again (`game_server.rs`), config (`config/`), the client-pulled
+    that starts a headless host's dead game server again (`game_server.rs`), the approved
+    sources of server scripts (`server_scripts/sources/`: `list.rs` is what the owner has
+    approved, `copy.rs` fetches a repository and takes it in, `read.rs` is all that comes out
+    of one, and `git.rs` the only code that runs `git`, in a fence of its own), how a
+    script without a recipe is loaded (`server_scripts/work_out/`: `mod.rs` decides,
+    `lines.rs` and `prose.rs` read descriptions, `lua.rs` reads code;
+    `server_scripts/tes3mp.rs` has the names that TES3MP itself uses), the scripts
+    that co-admins choose from the sources (`server_scripts/sets/`: a set is written once,
+    tried by `trial.rs` in `process_manager/trial.rs`, and counts from the next start of the
+    game; `loader.lua` is what TES3MP loads, and `choice.rs` what makes a set of a choice;
+    `server_scripts/settings/` finds what can be set in a script without running it, and
+    `sets/settings.rs` keeps that with a set), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
     build comes from — a release of any GitHub repository over the releases
     API (`github_getters.rs`; official `tes3mp/tes3mp` by default), a
@@ -59,8 +70,8 @@ Tauri 2 application, three parts:
     handlers, app/window wiring, GUI-only glue that must stay off of core
     (`file_actions.rs` for native file dialogs, `mo2_plugin.rs`,
     `app_update.rs` for self-update, `only_start.rs` for a second start of the app,
-    `closing.rs` for its end, `session_end.rs` for that of Windows, `co_admin.rs` for the co-admin page in
-    `src/features/co-admin/`, `TauriEventSink`).
+    `closing.rs` for its end, `session_end.rs` for that of Windows, `co_admin.rs` and
+    `co_admin_scripts.rs` for the co-admin page in `src/features/co-admin/`, `TauriEventSink`).
   - `crates/lerevar-host` (`lerevar-host`) — headless daemon: hosts one owned
     instance (manifest rebuild, sync server, TES3MP dedicated server), and the
     servers that `servers.json` lists beside it (`servers.rs`), with no
@@ -96,7 +107,9 @@ repo root (see below) — not `src-tauri/bindings/`, which no longer exists.
 - `pnpm tauri dev` — run the full desktop app.
 - `pnpm tauri build` — release build.
 - `pnpm dev` / `pnpm build` — frontend only.
-- `pnpm typecheck` — TypeScript check; `pnpm format` — Prettier.
+- `pnpm typecheck` — TypeScript check; `pnpm format` — Prettier; `pnpm test` —
+  the `*.test.ts` files beside the frontend's rules, which node runs by itself.
+  Such a file imports its subject by a relative path with `.ts`, and types only by `@/`.
 - `node scripts/draw-icons.mjs` — draws every file in `src-tauri/icons/` from the
   SVGs in `src/assets/icon/`, after a change to them.
 - `cargo check --workspace` / `cargo test --workspace` inside `src-tauri/` for
@@ -131,6 +144,7 @@ repo root (see below) — not `src-tauri/bindings/`, which no longer exists.
   status` — the co-admin surface for a headless host: `status`, `upload`,
   `remove`, `load-order get|set`, `enable`, `disable`, `order`, `apply`,
   `discard`, `restart`, `download-page set|remove`, `settings [set]`,
+  `scripts [available|add|remove|back|settings|dismiss]`,
   `server list|add|remove|restore|purge`.
   `docs/headless-hosting.md` is the operator guide.
 - `cargo run -p lerevar-cli -- runtime-check <install-dir>` — runs the Linux
@@ -158,10 +172,10 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   flags): the app targets Windows, Linux, and macOS.
 - **Before a change is done, run what it can reach:** for Rust,
   `cargo test --workspace`, and the Windows check where the code differs by
-  platform; for the frontend, `pnpm typecheck`. On every push to a branch
+  platform; for the frontend, `pnpm typecheck` and `pnpm test`. On every push to a branch
   other than `main`, and on pull requests, CI runs the tests on Linux and on
-  Windows, clippy and the typecheck, and installs and starts the app on
-  Windows. When `packaging/`, the fence or that job itself changed, it also follows
+  Windows, clippy, the typecheck and the frontend's tests, and installs and starts the
+  app on Windows. When `packaging/`, the fence or that job itself changed, it also follows
   `docs/headless-hosting.md` with the daemon's deb on fresh Debian and Ubuntu
   machines (`.github/scripts/host-package.sh`).
 - **A rule the change adds, or a bug it fixes, gets a test** that fails without

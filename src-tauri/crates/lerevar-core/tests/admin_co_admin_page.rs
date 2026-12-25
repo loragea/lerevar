@@ -365,7 +365,7 @@ async fn a_co_admin_reads_why_the_host_has_no_room() {
             not_applied,
             stays_free,
         };
-        let host = CoAdminHost::start_with(&[], limits).await;
+        let host = CoAdminHost::start_with(&[], |ctx, _| ctx.with_upload_limits(limits)).await;
         let uploads = Arc::new(AdminUploads::default());
         let events = Arc::new(CollectingEventSink::default());
         let running = start_upload(&host, 2_000_000_000, &uploads, events.clone());

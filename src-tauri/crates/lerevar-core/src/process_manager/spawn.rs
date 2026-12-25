@@ -16,6 +16,7 @@ use crate::instance_setup::{
 use crate::openmw_ini_importer::{begin_openmw_launch, lerevar_openmw_scaffold_path};
 use crate::reporter::{emit_event, EventSink};
 use crate::runtime::TargetPlatform;
+use crate::server_scripts::problem::{GameOutput, Listener};
 use crate::sync_client::types::{ProcessOutputEvent, ProcessStatusEvent, ProcessStream};
 
 use super::profile::{direct_server, ClientProfile};
@@ -39,7 +40,7 @@ pub(crate) const SERVER_EXE_NAMES: &[&str] =
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn pipe_output(command: &mut Command, working_dir: &Path) {
+pub(super) fn pipe_output(command: &mut Command, working_dir: &Path) {
     command
         .current_dir(working_dir)
         .stdin(Stdio::null())
@@ -86,7 +87,7 @@ fn configure_tes3mp_command(command: &mut Command, working_dir: &Path) {
 /// and what is left of a group whose first process is gone is killed. SIGPIPE ends TES3MP
 /// at the next line that it logs, which may be in the middle of what its scripts write,
 /// once nobody reads its output. TES3MP itself goes on to handle SIGTERM.
-fn let_end_in_order(command: &mut Command) {
+pub(super) fn let_end_in_order(command: &mut Command) {
     // Nobody reads this one on Windows, where the console is typed into.
     if cfg!(not(windows)) {
         command.stdin(Stdio::piped());
@@ -180,6 +181,7 @@ fn pipe_process_output(
     role: ProcessRole,
     stream: ProcessStream,
     mut reader: impl BufRead + Send + 'static,
+    listener: Option<Listener>,
 ) {
     thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -196,6 +198,9 @@ fn pipe_process_output(
             let text = text.strip_suffix(b"\r").unwrap_or(text);
             let line = without_a_password(String::from_utf8_lossy(text).into_owned());
             bytes.clear();
+            if let Some(listener) = &listener {
+                listener.hear(&line);
+            }
             emit_event(
                 &*sink,
                 "process-output",
@@ -274,6 +279,7 @@ pub fn launch_tes3mp_client(
             ProcessRole::Client,
             ProcessStream::Stdout,
             BufReader::new(out),
+            None,
         );
     }
     if let Some(err) = stderr {
@@ -283,6 +289,7 @@ pub fn launch_tes3mp_client(
             ProcessRole::Client,
             ProcessStream::Stderr,
             BufReader::new(err),
+            None,
         );
     }
 
@@ -323,13 +330,14 @@ pub fn launch_tes3mp_client(
 }
 
 /// Launches the dedicated server and has it require the plugins that are on disk
-/// now.
+/// now. `scripts` is as for [`launch_tes3mp_server_requiring`].
 pub fn launch_tes3mp_server(
     sink: Arc<dyn EventSink>,
     manager: Arc<ProcessManager>,
     instance_id: &str,
     instance_root: &Path,
     data_dir: &Path,
+    scripts: Option<&ChosenScripts>,
 ) -> Result<(), String> {
     // Called for its side effect only: it writes the launch cfg that
     // `resolve_instance_openmw_config` reads back on the next line. The
@@ -338,7 +346,22 @@ pub fn launch_tes3mp_server(
     let tes3mp_dir = instance_tes3mp_dir(instance_root);
     let resolved = resolve_instance_openmw_config(data_dir)?;
     let required = build_required_data_files(&resolved, &tes3mp_dir)?;
-    launch_tes3mp_server_requiring(sink, manager, instance_id, instance_root, &required)
+    launch_tes3mp_server_requiring(
+        sink,
+        manager,
+        instance_id,
+        instance_root,
+        &required,
+        scripts,
+    )
+}
+
+/// The server scripts that co-admins chose, with which a server starts only in a fence.
+pub struct ChosenScripts {
+    /// What TES3MP is shown of them.
+    pub folder: PathBuf,
+    /// What the server prints is handed to this, so that it can say which script stopped it.
+    pub output: Arc<GameOutput>,
 }
 
 /// Launches the dedicated server and has it require what `published` tells players, which
@@ -351,12 +374,18 @@ pub fn launch_tes3mp_server_as_published(
     instance_root: &Path,
     data_dir: &Path,
     published: Option<&LerevarManifest>,
+    scripts: Option<&ChosenScripts>,
 ) -> Result<(), String> {
     match published.map(|manifest| &manifest.required_data_files) {
-        Some(required) if !required.is_empty() => {
-            launch_tes3mp_server_requiring(sink, manager, instance_id, instance_root, required)
-        }
-        _ => launch_tes3mp_server(sink, manager, instance_id, instance_root, data_dir),
+        Some(required) if !required.is_empty() => launch_tes3mp_server_requiring(
+            sink,
+            manager,
+            instance_id,
+            instance_root,
+            required,
+            scripts,
+        ),
+        _ => launch_tes3mp_server(sink, manager, instance_id, instance_root, data_dir, scripts),
     }
 }
 
@@ -367,6 +396,7 @@ pub fn launch_tes3mp_server_requiring(
     instance_id: &str,
     instance_root: &Path,
     required: &[RequiredDataFileEntry],
+    scripts: Option<&ChosenScripts>,
 ) -> Result<(), String> {
     let tes3mp_dir = instance_tes3mp_dir(instance_root);
     write_required_data_files(&tes3mp_dir, required)?;
@@ -378,7 +408,8 @@ pub fn launch_tes3mp_server_requiring(
     })?;
 
     let working_dir = exe.parent().unwrap_or(&tes3mp_dir);
-    let mut command = match manager.fence().around(instance_root, &exe)? {
+    let folder = scripts.map(|scripts| scripts.folder.as_path());
+    let mut command = match manager.fence().around(instance_root, &exe, folder)? {
         Some(mut fenced) => {
             pipe_output(&mut fenced, working_dir);
             fenced
@@ -396,6 +427,11 @@ pub fn launch_tes3mp_server_requiring(
         .spawn()
         .map_err(|e| format!("Failed to launch TES3MP server: {e}"))?;
 
+    let listener = |stream| scripts.map(|scripts| scripts.output.listener(stream));
+    let (of_stdout, of_stderr) = (
+        listener(ProcessStream::Stdout),
+        listener(ProcessStream::Stderr),
+    );
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
@@ -406,6 +442,7 @@ pub fn launch_tes3mp_server_requiring(
             ProcessRole::Server,
             ProcessStream::Stdout,
             BufReader::new(out),
+            of_stdout,
         );
     }
     if let Some(err) = stderr {
@@ -415,6 +452,7 @@ pub fn launch_tes3mp_server_requiring(
             ProcessRole::Server,
             ProcessStream::Stderr,
             BufReader::new(err),
+            of_stderr,
         );
     }
 
@@ -558,6 +596,7 @@ mod tests {
             ProcessRole::Server,
             ProcessStream::Stdout,
             BufReader::new(child.stdout.take().unwrap()),
+            None,
         );
         child.wait().unwrap();
 
@@ -622,6 +661,7 @@ mod tests {
             ProcessRole::Server,
             ProcessStream::Stdout,
             std::io::Cursor::new(output),
+            None,
         );
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         let line = |event: &serde_json::Value| event["line"].as_str().map(str::len);
@@ -648,6 +688,7 @@ mod tests {
             ProcessRole::Server,
             ProcessStream::Stdout,
             std::io::Cursor::new(output),
+            None,
         );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while sink.events().len() < 3 {

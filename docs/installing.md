@@ -137,6 +137,12 @@ Two separate places, and neither is inside the installed package.
 | Windows  | `%APPDATA%\io.github.loragea.lerevar\config.json`              |
 | macOS    | `~/Library/Application Support/io.github.loragea.lerevar/config.json` |
 
+It also holds the passwords of your servers, so on Linux and macOS only you can
+read it. If Lerevar cannot read the file when it starts, it renames it to
+`config.unreadable-1.json` in the same folder, tells you so, and starts as if it
+were new. To get your settings back, close Lerevar, repair that file and name it
+`config.json` again.
+
 `io.github.loragea.lerevar` is the application identifier. It is not to change:
 that would move every existing installation's settings out from under it.
 

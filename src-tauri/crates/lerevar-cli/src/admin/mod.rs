@@ -12,6 +12,8 @@
 //! host is about to validate itself.
 
 pub mod render;
+mod render_scripts;
+mod scripts;
 mod servers;
 mod settings;
 pub mod token;
@@ -189,6 +191,10 @@ pub async fn run(
 
         AdminAction::Settings { action } => {
             settings::run(client, options, action.as_ref(), out).await
+        }
+
+        AdminAction::Scripts { action } => {
+            scripts::run(client, options, action.as_ref(), out).await
         }
 
         AdminAction::Server { action } => servers::run(client, options, action, out).await,

@@ -184,6 +184,12 @@ impl HostedServers {
         values.check(ctx.open_servers_allowed)?;
         let hosted = Hosted::of(ctx)?;
 
+        if ctx.game_server.is_preparing() {
+            return Err(Refusal::not_now(
+                "The host is copying this server's world before it starts with other scripts. Try \
+                 again in a minute.",
+            ));
+        }
         // Held to the end, as what is taken below.
         let list = match (&ctx.name, values.display_name) {
             (_, None) => None,

@@ -2,6 +2,8 @@ mod admin;
 mod by_name;
 mod health;
 mod host_admin;
+mod script_sources;
+mod scripts;
 mod settings;
 mod sync;
 
@@ -28,5 +30,6 @@ pub(crate) fn server_router(ctx: Arc<ServerContext>) -> Router {
     Router::new()
         .merge(health::router())
         .merge(admin::router(ctx.clone()))
+        .merge(scripts::router(ctx.clone()))
         .merge(sync::router().with_state(ctx))
 }

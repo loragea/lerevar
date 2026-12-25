@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -47,6 +47,12 @@ pub struct SyncStateFile {
     /// which is how an older version left them all, is hashed once more.
     #[serde(default)]
     looks: HashMap<String, FileLook>,
+    /// Those that were downloaded since the last sync that came to its end. A file is not
+    /// written through to the disk when it is in place, which takes minutes with tens of
+    /// thousands of them. If the power goes, one can have its size and its time and zeros
+    /// in it. So the next sync hashes these, unless this one ended with the app alive.
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    unsettled: HashSet<String>,
 }
 
 /// The size of a file and when it was last written to: what tells a file that somebody
@@ -81,14 +87,25 @@ impl SyncStateFile {
             manifest_generated_at: manifest.generated_at.clone(),
             completed: HashMap::new(),
             looks: HashMap::new(),
+            unsettled: HashSet::new(),
         }
     }
 
     /// Notes that the file with this look has the checksum of `entry`.
     pub(crate) fn note(&mut self, package_id: &str, entry: &ManifestFileEntry, look: FileLook) {
         let key = file_key(package_id, &entry.path);
+        self.unsettled.remove(&key);
         self.completed.insert(key.clone(), entry.checksum.clone());
         self.looks.insert(key, look);
+    }
+
+    /// What a new sync may count on.
+    fn without_unsettled(mut self) -> Self {
+        for key in std::mem::take(&mut self.unsettled) {
+            self.completed.remove(&key);
+            self.looks.remove(&key);
+        }
+        self
     }
 
     /// What still holds for `manifest`: the files it lists with the checksum they had,
@@ -113,6 +130,11 @@ impl SyncStateFile {
         for (package, entry, look) in same {
             state.note(&package.id, entry, look);
         }
+        let unsettled = self.unsettled.iter();
+        state.unsettled = unsettled
+            .filter(|key| state.completed.contains_key(*key))
+            .cloned()
+            .collect();
         state
     }
 
@@ -154,11 +176,17 @@ pub fn count_verified_in_manifest(
 
 /// Which files of `manifest` are on the disk and need not be hashed again. A file that was
 /// changed or removed since it was hashed is not among them (see [`FileLook`]), and one
-/// that a new manifest lists as before is.
+/// that a new manifest lists as before is. Nor is one that a sync downloaded which was cut
+/// off with the app.
 pub fn load_sync_state(
     data_dir: &Path,
     manifest: &LerevarManifest,
 ) -> Result<SyncStateFile, String> {
+    let state = read_sync_state(data_dir, manifest)?;
+    Ok(state.without_unsettled().still_true(data_dir, manifest))
+}
+
+fn read_sync_state(data_dir: &Path, manifest: &LerevarManifest) -> Result<SyncStateFile, String> {
     let path = sync_state_path(data_dir);
     if !path.is_file() {
         return Ok(SyncStateFile::new(manifest));
@@ -167,11 +195,10 @@ pub fn load_sync_state(
     let contents =
         std::fs::read_to_string(&path).map_err(|e| format!("Failed to read sync state: {e}"))?;
     // It only saves work, so one that cannot be read must not end every sync.
-    let state = serde_json::from_str(&contents).unwrap_or_else(|error| {
+    Ok(serde_json::from_str(&contents).unwrap_or_else(|error| {
         log::warn!("Every file is checked again: invalid sync-state.json: {error}");
         SyncStateFile::new(manifest)
-    });
-    Ok(state.still_true(data_dir, manifest))
+    }))
 }
 
 pub(crate) fn save_sync_state_file(data_dir: &Path, state: &SyncStateFile) -> Result<(), String> {
@@ -239,13 +266,18 @@ impl SharedSyncState {
             .unwrap_or_default()
     }
 
-    pub fn mark_verified(
+    /// For a file that was just downloaded. It counts for the next sync once this one is
+    /// at its end ([`Self::settle`]).
+    pub fn mark_downloaded(
         &self,
         package_id: &str,
         entry: &ManifestFileEntry,
         look: FileLook,
     ) -> Result<(), String> {
-        self.note(|state| state.note(package_id, entry, look))?;
+        self.note(|state| {
+            state.note(package_id, entry, look);
+            state.unsettled.insert(file_key(package_id, &entry.path));
+        })?;
         let mut last_save = self
             .last_save
             .lock()
@@ -284,6 +316,12 @@ impl SharedSyncState {
             *dirty = true;
         }
         Ok(())
+    }
+
+    /// The sync has come to its end, whether it finished, failed or was cancelled.
+    pub fn settle(&self) -> Result<(), String> {
+        self.note(|state| state.unsettled.clear())?;
+        self.flush()
     }
 
     pub fn flush(&self) -> Result<(), String> {
@@ -344,12 +382,14 @@ struct AdoptCandidate {
 /// Progress: `(bytes_verified, bytes_total, files_verified, files_total, current_file)`.
 pub type AdoptProgressFn = Box<dyn Fn(u64, u64, u64, u64, Option<&str>) + Send + Sync>;
 
-/// Files on disk from an older sync that are not yet in sync-state.
+/// Files on disk from an older sync that are not yet in sync-state. Once `cancel` is set no
+/// further file is read. Those that were checked by then count.
 pub fn adopt_existing_files_into_state(
     data_dir: &Path,
     manifest: &LerevarManifest,
     state: &SharedSyncState,
     package_abs: fn(&Path, &str) -> PathBuf,
+    cancel: &AtomicBool,
     progress: Option<AdoptProgressFn>,
 ) -> Result<u64, String> {
     let completed = state.completed_snapshot();
@@ -407,6 +447,7 @@ pub fn adopt_existing_files_into_state(
 
     let adopted_items: Vec<(String, ManifestFileEntry, FileLook)> = candidates
         .par_iter()
+        .filter(|_| !cancel.load(Ordering::Relaxed))
         .map(|candidate| {
             // Before it is read: whoever changes it meanwhile is noticed next time.
             let look = FileLook::at(&candidate.path);
@@ -478,7 +519,8 @@ pub fn instance_sync_status(
     data_dir: &Path,
     manifest: &LerevarManifest,
 ) -> Result<InstanceSyncStatus, String> {
-    let state = load_sync_state(data_dir, manifest)?;
+    // Also what the next sync hashes first: it is there, and seldom has to come again.
+    let state = read_sync_state(data_dir, manifest)?.still_true(data_dir, manifest);
     let mut files_verified = 0u32;
     let mut bytes_verified = 0u64;
     let mut files_total = 0u32;
@@ -499,7 +541,7 @@ pub fn instance_sync_status(
         }
     }
 
-    let is_complete = sync_is_complete(&state, manifest);
+    let is_complete = state.unsettled.is_empty() && sync_is_complete(&state, manifest);
     let percent_complete = if bytes_total > 0 {
         ((bytes_verified.min(bytes_total) * 100) / bytes_total).min(100) as u8
     } else {
@@ -526,5 +568,33 @@ mod tests {
     #[test]
     fn file_key_is_stable() {
         assert_eq!(file_key("pkg", "textures/a.dds"), "pkg\x1ftextures/a.dds");
+    }
+
+    #[test]
+    fn a_cancelled_sync_reads_no_further_file() {
+        let dir = std::env::temp_dir().join(format!("lerevar-adopt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("Mod")).unwrap();
+        std::fs::write(dir.join("Mod/a.esp"), "a").unwrap();
+        let checksum = hash_file_checksum(&dir.join("Mod/a.esp")).unwrap();
+        let manifest: LerevarManifest = serde_json::from_value(serde_json::json!({
+            "version": 1, "instanceId": "x", "instanceName": "x", "generatedAt": "now",
+            "packages": [{
+                "id": "x", "name": "x", "kind": "mod", "relativeDir": "Mod", "priority": 1,
+                "treeChecksum": "x", "totalSizeBytes": 1, "fileCount": 1,
+                "files": [{"path": "a.esp", "size": 1, "checksum": checksum}],
+            }],
+            "resolved": {"encoding": "win1252", "dataPaths": [], "content": []},
+            "totalDownloadBytes": 1,
+        }))
+        .unwrap();
+        let state = SharedSyncState::load(&dir, &manifest).unwrap();
+        let adopt = |cancelled| {
+            let cancel = AtomicBool::new(cancelled);
+            let package = crate::instance_data::package_abs_path;
+            adopt_existing_files_into_state(&dir, &manifest, &state, package, &cancel, None)
+        };
+        let (cancelled, not) = (adopt(true), adopt(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((cancelled, not), (Ok(0), Ok(1)));
     }
 }

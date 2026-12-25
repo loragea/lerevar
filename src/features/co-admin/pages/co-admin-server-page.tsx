@@ -16,6 +16,8 @@ import {
   SavedHostPage,
 } from "@/features/co-admin/components/saved-host-page";
 import { RemoveServerButton } from "@/features/co-admin/components/server-row";
+import { ScriptProblem } from "@/features/co-admin/components/script-problem";
+import { ScriptsSection } from "@/features/co-admin/components/scripts-section";
 import { SettingsSection } from "@/features/co-admin/components/settings-section";
 import { StagedChangesSection } from "@/features/co-admin/components/staged-changes-section";
 import {
@@ -26,6 +28,7 @@ import { UploadSection } from "@/features/co-admin/components/upload-section";
 import { useAbandonUploads } from "@/features/co-admin/context/upload-context";
 import { useHostServers } from "@/features/co-admin/hooks/use-host-servers";
 import { useManagedServer } from "@/features/co-admin/hooks/use-managed-server";
+import { useServerScripts } from "@/features/co-admin/hooks/use-server-scripts";
 import { useServerSettings } from "@/features/co-admin/hooks/use-server-settings";
 import {
   coAdminApi,
@@ -325,6 +328,7 @@ function ServerPanel({
 }) {
   const { action, editing, run, refresh, edit } = managed;
   const { settings, saving, save } = useServerSettings(place, settingsAsOf);
+  const scripts = useServerScripts(place, settingsAsOf);
   const busy = action !== null || saving;
   const page = server.status.tes3mpDownloadPage ?? "";
 
@@ -341,12 +345,19 @@ function ServerPanel({
 
   return (
     <>
+      <ScriptProblem
+        scripts={scripts}
+        running={server.status.tes3mpServerRunning === true}
+        restarting={action === "restart"}
+        disabled={busy}
+        onRestart={restart}
+      />
       {/* One line in either case: what is above the lists must not grow while
           somebody clicks through them. */}
       <p className={`text-left ${CO_ADMIN_TEXT_CLASS}`}>
         {server.status.pendingChanges ? (
           <>
-            Changes are waiting to be applied.{" "}
+            Changes to the mods are waiting to be applied.{" "}
             <button
               type="button"
               className="text-accent underline underline-offset-4"
@@ -358,13 +369,14 @@ function ServerPanel({
             </button>
           </>
         ) : (
-          "No changes are waiting to be applied."
+          "No changes to the mods are waiting to be applied."
         )}
       </p>
       <GameServerSection
         status={server.status}
         restarting={action === "restart"}
-        disabled={busy}
+        // A restart in the middle of a change would take the scripts from before.
+        disabled={busy || scripts.action !== null}
         onRestart={restart}
       />
       <Separator className="bg-border/60" />
@@ -403,6 +415,15 @@ function ServerPanel({
           }
         />
       </div>
+      <Separator className="bg-border/60" />
+      <ScriptsSection
+        place={place}
+        scripts={scripts}
+        asOf={settingsAsOf}
+        restarting={action === "restart"}
+        disabled={busy}
+        onRestart={restart}
+      />
       <Separator className="bg-border/60" />
       <Section
         title="Link to the server's TES3MP"

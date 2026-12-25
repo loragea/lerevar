@@ -7,6 +7,8 @@ use crate::game_server::GameServer;
 use crate::hosted_servers::read_server_list;
 use crate::process_manager::ProcessManager;
 use crate::reporter::{EventSink, NullEventSink};
+use crate::server_scripts::sources::ScriptSources;
+use crate::server_scripts::ApprovedScripts;
 use crate::sync_host::{SharedHostingManifestCache, SharedSyncHost};
 
 /// What the embedded HTTP server can reach.
@@ -60,6 +62,11 @@ pub struct ServerContext {
     /// Set once the server has been removed. Whoever waited for
     /// [`Self::admin_write_lock`] meanwhile must not write to its folder any more.
     pub gone: Arc<AtomicBool>,
+    /// The host's copies of the script repositories that its owner has approved. `None` where
+    /// no server takes scripts, as in the desktop app.
+    pub approved_scripts: Option<Arc<dyn ApprovedScripts>>,
+    /// The same copies, for the routes of the whole host. The first server alone has them.
+    pub script_sources: Option<Arc<ScriptSources>>,
     /// What this server's lines in the log begin with: `[friday] `, and nothing
     /// for the first server of a host.
     pub log_label: String,
@@ -88,6 +95,8 @@ impl ServerContext {
             name: None,
             listed_in: None,
             gone: Arc::new(AtomicBool::new(false)),
+            approved_scripts: None,
+            script_sources: None,
             log_label: String::new(),
         }
     }
@@ -149,6 +158,17 @@ impl ServerContext {
     pub fn with_game_server(mut self, game_server: GameServer) -> Self {
         self.game_server = Arc::new(game_server);
         self
+    }
+
+    pub fn with_approved_scripts(mut self, scripts: Arc<dyn ApprovedScripts>) -> Self {
+        self.approved_scripts = Some(scripts);
+        self
+    }
+
+    /// For the first server of a host, whose address has the routes of the sources.
+    pub fn with_script_sources(mut self, sources: Arc<ScriptSources>) -> Self {
+        self.script_sources = Some(sources.clone());
+        self.with_approved_scripts(sources)
     }
 
     pub fn is_gone(&self) -> bool {

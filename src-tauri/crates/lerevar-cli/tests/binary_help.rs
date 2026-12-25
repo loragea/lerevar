@@ -62,6 +62,7 @@ fn admin_help_parses_and_lists_every_subcommand() {
         "discard",
         "download-page",
         "settings",
+        "scripts",
         "server",
         "restart",
     ] {

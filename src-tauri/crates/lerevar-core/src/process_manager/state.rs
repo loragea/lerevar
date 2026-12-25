@@ -485,7 +485,7 @@ fn restore_openmw_session(slot: &OpenMwSessionSlot) {
 /// killing this app. Errors (an already-dead group) are ignored — the direct
 /// `child.kill()` right after this call is the authoritative fallback.
 #[cfg(unix)]
-fn kill_process_group(pid: u32) {
+pub(super) fn kill_process_group(pid: u32) {
     // pid 0 would make kill(2) signal our own process group — the very
     // failure this function exists to avoid — and a pid past `pid_t` is not
     // a child we spawned.

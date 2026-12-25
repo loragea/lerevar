@@ -193,6 +193,20 @@ pub enum AdminAction {
         action: Option<SettingsAction>,
     },
 
+    /// Show a server's scripts, which change how the game plays.
+    ///
+    /// The owner of the host decides where scripts may come from. `available` lists what
+    /// there is, `add` adds one with all that it needs. The host tries every change in a
+    /// server of its own first, so nothing that fails there reaches the players. It counts
+    /// from the next start of the game on, which `lerevar-cli admin restart` brings about.
+    ///
+    /// If the game stops because of a script, this says which one it was. --server says which
+    /// server, on a host with more than one.
+    Scripts {
+        #[command(subcommand)]
+        action: Option<ScriptsAction>,
+    },
+
     /// List, make, remove, restore and delete the servers of the host.
     Server {
         #[command(subcommand)]
@@ -236,6 +250,75 @@ pub enum SettingsAction {
         /// Whether TES3MP's server browser shows the server, where strangers see it.
         #[arg(long, value_name = "true|false")]
         listed: Option<bool>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ScriptsAction {
+    /// The scripts that can be added, what they do and what they bring along.
+    Available,
+
+    /// Add a script and what it needs, or change to another version of it.
+    ///
+    /// The game goes on with the scripts that it was started with until it is restarted.
+    Add {
+        /// Its name, as `scripts available` shows it.
+        name: String,
+
+        /// Another version than the one that `scripts available` shows: a tag, or the first
+        /// letters of a commit.
+        #[arg(long, value_name = "TAG OR COMMIT")]
+        version: Option<String>,
+
+        /// The address that it comes from, if two have a script of this name.
+        #[arg(long, value_name = "ADDRESS")]
+        source: Option<String>,
+    },
+
+    /// Take a script out, with all that does not work without it.
+    ///
+    /// What it has done to the world stays, and so do the files that it has written.
+    Remove {
+        /// Its name, as `scripts` shows it.
+        #[arg(required_unless_present = "all")]
+        name: Option<String>,
+
+        /// Take out all of them. This works on a host that runs no scripts any more too,
+        /// where the server does not start as long as it has any.
+        #[arg(long, conflicts_with = "name")]
+        all: bool,
+    },
+
+    /// Go back to an earlier choice of scripts, with the settings from then.
+    ///
+    /// What scripts have done to the world stays.
+    Back {
+        /// The number of the choice, as `scripts` shows it. Without a number it is the
+        /// last one before this with which no script stopped the game.
+        set: Option<u32>,
+    },
+
+    /// Show what can be set in a script. `set` changes it.
+    Settings {
+        /// Its name, as `scripts` shows it.
+        name: String,
+
+        #[command(subcommand)]
+        action: Option<ScriptSettingsAction>,
+    },
+
+    /// Put the message away that says which script stopped the game.
+    Dismiss,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ScriptSettingsAction {
+    /// Change one or more settings. What is not named stays as it is.
+    Set {
+        /// The key as `scripts settings <name>` shows it, "=" and the new value. Put it in
+        /// quotes if there is a blank in it.
+        #[arg(required = true, num_args = 1.., value_name = "KEY=VALUE")]
+        values: Vec<String>,
     },
 }
 

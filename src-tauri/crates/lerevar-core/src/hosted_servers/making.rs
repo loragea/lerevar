@@ -45,6 +45,7 @@ use crate::lerevar_server::state::{log_label, ServerContext};
 use crate::openmw_ini_importer::{quote_data_path, unquote_data_path};
 use crate::process_manager::find_tes3mp_server_exe;
 use crate::runtime::{advertised_download_page, save_download_page};
+use crate::server_scripts::sets::copy_current_set;
 
 /// What a TES3MP server keeps its world in, below the `data` of its home. These are
 /// empty in a new install.
@@ -90,11 +91,12 @@ impl HostedServers {
         self.refuse_taken_name(&change, name)?;
 
         let source = self.source(new.copy_of.as_deref())?;
-        // Nobody changes the mods while they are copied.
+        // Nobody changes the mods and the scripts while they are copied.
         let unchanged = source.ctx.admin_write_lock.clone().try_lock_owned();
         let unchanged = unchanged.map_err(|_| {
             Refusal::not_now(
-                "The mods of the server to copy are being changed. Try again when that is done.",
+                "The mods or the scripts of the server to copy are being changed. Try again when \
+                 that is done.",
             )
         })?;
         let port = self.free_port(&change, &ports)?;
@@ -141,6 +143,10 @@ impl HostedServers {
         };
         own.write_settings(&place)
             .map_err(|error| failed(name, error))?;
+        copy_current_set(&source.data_dir, &place.join("data"), by).map_err(|error| {
+            let error = format!("The server scripts of the one to copy: {error}");
+            failed(name, error)
+        })?;
         drop(unchanged);
 
         let id = uuid::Uuid::new_v4().to_string();

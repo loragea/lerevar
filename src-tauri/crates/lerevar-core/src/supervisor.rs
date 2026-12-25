@@ -86,6 +86,7 @@ pub async fn run_server_supervisor(
                                         executable_path: None,
                                         instance_id: None,
                                         instance_name: None,
+                                        left_by_lerevar: false,
                                     }],
                                 );
                             }

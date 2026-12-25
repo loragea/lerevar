@@ -240,6 +240,7 @@ fn every_instance_plays_and_hosts_in_a_folder_of_its_own() {
         "hosted",
         &hosted.root,
         &hosted.root.join("data"),
+        None,
     )
     .unwrap();
     let seen = hosted.seen();

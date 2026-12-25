@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::data::{InstanceConfig, LerevarConfig, NewConnectionConfig, NewInstanceConfig};
-use crate::instance_data::ensure_instance_data_layout;
+use crate::instance_data::{ensure_instance_data_layout, replace_private_file};
 use crate::instance_setup::{
     apply_server_defaults, create_instance_data_dir, instance_tes3mp_dir, require_server_password,
     unique_instance_name, InstancePaths,
@@ -15,6 +15,8 @@ use crate::runtime::{
 };
 use crate::AppState;
 use log::info;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 const CONFIG_FILE_NAME: &str = "config.json";
@@ -86,6 +88,85 @@ pub fn ensure_default_instances_dir() -> Result<String, String> {
     Ok(dir.display().to_string())
 }
 
+/// Writes the config in one step, so that a full disk or a crash leaves the one before.
+/// It holds the passwords of servers, so only its owner can read it.
+pub fn save_lerevar_config_at(config_path: &Path, config: &LerevarConfig) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    replace_private_file(config_path, json.as_bytes())
+        .map_err(|e| format!("Failed to write {}: {e}", config_path.display()))
+}
+
+/// [`save_lerevar_config_at`] for the config of the app.
+pub(crate) fn save_config_of(state: &AppState) -> Result<(), String> {
+    save_lerevar_config_at(Path::new(&state.lerevar_config_path), &state.lerevar_config)
+}
+
+/// A config that the app could not read when it started, and what became of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UnreadableConfig {
+    /// Where it is now.
+    pub kept_at: String,
+    pub reason: String,
+}
+
+/// The config the app starts with. One that cannot be read is kept under another name, so
+/// that nothing writes over it, and the app starts as if it were new.
+pub fn open_lerevar_config_at(
+    config_path: &Path,
+) -> Result<(LerevarConfig, Option<UnreadableConfig>), String> {
+    let reason = match load_or_create_lerevar_config_at(config_path) {
+        Ok(config) => {
+            keep_private(config_path);
+            return Ok((config, None));
+        }
+        Err(reason) => reason,
+    };
+    // One that is not there could not be made, which starting afresh does not change.
+    if !config_path.is_file() {
+        return Err(reason);
+    }
+    let kept_at = set_aside(config_path).map_err(|error| {
+        format!("{reason}. The file cannot be kept under another name either: {error}")
+    })?;
+    log::error!(
+        "The config cannot be read: {reason}. It is kept as {}, and Lerevar starts afresh",
+        kept_at.display()
+    );
+    let config = load_or_create_lerevar_config_at(config_path)?;
+    let kept_at = kept_at.display().to_string();
+    Ok((config, Some(UnreadableConfig { kept_at, reason })))
+}
+
+/// Gives the file at `path` the first free name of `config.unreadable-1.json`, `-2` and so
+/// on.
+fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut free = (1..)
+        .map(|number| path.with_file_name(format!("{name}.unreadable-{number}.json")))
+        .filter(|path| path.symlink_metadata().is_err());
+    let aside = free.next().expect("there are enough numbers");
+    std::fs::rename(path, &aside)?;
+    keep_private(&aside);
+    Ok(aside)
+}
+
+/// A config from before it was written privately can be read by other users until it is
+/// written again.
+fn keep_private(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let private = std::fs::Permissions::from_mode(0o600);
+        if let Err(error) = std::fs::set_permissions(path, private) {
+            log::warn!("Other users may read {}: {error}", path.display());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 pub fn load_or_create_lerevar_config_at(config_path: &Path) -> Result<LerevarConfig, String> {
     if !config_path.exists() {
         info!("Creating default config file at {}", config_path.display());
@@ -105,11 +186,7 @@ pub fn load_or_create_lerevar_config_at(config_path: &Path) -> Result<LerevarCon
             game_server_fence: None,
             upload_limit_gib: None,
         };
-        std::fs::write(
-            config_path,
-            serde_json::to_string_pretty(&default_config).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        save_lerevar_config_at(config_path, &default_config)?;
         info!("Default config file created at {}", config_path.display());
         return Ok(default_config);
     }
@@ -175,11 +252,7 @@ pub async fn complete_onboarding(state: &Mutex<AppState>) -> Result<(), String> 
         let mut state = state.lock().unwrap();
         let was_complete = state.lerevar_config.onboarding_complete;
         state.lerevar_config.onboarding_complete = true;
-        std::fs::write(
-            Path::new(&state.lerevar_config_path),
-            serde_json::to_string_pretty(&state.lerevar_config).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        save_config_of(&state)?;
         log::info!("Onboarding marked as complete in config and app state");
 
         state.update_sync_server();
@@ -217,11 +290,7 @@ pub async fn complete_onboarding(state: &Mutex<AppState>) -> Result<(), String> 
 pub async fn set_root_path(state: &Mutex<AppState>, path: String) -> Result<(), String> {
     let mut state = state.lock().unwrap();
     state.lerevar_config.root_path = Some(path);
-    std::fs::write(
-        Path::new(&state.lerevar_config_path),
-        serde_json::to_string_pretty(&state.lerevar_config).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    save_config_of(&state)?;
     Ok(())
 }
 
@@ -242,11 +311,7 @@ pub async fn set_morrowind_data_files(
         .lock()
         .map_err(|_| "App state lock poisoned".to_string())?;
     state.lerevar_config.morrowind_data_files = Some(morrowind_data_files);
-    std::fs::write(
-        Path::new(&state.lerevar_config_path),
-        serde_json::to_string_pretty(&state.lerevar_config).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    save_config_of(&state)?;
     Ok(())
 }
 
@@ -255,24 +320,18 @@ pub async fn set_sync_port(state: &Mutex<AppState>, port: i32) -> Result<(), Str
         return Err(format!("Sync port must be between 1 and 65535, got {port}"));
     }
 
-    let (config_path, config_snapshot, tx, sink) = {
+    let (config_snapshot, tx, sink) = {
         let mut guard = state
             .lock()
             .map_err(|_| "App state lock poisoned".to_string())?;
         guard.lerevar_config.sync_port = port;
+        save_config_of(&guard)?;
         (
-            guard.lerevar_config_path.clone(),
             guard.lerevar_config.clone(),
             guard.server_port_tx.clone(),
             guard.event_sink.clone(),
         )
     };
-
-    std::fs::write(
-        Path::new(&config_path),
-        serde_json::to_string_pretty(&config_snapshot).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
 
     // The supervisor takes note of the port even while it runs no server.
     if let Some(tx) = tx {
@@ -340,23 +399,14 @@ fn change_config(
     state: &Mutex<AppState>,
     change: impl FnOnce(&mut LerevarConfig) -> Result<(), String>,
 ) -> Result<LerevarConfig, String> {
-    let (config_path, config_snapshot, sink) = {
+    let (config_snapshot, sink) = {
         let mut guard = state
             .lock()
             .map_err(|_| "App state lock poisoned".to_string())?;
         change(&mut guard.lerevar_config)?;
-        (
-            guard.lerevar_config_path.clone(),
-            guard.lerevar_config.clone(),
-            guard.event_sink.clone(),
-        )
+        save_config_of(&guard)?;
+        (guard.lerevar_config.clone(), guard.event_sink.clone())
     };
-
-    std::fs::write(
-        Path::new(&config_path),
-        serde_json::to_string_pretty(&config_snapshot).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
 
     if let Some(sink) = sink {
         emit_event(&*sink, "on_config_change", &config_snapshot);
@@ -442,11 +492,7 @@ pub(crate) fn persist_owned_instance_to_config(
         None => guard.lerevar_config.owned_instances = Some(vec![instance]),
     }
 
-    std::fs::write(
-        Path::new(&guard.lerevar_config_path),
-        serde_json::to_string_pretty(&guard.lerevar_config).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    save_config_of(&guard)?;
     guard.update_sync_server();
 
     let config = guard.lerevar_config.clone();
@@ -471,11 +517,7 @@ pub fn persist_synced_instance_to_config(
         None => guard.lerevar_config.synced_instances = Some(vec![instance]),
     }
 
-    std::fs::write(
-        Path::new(&guard.lerevar_config_path),
-        serde_json::to_string_pretty(&guard.lerevar_config).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    save_config_of(&guard)?;
 
     let config = guard.lerevar_config.clone();
     let sink = guard
@@ -506,11 +548,7 @@ pub fn update_synced_instance(
         .ok_or_else(|| format!("Synced instance not found: {}", instance.id))?;
     *entry = instance;
 
-    std::fs::write(
-        Path::new(&guard.lerevar_config_path),
-        serde_json::to_string_pretty(&guard.lerevar_config).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    save_config_of(&guard)?;
 
     Ok(guard.lerevar_config.clone())
 }
@@ -535,11 +573,7 @@ pub fn update_owned_instance(
         .ok_or_else(|| format!("Owned instance not found: {}", instance.id))?;
     *entry = instance;
 
-    std::fs::write(
-        Path::new(&guard.lerevar_config_path),
-        serde_json::to_string_pretty(&guard.lerevar_config).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    save_config_of(&guard)?;
 
     Ok(guard.lerevar_config.clone())
 }
@@ -1016,5 +1050,70 @@ mod tests {
             "Vvardenfell (3)"
         );
         assert_eq!(unique_synced_instance_name(&config, "Balmora"), "Balmora");
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_is_kept_and_the_app_starts() {
+        let scratch = scratch("unreadable");
+        let path = scratch.0.join("config.json");
+        let cut_short = [&LEGACY_CONFIG.as_bytes()[..200], b"", b"\xff\xfe"];
+        for (broken, number) in cut_short.iter().zip(1..) {
+            std::fs::write(&path, broken).unwrap();
+            let (config, unreadable) = open_lerevar_config_at(&path).unwrap();
+            assert!(!config.onboarding_complete);
+
+            let kept_at = scratch.0.join(format!("config.unreadable-{number}.json"));
+            let unreadable = unreadable.unwrap();
+            assert_eq!(unreadable.kept_at, kept_at.display().to_string());
+            assert!(!unreadable.reason.is_empty());
+            // What the app saves from now on leaves it alone.
+            save_lerevar_config_at(&path, &config).unwrap();
+            assert_eq!(std::fs::read(&kept_at).unwrap(), *broken);
+        }
+        let (_, unreadable) = open_lerevar_config_at(&path).unwrap();
+        assert_eq!(unreadable, None);
+    }
+
+    /// Each change of the app, through a file that keeps the old one by another name.
+    #[test]
+    fn the_config_is_replaced_and_not_overwritten() {
+        let scratch = scratch("replaced");
+        let path = scratch.0.join("config.json");
+        std::fs::write(&path, LEGACY_CONFIG).unwrap();
+        let old = scratch.0.join("old.json");
+        std::fs::hard_link(&path, &old).unwrap();
+        let state = Mutex::new(AppState {
+            lerevar_config: load_lerevar_config_at(&path).unwrap(),
+            lerevar_config_path: path.display().to_string(),
+            ..Default::default()
+        });
+        set_allow_servers_without_password(&state, true).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), LEGACY_CONFIG);
+        let written = load_lerevar_config_at(&path).unwrap();
+        assert!(written.allow_servers_without_password);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_its_owner_can_read_the_config() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let scratch = scratch("private");
+        let path = scratch.0.join("config.json");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        open_lerevar_config_at(&path).unwrap();
+        assert_eq!(mode(&path), 0o600);
+
+        // As an older Lerevar left it.
+        for contents in [LEGACY_CONFIG, "cut short"] {
+            std::fs::write(&path, contents).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+            let (_, unreadable) = open_lerevar_config_at(&path).unwrap();
+            assert_eq!(mode(&path), 0o600);
+            if let Some(unreadable) = unreadable {
+                assert_eq!(mode(Path::new(&unreadable.kept_at)), 0o600);
+            }
+        }
     }
 }

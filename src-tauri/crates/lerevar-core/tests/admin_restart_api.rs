@@ -303,6 +303,7 @@ async fn restart_replaces_the_running_game_server_and_clears_the_stale_flag() {
         INSTANCE_ID,
         &instance_root,
         &data_dir,
+        None,
     )
     .expect("launch the fake TES3MP server");
     ctx.game_server.mark_supervising();

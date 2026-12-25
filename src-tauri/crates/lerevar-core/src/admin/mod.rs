@@ -33,8 +33,13 @@ pub const ADMIN_APPLY_EVENT: &str = "admin-apply";
 /// where players are pointed from now on.
 pub const ADMIN_DOWNLOAD_PAGE_EVENT: &str = "admin-download-page";
 
+/// Event name for the line a change of a server's scripts emits: who, and which scripts at
+/// which commits it has from the next start of its game on.
+pub const ADMIN_SCRIPTS_EVENT: &str = "admin-scripts";
+
 pub mod apply;
 pub mod capability;
+pub mod scripts;
 pub mod servers;
 pub mod staging;
 pub mod status;
@@ -48,6 +53,13 @@ pub use apply::{
 pub use capability::ROLE_TEST_STATUS_ONLY;
 pub use capability::{
     capabilities_for_role, known_role_names, role_grants, role_is_known, Capability, ROLE_ADMIN,
+};
+pub use scripts::{
+    AdminFoundScript, AdminFoundScripts, AdminLeftOutFile, AdminOfferedScript, AdminScriptChanges,
+    AdminScriptChoice, AdminScriptProblem, AdminScriptQuestion, AdminScriptSet, AdminScriptSetting,
+    AdminScriptSettings, AdminScriptSettingsKind, AdminScriptSource, AdminScriptSourceFetch,
+    AdminScriptSourceState, AdminScriptSources, AdminScriptVersion, AdminScriptsBack,
+    AdminScriptsChange, AdminServerScript, AdminServerScripts,
 };
 pub use servers::{
     AdminNewServer, AdminServer, AdminServerDeleted, AdminServerSettings,
