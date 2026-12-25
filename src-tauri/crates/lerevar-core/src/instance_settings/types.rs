@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const INSTANCE_SETTINGS_VERSION: u32 = 1;
+/// Settings from before version 2 hold a value for every OpenMW setting that Lerevar knew,
+/// and not only for those that the host had set.
+pub const INSTANCE_SETTINGS_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +50,8 @@ pub struct Tes3mpGameSettingEntry {
 pub struct InstanceSettings {
     pub version: u32,
     pub tes3mp_game_settings: Vec<Tes3mpGameSettingEntry>,
+    /// `settings.cfg` values by section and key: those that the host has set. Every other
+    /// setting is each player's own.
     #[serde(default)]
     pub openmw_settings: BTreeMap<String, BTreeMap<String, SettingValue>>,
     /// Extra `key=value` lines appended to `openmw.launch.cfg` (e.g. `groundcover=SomeMod.esp`).
@@ -70,10 +74,14 @@ impl Default for InstanceSettings {
 pub struct SettingDefinition {
     pub key: String,
     pub category: SettingCategory,
+    /// The section of `settings.cfg` it is in, if it is a setting of OpenMW.
+    pub section: Option<String>,
     pub value_type: SettingValueType,
     pub label: String,
     pub description: String,
-    pub default_value: SettingValue,
+    /// What a gameplay setting is until the host changes it. A setting of OpenMW has none:
+    /// until the host sets it, each player has their own.
+    pub default_value: Option<SettingValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "number")]
     pub min_integer: Option<i64>,

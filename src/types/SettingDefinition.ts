@@ -3,4 +3,13 @@ import type { SettingCategory } from "./SettingCategory";
 import type { SettingValue } from "./SettingValue";
 import type { SettingValueType } from "./SettingValueType";
 
-export type SettingDefinition = { key: string, category: SettingCategory, valueType: SettingValueType, label: string, description: string, defaultValue: SettingValue, minInteger?: number, maxInteger?: number, };
+export type SettingDefinition = { key: string, category: SettingCategory, 
+/**
+ * The section of `settings.cfg` it is in, if it is a setting of OpenMW.
+ */
+section: string | null, valueType: SettingValueType, label: string, description: string, 
+/**
+ * What a gameplay setting is until the host changes it. A setting of OpenMW has none:
+ * until the host sets it, each player has their own.
+ */
+defaultValue: SettingValue | null, minInteger?: number, maxInteger?: number, };

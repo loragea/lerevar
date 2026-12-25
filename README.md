@@ -119,7 +119,9 @@ Under **Suggest this runtime to players** on the instance's page you can name th
 
 > **Note:** Generating a manifest from the data manager will take a while depending on the size of your mod list, so be patient. Lerevar syncing works through checking the checksum of files so those checksums have to be generated. Lerevar will do this process in parallel and use all available CPU power but it can still take some time.
 
-When you change mods, press **Save & host manifest** again. Players pick up deltas on their next sync or launch.
+Under **Server settings** on the instance's page are the rules of the game, which hold for everybody. Its graphics and shaders are each player's own choice until you set one, such as the normal maps that your mods need, and only what you set is sent to your players.
+
+When you change mods or these settings, press **Save & host manifest** again. Players pick up deltas on their next sync or launch.
 
 You can also **launch the client from the same owned instance** to connect to your own server locally — Lerevar keeps client and server configs aligned.
 
@@ -181,6 +183,8 @@ If your copy of Morrowind lacks a file that the server needs, or is an edition i
 Open **Synced Instances**, then **New Connection**. Enter the address under **Lerevar host** and the **Sync password**, and press **Test connection**: that also chooses the TES3MP that the server suggests. Give the connection a name, press **Create & sync**, and then **Launch client** on its page.
 
 Files you already have from another server you joined are not downloaded again, and take up room only once when both servers' folders are on the same drive. They are then the same file, so changing one by hand changes it for both.
+
+Your graphics are yours on every server: only what a server's owner has set on purpose holds while you play there.
 
 If the address or the password changes, change it under **Settings** on the server's page. You need not join again.
 
@@ -328,7 +332,7 @@ User data lives under a configurable **root path** (chosen in onboarding). Each 
 2. **Hosting** — When the host uses **Save & host manifest**, Lerevar writes the manifest and registers the instance as the active sync host. The local sync server serves manifest and file endpoints to authenticated clients.
 3. **Client sync** — Synced instances call the remote host’s Lerevar sync port (with optional `X-Lerevar-Sync-Password`). The client downloads only changed or missing files. It hashes a file once, and again only when its size or the time it was last written to has changed. A download that broke goes on where it stopped, by itself for about a minute and otherwise at the next sync.
 4. **Validation** — Before launch, Lerevar verifies on-disk files against the manifest and resolves OpenMW load order from the synced data.
-5. **Launch** — OpenMW launch cfg is written to an instance overlay; TES3MP client cfg is updated with host, game port, and password. For owned instances connecting locally, client cfg targets `127.0.0.1` with settings read from the instance server cfg.
+5. **Launch** — OpenMW launch cfg is written to an instance overlay, and the OpenMW settings that the host has set are put over the player's own until the game ends; TES3MP client cfg is updated with host, game port, and password. For owned instances connecting locally, client cfg targets `127.0.0.1` with settings read from the instance server cfg.
 
 Sync is incremental: hosts republish after changes; clients pull deltas rather than full redownloads when possible.
 

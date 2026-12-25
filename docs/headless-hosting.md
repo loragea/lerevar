@@ -547,17 +547,24 @@ player's game does. `--check` and every start warn about it.
 settings that the app's settings page edits. Every manifest rebuild reads it:
 at daemon start (unless `--no-manifest-rebuild`) and on each
 `POST /admin/apply`. `--scan` on its own does not read it; the rebuild that
-follows does. A missing file means the defaults. A rebuild writes the file back
-normalized: missing defaults are filled in and blank or `#` lines are dropped
-from `openmwCfgOverrides`. Invalid JSON fails the rebuild.
+follows does. A missing file means the defaults of the gameplay settings, and that each
+player chooses their own graphics. A rebuild writes the file back normalized: gameplay
+settings that are missing get their defaults, and blank or `#` lines are dropped from
+`openmwCfgOverrides`. Invalid JSON fails the rebuild.
 
 The fields:
 
+- `version`: `2`. A file of version 1 holds a default for every graphics setting, whether
+  you had touched it or not. The first rebuild takes out of its `openmwSettings` what
+  equals such a default, and `[Graphics]`, which never did anything. The log names once
+  what went and what is still sent.
 - `tes3mpGameSettings`: gameplay settings TES3MP enforces, written into the
   `config.gameSettings` block of the server's `server/scripts/config.lua`, e.g.
   `[{"name": "best attack", "value": {"boolean": false}}]`.
-- `openmwSettings`: `settings.cfg` values by section and key, e.g.
-  `{"Shaders": {"auto use object normal maps": {"boolean": true}}}`.
+- `openmwSettings`: the `settings.cfg` values that are to hold for every player, by
+  section and key, e.g. `{"Shaders": {"auto use object normal maps": {"boolean": true}}}`.
+  Each player keeps their own value of any setting that is not here. To give one back
+  to them, take it out.
 - `openmwCfgOverrides`: extra `openmw.cfg` lines, one string each, e.g.
   `["fallback=Weather_Clear_Sky_Night_Color,0,0,0"]`. Only `content`,
   `encoding`, `fallback`, `fallback-archive` and `groundcover` are taken. Other
@@ -572,9 +579,10 @@ prefix` and `recast mesh path prefix` in `[Navigator]`.
 
 The manifest carries the whole file, so players receive changes on their next
 sync. Their client applies the OpenMW settings only while TES3MP runs and takes
-them out of the player's own afterwards. The TES3MP server
-reads `config.lua` only when it starts, so a change to `tes3mpGameSettings`
-takes effect after a server restart.
+them out of the player's own afterwards.
+
+The TES3MP server reads `config.lua` only when it starts, so a change to
+`tes3mpGameSettings` takes effect after a server restart.
 
 ## Run it
 
