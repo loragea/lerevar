@@ -365,6 +365,24 @@ fn a_script_that_wants_a_folder_made_cannot_be_loaded() {
     }
 }
 
+/// It works on its author's Windows, and the host runs Linux.
+#[test]
+fn a_file_that_the_code_writes_in_other_letters_is_not_found() {
+    let lists = format!("Lists = jsonInterface.load(\"custom/LISTS.json\")\n{HOOKS}");
+    let shop = format!("require(\"custom.lists\")\n{HOOKS}");
+    let found = found(&[
+        ("lists.lua", &lists),
+        ("shop.lua", &shop),
+        ("Lists.json", "{}"),
+    ]);
+    let question = &script(&found, "lists").question;
+    let is_told = matches!(question, Some(AdminScriptQuestion::CannotBeLoaded { why }) if why.contains("called Lists.json"));
+    assert!(is_told, "{question:?}");
+    let shop = script(&found, "shop");
+    assert_eq!(shop.recipe.as_ref().unwrap().needs, ["lists"]);
+    assert!(shop.notes[0].contains("needs lists, which"), "{shop:?}");
+}
+
 /// `config.lua` of one script is not that of another.
 #[test]
 fn a_file_of_the_folder_that_is_named_goes_before_one_of_the_same_name() {

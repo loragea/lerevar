@@ -7,7 +7,7 @@ use super::lua::{self, LuaFile};
 
 /// The largest file that is read, and how much is read in all.
 const LARGEST_FILE: u64 = 1024 * 1024;
-const MOST_BYTES: u64 = 8 * 1024 * 1024;
+const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const MOST_FILES: usize = 400;
 /// How many folders a file may lie in. No script lies as deep.
 const DEEPEST: usize = 12;
@@ -287,6 +287,13 @@ impl Repository {
             let common = in_common(&own, folders);
             (common, std::cmp::Reverse((own.len() - common, *path)))
         })
+    }
+
+    /// How a file is written here whose name has other capital letters in the code. Windows
+    /// takes the two for one, and Linux does not.
+    pub fn written_otherwise(&self, name: &str) -> Option<&String> {
+        let mut all = self.others.keys();
+        all.find(|own| *own != name && own.eq_ignore_ascii_case(name))
     }
 
     /// The other files that lie right beside a Lua file.

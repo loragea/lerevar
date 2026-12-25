@@ -633,6 +633,14 @@ impl Work<'_> {
                     placed.insert(name.to_string());
                     told.data.insert(path.clone());
                 }
+                ("custom", None) if is_data(name) => {
+                    if let Some(own) = self.repository.written_otherwise(name) {
+                        told.obstacle = Some(format!(
+                            "Its code asks for {name}, and the file is called {own}. On Linux \
+                             those are two."
+                        ));
+                    }
+                }
                 ("", Some(_)) if name.ends_with(".json") && name != "requiredDataFiles.json" => {
                     placed.insert(name.to_string());
                     told.obstacle = Some(folder(name));
@@ -892,6 +900,21 @@ fn without_circles(mut shown: BTreeMap<usize, Shown>) -> BTreeMap<usize, Shown> 
     shown
 }
 
+/// Says of a script that one which it needs cannot be chosen yet.
+fn note_what_is_open(scripts: &mut [AdminFoundScript]) {
+    let is_open = |script: &&AdminFoundScript| script.recipe.is_none();
+    let open = scripts.iter().filter(is_open);
+    let open: BTreeSet<String> = open.map(|script| script.name.clone()).collect();
+    for script in scripts {
+        let needs = script.recipe.iter().flat_map(|recipe| &recipe.needs);
+        let of_open = needs.filter(|need| open.contains(*need));
+        let notes = of_open.map(|need| {
+            format!("It needs {need}, which cannot be chosen before its own question is answered.")
+        });
+        script.notes.splice(0..0, notes.collect::<Vec<_>>());
+    }
+}
+
 /// The scripts in a repository. `names` are all of its files, and `texts` has those that
 /// [`wanted`] named. `known` are the recipes that Lerevar ships.
 pub fn work_out(
@@ -908,6 +931,7 @@ pub fn work_out(
         .iter()
         .map(|(file, shown)| work.finish(*file, shown, None))
         .collect();
+    note_what_is_open(&mut scripts);
     scripts.sort_by_cached_key(|script| {
         let version = script.for_version.as_deref().unwrap_or("0.8");
         let (is_older, name) = (version < "0.8", script.name.to_lowercase());
