@@ -32,6 +32,8 @@ export function shownValue(value: unknown): string {
 }
 
 function numberIn(text: string): number | null {
+  // 1500 to some and one and a half to others.
+  if (/^-?[1-9]\d{0,2},\d{3}$/.test(text.trim())) return null;
   const number = text.trim().replace(",", ".");
   return /^-?\d+(\.\d+)?$/.test(number) ? Number(number) : null;
 }

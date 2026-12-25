@@ -344,8 +344,8 @@ function Setting({
       {now === null ? (
         <p className="font-serif text-sm text-destructive">
           {kind === "list"
-            ? "Every line has to be a number."
-            : "This has to be a number."}
+            ? "Every line has to be a number, such as 1500 or 0.5."
+            : "This has to be a number, such as 1500 or 0.5."}
         </p>
       ) : null}
       {isDefault || kind === null ? null : (

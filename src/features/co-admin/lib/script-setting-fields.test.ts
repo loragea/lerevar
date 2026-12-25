@@ -16,7 +16,8 @@ test("a value keeps the type that the setting has", () => {
   assert.equal(parsed("5", "6"), "6");
   assert.equal(parsed(5, " 6 "), 6);
   assert.equal(parsed(0.5, "-0,25"), -0.25);
-  for (const typed of ["", "six", "1e3", "0x10", "1 2"]) {
+  assert.equal(parsed(0.5, "0,125"), 0.125);
+  for (const typed of ["", "six", "1e3", "0x10", "1 2", "1,500"]) {
     assert.equal(parsedValue({ value: 5, default: 5 }, typed), null, typed);
   }
   assert.deepEqual(parsed(["a"], "b\n\n c d\n"), ["b", " c d"]);
