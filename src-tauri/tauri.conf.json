@@ -15,6 +15,7 @@
         "title": "Lerevar",
         "width": 1400,
         "height": 1000,
+        "preventOverflow": true,
         "decorations": false
       }
     ],
