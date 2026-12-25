@@ -1173,8 +1173,8 @@ tried.
 
 Each admin record carries a **role**, and a role is a named set of
 capabilities (`status`, `stage`, `apply`, `restart`, `settings`, `servers`,
-`manage-admins`) declared in one table in the code. Only `admin` exists today and it grants all of them,
-which is why `--role` can be left off. Routes ask for a capability, never for
+`scripts`, `manage-admins`) declared in one table in the code. Only `admin` exists today and it
+grants all of them, which is why `--role` can be left off. Routes ask for a capability, never for
 "is this an admin", so narrower roles are a table entry rather than a rewrite.
 A role name in `admins.json` that this build does not know authenticates
 nothing — the daemon warns once and treats those records as inert.

@@ -11,6 +11,7 @@ mod host_text;
 pub mod load_order;
 pub mod problem;
 pub mod saved_hosts;
+pub mod scripts;
 pub mod server;
 pub mod servers;
 pub mod settings;
