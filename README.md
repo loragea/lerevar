@@ -40,6 +40,8 @@ Lerevar is a desktop companion for [TES3MP](https://tes3mp.com/) that keeps ever
 - [For server owners](#for-server-owners)
 - [Headless hosting](#headless-hosting)
 - [For players joining a server](#for-players-joining-a-server)
+  - [Your first server](#your-first-server)
+  - [When something goes wrong](#when-something-goes-wrong)
 - [Installing](#installing)
 - [First-time setup](#first-time-setup)
 - [Dashboard and instances](#dashboard-and-instances)
@@ -96,15 +98,20 @@ You do not need to understand manifests, HTTP, or OpenMW cfg files to use Lereva
 
 ## For server owners
 
-1. **Create an owned instance** from the dashboard (name, game port, password).
-2. **Open the data manager** — scan mod folders, set load order, or import from Mod Organizer 2.
-3. **Save and host your manifest** — this activates sync for that instance and publishes your list to connected players.
-4. **Launch the TES3MP server** from the instance page. It runs as long as Lerevar is open: closing the app stops it.
-5. **Share** your public IP, Lerevar sync port, TES3MP game port, and password with players.
+This is hosting from the app, on your own computer. For a server that runs without you, see [Headless hosting](#headless-hosting).
+
+1. **Create an owned instance:** **Owned Instances**, then **New Instance**. Choose the TES3MP release, a name and a server password.
+2. **Open data manager** on the instance's page — scan mod folders, set load order, or import from Mod Organizer 2.
+3. **Save & host manifest** — this activates sync for that instance and publishes your list to connected players.
+4. **Launch server** on the instance's page. It runs as long as Lerevar is open: closing the app stops it.
+5. **Open both ports** in your firewall and forward them on your router: the Lerevar sync port (TCP, `25567`) and the TES3MP game port (UDP, `25565`).
+6. **Give your players** your public IP address and the server password. If your sync port is another one, put it behind the address: `203.0.113.7:25570`. Lerevar tells their game the game port.
+
+Under **Suggest this runtime to players** on the instance's page you can name the TES3MP release that you use. Players then get it with one button.
 
 > **Note:** Generating a manifest from the data manager will take a while depending on the size of your mod list, so be patient. Lerevar syncing works through checking the checksum of files so those checksums have to be generated. Lerevar will do this process in parallel and use all available CPU power but it can still take some time.
 
-When you change mods, save and host again. Players pick up deltas on their next sync or launch.
+When you change mods, press **Save & host manifest** again. Players pick up deltas on their next sync or launch.
 
 You can also **launch the client from the same owned instance** to connect to your own server locally — Lerevar keeps client and server configs aligned.
 
@@ -118,25 +125,18 @@ app: it rebuilds the instance's manifest, serves it and the mod files to Lerevar
 server — the same `lerevar-core` code paths the app uses, the same config file
 and manifest format.
 
-```bash
-sudo apt install ./lerevar-host_<version>_amd64.deb       # or build from source
-lerevar-host --config /etc/lerevar/config.json --check   # what would be hosted?
-lerevar-host --config /etc/lerevar/config.json           # host it
-```
-
-It runs in the foreground and logs to stderr, so a service manager owns it; an
-example systemd unit ships in
-[`packaging/systemd/lerevar-host.service`](packaging/systemd/lerevar-host.service).
-Setting up an instance by hand (layout, config file, load order, mod updates,
-ports) is covered in **[docs/headless-hosting.md](docs/headless-hosting.md)**.
+There is a Debian package with a systemd service. **[From nothing to a running
+server](docs/headless-hosting.md#from-nothing-to-a-running-server)** takes you
+from a fresh Debian or Ubuntu to one that friends can join, in nine steps. The
+rest of that guide covers the details, other distributions, HTTPS and co-admins.
 
 ### Co-admins
 
 The owner of such a server can let others change its mods. Each of them gets a
 token, and does the rest in the app:
 
-1. Open the server under **Synced instances** and follow **Change the server's mods** at the bottom of its page. Someone who has not joined finds **Change its mods from here** under the list of synced instances, and types the server's address.
-2. Look at the address the token will be sent to, and paste the token. Lerevar remembers it on this computer.
+1. Open the server under **Synced instances** and follow **Change the server's mods** at the bottom of its page. Someone who has not joined finds **Change its mods from here** under the list of synced instances, then **Add a server**, and types the server's address.
+2. Look at the address the token will be sent to, paste the token and press **Save and open**. Lerevar remembers it on this computer.
 3. Upload mod archives, turn packages and plugins on and off, move them, or remove them. All of this waits on the host, and players notice nothing yet. The page lists what would change.
 4. **Apply for all players**, or throw the changes away. Players get the new mods at their next sync.
 5. **Restart the game server** when the players are ready for it, since it throws everyone out. Until then it runs with the old mod list.
@@ -152,13 +152,39 @@ How to make a token, and how to do the same from a terminal, is in
 
 ## For players joining a server
 
-1. **Create a new connection** (synced instance) with the host’s address, Lerevar sync port, and sync password if required. A bare hostname is tried on the sync port and then over `https://`; a full `https://` URL from the host skips that guess.
-2. **Have your own Morrowind ready** — a server never sends the game's own files. If your copy lacks one the server needs, such as an expansion, or is an edition it does not accept, Lerevar tells you before it downloads anything. See [What Lerevar does not install](docs/installing.md#what-lerevar-does-not-install).
-3. **Wait for the initial sync** — first connect may take a while depending on mod list size. Files you already have from another server you joined are not downloaded again, and take up room only once when both servers' folders are on the same drive. They are then the same file, so changing one by hand changes it for both.
-4. **Launch the client** from the instance page — Lerevar checks for updates, syncs if needed, then starts TES3MP.
-5. **Stay up to date** — use **Sync from host** or simply launch again after the host updates mods.
+You need three things: **your own copy of Morrowind**, installed, with its two expansions (the Game of the Year Edition on Steam and GOG has them), and from your friend the **address** and the **password** of the server. A server never sends the game's own files.
 
-Connection details can be edited later from the instance settings page without recreating the connection.
+### Your first server
+
+1. **[Install Lerevar](#installing)** and start it. Choose **I'm joining a friend's server**.
+2. **Your Morrowind.** Lerevar shows the copy it found: press **Use this**. If it found none, or the wrong one, press **Browse** (after **Choose another**) and pick the file `Morrowind.esm` in the game's `Data Files` folder.
+3. **Continue** past the folder where Lerevar keeps things and a short guide.
+4. **Paste the address, type the password** and press **Connect**. Lerevar shows the server's name and how much there is to download. **Download & join** gets the TES3MP that the server uses.
+5. **Launch client** on the server's page. The first time it downloads the mods, which can take long, and then starts the game and connects by itself.
+6. **In the game,** type a name for your character, and then a password **that you make up now**. It is for this character, and not the one your friend gave you. The server waits a minute for it. Both are asked for each time you play, so remember them. Then you make your character.
+
+From then on it is **Launch client** alone: Lerevar looks for changed mods, downloads them and starts the game. **Sync from host** downloads them without playing.
+
+If your copy of Morrowind lacks a file that the server needs, or is an edition it does not accept, Lerevar says so before it downloads anything. See [What Lerevar does not install](docs/installing.md#what-lerevar-does-not-install). On Linux the game may need a library that your system does not have: see [Runtime health check](#runtime-health-check).
+
+### Another server
+
+Open **Synced Instances**, then **New Connection**. Enter the address under **Lerevar host** and the **Sync password**, and press **Test connection**: that also chooses the TES3MP that the server suggests. Give the connection a name, press **Create & sync**, and then **Launch client** on its page.
+
+Files you already have from another server you joined are not downloaded again, and take up room only once when both servers' folders are on the same drive. They are then the same file, so changing one by hand changes it for both.
+
+If the address or the password changes, change it under **Settings** on the server's page. You need not join again.
+
+### The address
+
+It can be a name or an IP address (`mw.example.org`), one with a port (`mw.example.org:25567`), or a full `https://` address. Paste it as your friend gave it. A name without a port is tried on the sync port, `25567` unless you changed it, and then over `https://`.
+
+### When something goes wrong
+
+Lerevar says what is wrong and what you can do. If that does not help, send its message to whoever invited you. If Lerevar itself is at fault, [report it](https://github.com/loragea/lerevar/issues/new): what you did, what you saw, Windows or which Linux, and these files if you can. Look through them for addresses and names that you do not want to be public.
+
+- **Lerevar's log,** `Lerevar.log`, in `~/.local/share/io.github.loragea.lerevar/logs` on Linux and in `%LOCALAPPDATA%\io.github.loragea.lerevar\logs` on Windows.
+- **The game's log,** the newest `tes3mp-client-….log`. Press **Instance folder** on the server's page and look in `profile`, `config`, `openmw`. For official TES3MP 0.8.1 on Windows it is in `Documents\My Games\OpenMW`.
 
 ### Trusted runtime sources
 
@@ -172,7 +198,7 @@ When a server suggests a build from a repository you already trust, joining asks
 
 ### Runtime health check
 
-Every runtime install ends with two checks: that the expected files landed, and — on Linux — that the client actually starts, by running it once with `--version`. A Linux build can have every file in place and still fail to launch because the distribution is missing a shared library it links against, which otherwise shows up much later as a client that exits immediately. When that happens Lerevar names the missing libraries and the package to install for each on Debian/Ubuntu, Fedora and Arch, both after the install and in the launch error itself. A failed check never undoes the install — the files are fine, the machine is missing something. `lerevar-cli runtime-check <install-dir>` runs the same check on its own.
+Every runtime install ends with two checks: that the expected files landed, and — on Linux — that the client actually starts, by running it once with `--version`. A Linux build can have every file in place and still fail to launch because the distribution is missing a shared library it links against, which otherwise shows up much later as a client that exits immediately. When that happens **Launch client** names the missing libraries and the package to install for each on Debian/Ubuntu, Fedora and Arch. Install those, for example with `sudo apt install <packages>`, and launch again. A failed check never undoes the install — the files are fine, the machine is missing something. `lerevar-cli runtime-check <install-dir>` runs the same check on its own.
 
 ---
 
@@ -200,12 +226,16 @@ source instead, see [Building from source](#building-from-source).
 
 ## First-time setup
 
-On first launch, Lerevar guides you through:
+On first launch, Lerevar asks **How will you play?** You can do both later.
+
+**I'm joining a friend's server** is described step by step under [Your first server](#your-first-server).
+
+**I'm hosting** goes through:
 
 1. **Data directory** — where instances, TES3MP files, and synced mod data live (separate from the app itself).
-2. **Morrowind installation** — path to your Data Files / `Morrowind.esm` for OpenMW scaffolding.
+2. **Morrowind installation** — pick your `Morrowind.esm` and press **Generate Lerevar OpenMW scaffold**.
 3. **Sync port** — default `25567`; used by Lerevar’s local sync server (not the TES3MP game port).
-4. **In-app guide** — overview of hosting vs joining; read both paths before finishing setup.
+4. **In-app guide** — hosting and joining; scroll to the end of both tabs to go on.
 
 The sync server runs on that port once you have an instance of your own to host. If you only join servers, Lerevar opens no port.
 
