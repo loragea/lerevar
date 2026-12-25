@@ -156,7 +156,9 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   platform; for the frontend, `pnpm typecheck`. On every push to a branch
   other than `main`, and on pull requests, CI runs the tests on Linux and on
   Windows, clippy and the typecheck, and installs and starts the app on
-  Windows.
+  Windows. When `packaging/`, the fence or that job itself changed, it also follows
+  `docs/headless-hosting.md` with the daemon's deb on fresh Debian and Ubuntu
+  machines (`.github/scripts/host-package.sh`).
 - **A rule the change adds, or a bug it fixes, gets a test** that fails without
   the change; watch it fail once. Plain wiring and wording need none.
 - **What a host sends is untrusted input.** A host may be hijacked, so nothing
