@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lerevar_core::data::InstanceConfig;
-use lerevar_core::instance_data::{build_manifest, load_load_order, scan_and_merge_load_order};
+use lerevar_core::instance_data::{
+    build_manifest, load_load_order, manifest_path, save_load_order, scan_and_merge_load_order,
+};
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
@@ -159,4 +161,40 @@ async fn of_two_files_that_differ_in_case_a_player_gets_one() {
         std::fs::read(trial.players("Armor/meshes/boots.nif")).unwrap(),
         b"boots"
     );
+}
+
+#[tokio::test]
+async fn a_host_sends_none_of_its_own_paths() {
+    let trial = Trial::new();
+    let game = trial.0.join("host/Morrowind/Data Files");
+    std::fs::create_dir_all(&game).unwrap();
+    write(&trial.hosts("Armor/helm.nif"), b"helm");
+    trial.publish();
+    let data_dir = trial.hosts("");
+    let mut order = load_load_order(&data_dir).unwrap();
+    order.base_game_data = Some(game.display().to_string());
+    save_load_order(&data_dir, &order).unwrap();
+    trial.publish();
+    let stored = std::fs::read_to_string(manifest_path(&data_dir)).unwrap();
+    let folder = trial.0.file_name().unwrap().to_str().unwrap();
+    assert!(stored.contains(folder), "nothing to leave out: {stored}");
+
+    let port = trial.host().await;
+    let get = |route: &'static str| async move {
+        let answer = reqwest::get(format!("http://127.0.0.1:{port}{route}"));
+        answer.await.unwrap().text().await.unwrap()
+    };
+    let routes = ["/", "/manifest", "/packages/x/files/helm.nif"];
+    for route in routes {
+        let sent = get(route).await;
+        assert!(!sent.contains(folder), "{route}: {sent}");
+    }
+    std::fs::remove_file(trial.0.join("host/tes3mp/tes3mp-server-default.cfg")).unwrap();
+    for route in routes {
+        let sent = get(route).await;
+        assert!(
+            !sent.is_empty() && !sent.contains(folder),
+            "{route}: {sent}"
+        );
+    }
 }

@@ -5,13 +5,13 @@ use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 use tokio::fs::File;
 use tokio_util::io::ReaderStream;
 
-use crate::instance_data::{load_manifest, manifest_path, LerevarManifest};
+use crate::instance_data::{load_manifest, LerevarManifest};
 use crate::instance_settings::enforces_data_files;
 use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use crate::lerevar_server::state::ServerContext;
@@ -103,7 +103,6 @@ pub fn router() -> Router<Arc<ServerContext>> {
     Router::new()
         .route("/", get(root_manifest_summary))
         .route("/manifest", get(get_full_manifest))
-        .route("/download", post(acknowledge_download))
         .route(
             "/packages/{package_id}/files/{*file_path}",
             get(serve_package_file),
@@ -157,9 +156,13 @@ impl InForce {
         let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(&instance_root));
         let password = settings
             .map_err(|error| {
+                // Anybody can ask, and the error names folders of the host.
+                log::error!("Players are turned away: {error}");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("Failed to read TES3MP server password: {error}"),
+                    "The settings of the TES3MP server cannot be read. The log of Lerevar on \
+                     the host says why."
+                        .to_string(),
                 )
             })?
             .password;
@@ -258,6 +261,14 @@ async fn root_manifest_summary(
     )))
 }
 
+/// Where the host keeps its files is nobody else's business, and on Windows it names the
+/// owner. Players have folders of their own.
+fn leave_out_own_paths(manifest: &mut LerevarManifest) {
+    manifest.base_game_data = None;
+    // Older apps want the field.
+    manifest.resolved.data_paths.clear();
+}
+
 async fn get_full_manifest(
     State(state): State<Arc<ServerContext>>,
     headers: HeaderMap,
@@ -266,6 +277,7 @@ async fn get_full_manifest(
     let data_dir = hosting_data_dir(&state).await?;
     let mut manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
     in_force.put_into(&mut manifest);
+    leave_out_own_paths(&mut manifest);
 
     // Clients stop a player whose files the server would refuse. A server that
     // compares nothing refuses no edition, and an empty checksum list is how
@@ -288,27 +300,6 @@ async fn get_full_manifest(
         }
     }
     Ok(Json(manifest))
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DownloadAck {
-    message: String,
-    manifest_path: String,
-}
-
-async fn acknowledge_download(
-    State(state): State<Arc<ServerContext>>,
-    headers: HeaderMap,
-) -> Result<Json<DownloadAck>, (StatusCode, String)> {
-    verify_sync_password(&state, &headers)?;
-    let data_dir = hosting_data_dir(&state).await?;
-    let path = manifest_path(&data_dir);
-    Ok(Json(DownloadAck {
-        message: "Download acknowledged. Fetch files per package from /packages/{id}/files/..."
-            .to_string(),
-        manifest_path: path.to_string_lossy().into_owned(),
-    }))
 }
 
 async fn serve_package_file(
