@@ -30,6 +30,7 @@ fn cleaned(mut scripts: AdminServerScripts) -> AdminServerScripts {
         words(&mut script.about);
         script.tag = script.tag.as_deref().map(host_name);
     }
+    scripts.by = scripts.by.as_deref().map(host_name);
     for set in &mut scripts.earlier {
         set.by = host_name(&set.by);
     }

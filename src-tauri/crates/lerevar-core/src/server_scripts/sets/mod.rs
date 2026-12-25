@@ -21,7 +21,6 @@
 //! beside the real one, [`change`] is what the routes do, and [`start`] what a start of the
 //! game does with the set that counts.
 
-mod aftercare;
 mod change;
 mod choice;
 mod loader;

@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use super::choice::Given;
 use super::trial::{try_out, Run};
-use super::{aftercare, settings, Files, Set, SetScript, Sets, VERSION};
+use super::{settings, Files, Set, SetScript, Sets, VERSION};
 use crate::admin::{
     AdminScriptSet, AdminScriptSettingsKind, AdminScriptsBack, AdminScriptsChange,
     AdminServerScript, AdminServerScripts, ADMIN_SCRIPTS_EVENT,
@@ -22,6 +22,8 @@ use crate::instance_setup::{instance_tes3mp_dir, server_home};
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::Limits;
 use crate::reporter::emit_event;
+use crate::server_scripts::problem::{forget_problem, problem};
+use crate::server_scripts::worlds::world_copies;
 
 /// Why the scripts stay as they are, in a sentence for the co-admin.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,7 +154,7 @@ impl Server<'_> {
             scripts,
         };
         let set = self.sets().count(made, set)?;
-        if let Err(error) = aftercare::forget_problem(self.data_dir) {
+        if let Err(error) = forget_problem(self.data_dir) {
             log::error!("{}{error}", self.ctx.log_label);
         }
         let event = AdminScriptsEvent {
@@ -170,6 +172,10 @@ pub(crate) fn show(server: Server) -> AdminServerScripts {
     let sets = server.sets();
     let current = server.current();
     let number = current.as_ref().map_or(0, |set| set.number);
+    let (by, at) = current
+        .as_ref()
+        .map(|set| (set.by.clone(), set.at.clone()))
+        .unzip();
     let has = current.as_ref().map(|set| &*set.scripts);
     let has = has.unwrap_or_default();
     let approved = server.approved();
@@ -225,17 +231,19 @@ pub(crate) fn show(server: Server) -> AdminServerScripts {
                 .collect(),
         })
     });
-    let copies = aftercare::world_copies(server.data_dir);
+    let copies = world_copies(server.data_dir);
     let started = game_server::started_with_scripts(server.ctx);
     AdminServerScripts {
         can_change: because.is_none(),
         cannot_change_because: because,
         set: number,
+        by,
+        at,
         wait_for_restart: started.is_some_and(|started| started != number),
         own_files: own_files(server.instance_root),
         scripts: scripts.collect(),
         earlier: earlier.collect(),
-        problem: aftercare::problem(server.data_dir, number),
+        problem: problem(server.data_dir, number),
         world_copies: copies.from,
         world_copy_problem: copies.problem,
     }
@@ -357,8 +365,7 @@ fn with_files(sets: &Sets, set: &Set) -> Result<Vec<(SetScript, Files)>, NotChan
 
 /// `POST /admin/scripts/dismiss`.
 pub(crate) fn dismiss_problem(server: Server) -> Result<AdminServerScripts, NotChanged> {
-    aftercare::forget_problem(server.data_dir)
-        .map_err(|error| NotChanged::new(Reason::Failed, error))?;
+    forget_problem(server.data_dir).map_err(|error| NotChanged::new(Reason::Failed, error))?;
     Ok(show(server))
 }
 

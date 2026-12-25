@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use super::settings::bring_settings;
 use super::trial::bring_data;
-use super::{aftercare, read_json, write_json, Set, Sets};
+use super::{read_json, write_json, Set, Sets};
 use crate::instance_setup::{instance_tes3mp_dir, server_home, OpenFolder};
+use crate::server_scripts::worlds::copy_world;
+use crate::server_scripts::Recipe;
 
 #[derive(Serialize, Deserialize)]
 struct Started {
@@ -46,6 +48,12 @@ impl StartWith {
         self.set.as_ref().map_or(0, |set| set.number)
     }
 
+    /// Those that co-admins chose, for a set that has any.
+    pub fn recipes(&self) -> Vec<Recipe> {
+        let scripts = self.set.iter().flat_map(|set| &set.scripts);
+        scripts.map(|script| script.recipe.clone()).collect()
+    }
+
     /// What TES3MP is to be shown, for a set with scripts in it. Without one it starts as if
     /// Lerevar knew no scripts.
     pub fn lua_folder(&self) -> Option<PathBuf> {
@@ -72,9 +80,8 @@ impl StartWith {
             return;
         }
         let tes3mp = instance_tes3mp_dir(instance_root);
-        if let Err(error) = aftercare::copy_world(data_dir, &tes3mp, ending) {
-            log::warn!("{error}");
-        }
+        // It logs why there is none, and co-admins see it with the scripts.
+        let _ = copy_world(data_dir, &tes3mp, ending);
         if let Err(error) = self.bring_data(&tes3mp) {
             log::error!("The files and settings of server scripts are not in server/data: {error}");
         }

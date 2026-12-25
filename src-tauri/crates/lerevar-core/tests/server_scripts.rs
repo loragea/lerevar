@@ -331,11 +331,15 @@ async fn a_choice_counts_from_the_next_start_on_and_brings_what_it_needs() {
     server.copies.publish("helper", 1, "echo helper is here");
     let before = server.show().await;
     assert_eq!(before["set"], 0);
+    assert_eq!([&before["by"], &before["at"]], [&Value::Null; 2]);
     assert_eq!(before["canChange"], true, "{before}");
 
     let (status, shown) = server.choose(0, &[("needy", 1)]).await;
     assert_eq!(status, 200, "{shown}");
     assert_eq!(shown["set"], 1);
+    assert_eq!(shown["by"], "ada");
+    let at = shown["at"].as_str().unwrap();
+    chrono::DateTime::parse_from_rfc3339(at).unwrap();
     assert_eq!(shown["waitForRestart"], true);
     assert_eq!(names(&shown), ["helper", "needy"]);
     assert_eq!(shown["scripts"][0]["addedUnasked"], true);
@@ -415,6 +419,55 @@ async fn scripts_that_fail_in_the_trial_change_nothing() {
     let (_, refused) = server.choose(0, &[("bad", 2)]).await;
     let error = refused["error"].as_str().unwrap();
     assert!(error.contains("ended while bad was starting"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_that_stops_the_game_is_named_until_somebody_has_seen_it() {
+    let Some(fence) = fence() else { return };
+    let server = Server::start(fence).await;
+    write(&server.world().join("world/world.json"), b"the old world");
+    server.copies.publish(
+        "later",
+        1,
+        "[ -e server/data/custom/now ] && {\n\
+         echo '  what():  [Lerevar] script later failed: swordfish is wrong' >&2; exit 134; }",
+    );
+    let (status, shown) = server.choose(0, &[("later", 1)]).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(shown["worldCopies"], json!([]));
+    server.restart().await.unwrap();
+    server.until_the_game_says("all scripts started").await;
+    let shown = server.show().await;
+    assert_eq!(shown["worldCopies"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["problem"], Value::Null);
+    let copy = server.own().join("worlds/1/data/world/world.json");
+    assert_eq!(std::fs::read(copy).unwrap(), b"the old world");
+
+    write(&server.world().join("custom/now"), b"");
+    let context = &server.host.context;
+    let loop_of_the_host = tokio::spawn(game_server::keep_running(context.clone()));
+    server.restart().await.unwrap();
+    let deadline = Instant::now() + DEADLINE;
+    let shown = loop {
+        let shown = server.show().await;
+        if !shown["problem"].is_null() {
+            break shown;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{:#?}",
+            server.host.journal.events()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(shown["problem"]["script"], "later");
+    assert_eq!(shown["problem"]["error"], "(not shown) is wrong");
+    std::fs::remove_file(server.world().join("custom/now")).unwrap();
+    let (_, shown) = server.ask(Some(json!({})), "/dismiss").await;
+    assert_eq!(shown["problem"], Value::Null, "{shown}");
+    assert_eq!(shown["set"], 1);
+    game_server::stop_for_good(context).unwrap();
+    loop_of_the_host.await.unwrap().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

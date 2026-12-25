@@ -17,6 +17,13 @@ pub struct AdminServerScripts {
     pub cannot_change_because: Option<String>,
     /// The number of the set, which a change names. 0 for a server that never had one.
     pub set: u32,
+    /// Who made that set. `null` for a server that never had one, and from a host that does
+    /// not say.
+    #[ts(optional = nullable)]
+    pub by: Option<String>,
+    /// When. RFC 3339.
+    #[ts(optional = nullable)]
+    pub at: Option<String>,
     /// Whether the game that runs now was started with another set.
     pub wait_for_restart: bool,
     /// How many files the owner has put into `server/scripts/custom` by hand.
