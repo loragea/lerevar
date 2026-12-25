@@ -51,8 +51,16 @@ impl std::fmt::Display for SourceProblem {
 /// Every call blocks. What comes back are plain files with plain relative names, within the
 /// limits of size and number.
 pub trait ApprovedScripts: Send + Sync {
+    /// The addresses that the owner has approved.
+    fn approved(&self) -> Vec<String>;
+
     /// The recipe that Lerevar ships for a script of this name in this source.
     fn suggested(&self, source: &str, name: &str) -> Option<Recipe>;
+
+    /// What comes along when a script needs `name` and the server has none of that name: the
+    /// recipe that Lerevar ships under it, whatever its source, and the version to choose.
+    /// `None` if it is on no list.
+    fn to_bring(&self, name: &str) -> Option<Result<(Recipe, AdminScriptVersion), SourceProblem>>;
 
     /// The files at `path` in `commit`.
     fn files(
