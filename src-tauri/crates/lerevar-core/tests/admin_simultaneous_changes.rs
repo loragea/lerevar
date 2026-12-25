@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use co_admin_host::{write, zip, CoAdminHost};
 use lerevar_core::admin::{
-    load_pending, staged_package_dir, UploadLimits, ADMIN_APPLY_EVENT, ADMIN_REQUEST_EVENT,
+    load_pending, staged_package_dir, ADMIN_APPLY_EVENT, ADMIN_REQUEST_EVENT,
     EXPECTED_REVISION_HEADER,
 };
 use serde_json::{json, Value};
@@ -166,6 +166,8 @@ async fn an_upload_on_its_way_keeps_nobody_else_from_changing_things() {
 #[cfg(unix)]
 #[tokio::test]
 async fn uploads_at_the_same_time_share_one_limit() {
+    use lerevar_core::admin::UploadLimits;
+
     let limits = UploadLimits {
         not_applied: 10 << 20,
         ..UploadLimits::default()
