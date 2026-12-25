@@ -72,31 +72,6 @@ fn quoted(text: &str) -> String {
     quoted + "\""
 }
 
-/// The names that a script may not take as its global: Lua's own, those of TES3MP 0.8.1
-/// and of its scripts, as they are when its server has started.
-pub(super) fn is_taken_global(name: &str) -> bool {
-    // An event that a later TES3MP brings is one of its own as well.
-    let is_event = name
-        .strip_prefix("On")
-        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
-    is_event || TAKEN.split_whitespace().any(|taken| taken == name)
-}
-
-const TAKEN: &str = "
-    _G _VERSION arg assert bit collectgarbage coroutine debug dofile error ffi gcinfo getfenv
-    getmetatable io ipairs jit load loadfile loadstring math module newproxy next os package pairs
-    pcall print rawequal rawget rawlen rawset require select setfenv setmetatable string table
-    tonumber tostring type unpack xpcall
-
-    Cell Database LoadBanList LoadDataFileList LoadedCells Menus ObjectLoops Player Players
-    RecordStore RecordStores SaveBanList StateHelper UpdateTime World WorldInstance animHelper
-    banList class clientDataFiles clientVariableScopes color commandHandler config contentFixer
-    customCommandHooks customEventHooks dataTableBuilder defaultCommands doesModuleExist
-    enumerations eventHandler fileHelper guiHelper hourCounter inventoryHelper jsonInterface
-    logicHandler menuHelper packetBuilder packetReader patterns pidsByIpAddress prefixZeroes
-    prequire speechCollections speechHelper stateHelper tableHelper tes3mp time updateTimerId
-";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,15 +101,5 @@ mod tests {
             assert!(words.all(is_known), "{line}");
         }
         assert!(own.contains(r#"global = "\093\093\195\169""#), "{own}");
-    }
-
-    #[test]
-    fn a_script_does_not_take_a_name_that_the_server_uses() {
-        for name in ["tes3mp", "Players", "string", "OnServerInit", "OnNewThing"] {
-            assert!(is_taken_global(name), "{name}");
-        }
-        for name in ["DataManager", "kanaBank", "Only", "Ontology"] {
-            assert!(!is_taken_global(name), "{name}");
-        }
     }
 }

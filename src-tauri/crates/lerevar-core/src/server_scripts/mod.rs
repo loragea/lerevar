@@ -10,6 +10,7 @@ pub mod recipe;
 pub(crate) mod sets;
 pub mod settings;
 pub mod sources;
+mod tes3mp;
 pub mod work_out;
 pub mod worlds;
 
