@@ -186,14 +186,63 @@ pub fn build_manifest(
         }
     }
 
-    let path = manifest_path(data_dir.as_path());
+    write_manifest(&data_dir, &manifest)?;
+    Ok(manifest)
+}
+
+fn write_manifest(data_dir: &Path, manifest: &LerevarManifest) -> Result<(), String> {
+    let path = manifest_path(data_dir);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
-    replace_file(&path, json.as_bytes()).map_err(|e| format!("Failed to write manifest: {e}"))?;
+    let json = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?;
+    replace_file(&path, json.as_bytes()).map_err(|e| format!("Failed to write manifest: {e}"))
+}
 
-    Ok(manifest)
+/// Takes a package that is deleted out of the manifest, and publishes nothing else: what has
+/// changed in the load order since stays with the host.
+pub(super) fn remove_from_manifest(
+    instance_root: &Path,
+    data_dir: &Path,
+    relative_dir: &str,
+) -> Result<(), String> {
+    let mut manifest = load_manifest(data_dir)?;
+    let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut manifest.packages)
+        .into_iter()
+        .partition(|package| package.relative_dir == relative_dir);
+    if gone.is_empty() {
+        return Ok(());
+    }
+    manifest.packages = stay;
+    let sizes = manifest.packages.iter().map(|p| p.total_size_bytes);
+    manifest.total_download_bytes = sizes.sum();
+    manifest.generated_at = Utc::now().to_rfc3339();
+    let order = LoadOrder {
+        content_order: Some(std::mem::take(&mut manifest.resolved.content)),
+        ..manifest.load_order(manifest.base_game_data.clone())
+    };
+    manifest.resolved = resolve_load_order(data_dir, &order)?;
+
+    // One from before manifests carried the list does without it.
+    if !manifest.required_data_files.is_empty() {
+        let tes3mp_dir = instance_tes3mp_dir(instance_root);
+        let mut required = build_required_data_files(&manifest.resolved, &tes3mp_dir)?;
+        // A file that has changed on disk since is not published either. But where the
+        // package had a plugin that another one has too, that other one counts now.
+        let had = |file: &str| {
+            let mut plugins = gone.iter().flat_map(|package| &package.plugins);
+            plugins.any(|plugin| plugin.file.eq_ignore_ascii_case(file))
+        };
+        for entry in required.iter_mut().filter(|entry| !had(&entry.file)) {
+            let mut told = manifest.required_data_files.iter();
+            if let Some(told) = told.find(|told| told.file.eq_ignore_ascii_case(&entry.file)) {
+                *entry = told.clone();
+            }
+        }
+        write_required_data_files(&tes3mp_dir, &required)?;
+        manifest.required_data_files = required;
+    }
+    write_manifest(data_dir, &manifest)
 }
 
 pub fn load_manifest(data_dir: &Path) -> Result<LerevarManifest, String> {

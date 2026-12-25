@@ -37,9 +37,7 @@ use crate::instance_setup::{
     instance_tes3mp_dir, read_tes3mp_server_settings, require_server_password, Tes3mpServerSettings,
 };
 use crate::lerevar_server::state::ServerContext;
-use crate::process_manager::{
-    launch_tes3mp_server, launch_tes3mp_server_requiring, ProcessManager, ProcessRole,
-};
+use crate::process_manager::{launch_tes3mp_server_as_published, ProcessManager, ProcessRole};
 use crate::sync_host::{set_hosting_password_and_name, SyncHostState};
 
 /// How long the loop waits for what.
@@ -496,13 +494,7 @@ fn start(
     set_hosting_password_and_name(&ctx.sync_host, id, password, name)?;
     server.state().started_with = Some(settings);
     let (sink, manager) = (ctx.sink.clone(), Arc::clone(manager));
-    let required = &manifest.required_data_files;
-    if required.is_empty() {
-        // One from before manifests carried the list.
-        launch_tes3mp_server(sink, manager, id, root, data_dir)?;
-    } else {
-        launch_tes3mp_server_requiring(sink, manager, id, root, required)?;
-    }
+    launch_tes3mp_server_as_published(sink, manager, id, root, data_dir, Some(&manifest))?;
     server.note_launch();
     log::info!("{label}TES3MP dedicated server launched for instance \"{id}\" on port {port}");
     Ok(())

@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::data::RequiredDataFileEntry;
 use crate::instance_data::{
     launch_cfg_path, launch_settings_overlay_path, resolve_instance_openmw_config,
-    write_instance_launch_cfg,
+    write_instance_launch_cfg, LerevarManifest,
 };
 use crate::instance_setup::{
     build_required_data_files, folders_to_search, instance_tes3mp_dir, write_required_data_files,
@@ -339,6 +339,25 @@ pub fn launch_tes3mp_server(
     let resolved = resolve_instance_openmw_config(data_dir)?;
     let required = build_required_data_files(&resolved, &tes3mp_dir)?;
     launch_tes3mp_server_requiring(sink, manager, instance_id, instance_root, &required)
+}
+
+/// Launches the dedicated server and has it require what `published` tells players, which
+/// may be another list than the one on disk now. Without a manifest, or with one from
+/// before it carried the list, it is the one on disk.
+pub fn launch_tes3mp_server_as_published(
+    sink: Arc<dyn EventSink>,
+    manager: Arc<ProcessManager>,
+    instance_id: &str,
+    instance_root: &Path,
+    data_dir: &Path,
+    published: Option<&LerevarManifest>,
+) -> Result<(), String> {
+    match published.map(|manifest| &manifest.required_data_files) {
+        Some(required) if !required.is_empty() => {
+            launch_tes3mp_server_requiring(sink, manager, instance_id, instance_root, required)
+        }
+        _ => launch_tes3mp_server(sink, manager, instance_id, instance_root, data_dir),
+    }
 }
 
 /// Launches the dedicated server and has it require `required` of players.

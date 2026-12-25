@@ -109,7 +109,7 @@ pub fn activate_hosting_instance(
     let data_dir = resolve_package_data_dir(&instance);
     let manifest = load_manifest(&data_dir).map_err(|_| {
         format!(
-            "No manifest found at {}. Open the data manager, save your load order, and use \"Save & host manifest\" first.",
+            "No manifest found at {}. Open the data manager and press \"Save & host manifest\" first.",
             manifest_path(&data_dir).display()
         )
     })?;

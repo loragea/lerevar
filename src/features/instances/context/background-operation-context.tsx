@@ -13,7 +13,6 @@ import {
 export type BackgroundOperationKind =
   | "scanInstanceData"
   | "importMo2Modlist"
-  | "saveLoadOrder"
   | "writeLaunchCfg"
   | "hostManifest"
   | "createInstance"
@@ -45,7 +44,6 @@ export type BackgroundOperation = {
 const OPERATION_LABELS: Record<BackgroundOperationKind, string> = {
   scanInstanceData: "Scanning data directory",
   importMo2Modlist: "Importing MO2 modlist",
-  saveLoadOrder: "Saving load order",
   writeLaunchCfg: "Writing launch config",
   hostManifest: "Building sync manifest",
   createInstance: "Creating instance",

@@ -10,6 +10,8 @@ use super::paths::{ensure_instance_data_layout, launch_cfg_dir, launch_cfg_path}
 use super::resolver::{resolve_load_order, resolve_synced_load_order};
 use super::types::ResolvedOpenMwConfig;
 
+/// What the game loads in this instance: the mods of its manifest, which are those that the
+/// players of a server have. A host may have changed the load order since it was published.
 pub fn resolve_instance_openmw_config(data_dir: &Path) -> Result<ResolvedOpenMwConfig, String> {
     let load_order = load_load_order(data_dir)?;
     if let Ok(manifest) = load_manifest(data_dir) {
@@ -17,7 +19,8 @@ pub fn resolve_instance_openmw_config(data_dir: &Path) -> Result<ResolvedOpenMwC
             data_dir,
             &manifest.instance_settings,
         );
-        resolve_synced_load_order(data_dir, &load_order, &manifest)
+        let published = manifest.load_order(load_order.base_game_data);
+        resolve_synced_load_order(data_dir, &published, &manifest)
     } else {
         resolve_load_order(data_dir, &load_order)
     }

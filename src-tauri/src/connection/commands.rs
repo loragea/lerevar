@@ -13,8 +13,8 @@ use crate::instance_setup::{
     write_owned_client_connection, write_tes3mp_client_connection,
 };
 use crate::process_manager::{
-    launch_tes3mp_client, launch_tes3mp_server, stop_tes3mp_process, GlobalProcessStatus,
-    ProcessManager, ProcessRole,
+    launch_tes3mp_client, launch_tes3mp_server_as_published, stop_tes3mp_process,
+    GlobalProcessStatus, ProcessManager, ProcessRole,
 };
 use crate::reporter::{emit_event, EventSink, TauriEventSink};
 use crate::sync_client::{
@@ -438,12 +438,13 @@ pub fn launch_instance_server(
 
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
     let data_dir = resolve_package_data_dir(&instance);
-    launch_tes3mp_server(
+    launch_tes3mp_server_as_published(
         sink,
         process_manager.inner().clone(),
         &instance_id,
         Path::new(&instance.path),
         &data_dir,
+        load_manifest(&data_dir).ok().as_ref(),
     )?;
     set_hosting_sync_password(&sync_host, &instance_id, password)
 }

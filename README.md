@@ -119,7 +119,7 @@ Under **Suggest this runtime to players** on the instance's page you can name th
 
 > **Note:** Generating a manifest from the data manager will take a while depending on the size of your mod list, so be patient. Lerevar syncing works through checking the checksum of files so those checksums have to be generated. Lerevar will do this process in parallel and use all available CPU power but it can still take some time.
 
-When you change mods, press **Save & host manifest** again. Players pick up deltas on their next sync or launch.
+Each change to the list is saved as you make it, but players do not get it before you press **Save & host manifest** again. The data manager says when what they get is not what you see. They pick up the changes on their next sync or launch.
 
 You can also **launch the client from the same owned instance** to connect to your own server locally — Lerevar keeps client and server configs aligned.
 

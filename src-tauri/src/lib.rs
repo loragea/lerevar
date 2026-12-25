@@ -58,6 +58,7 @@ pub(crate) use lerevar_core::AppState;
 use crate::data::GithubReleaseResponse;
 use crate::data::LerevarConfig;
 use crate::data::NewInstanceConfig;
+use crate::instance_data::commands::ModListTurn;
 use crate::process_manager::ProcessManager;
 use crate::reporter::{EventSink, TauriEventSink};
 use crate::sync_client::SyncCoordinator;
@@ -400,6 +401,7 @@ pub fn run() {
             app.manage(sync_host.clone());
             app.manage(manifest_cache.clone());
             app.manage(Arc::new(SyncCoordinator::new()));
+            app.manage(ModListTurn::default());
             app.manage(Arc::new(ProcessManager::new()));
             app.manage(SavedHosts::beside(&config::lerevar_config_file_path()));
             app.manage(AdminUploads::default());
@@ -471,13 +473,12 @@ pub fn run() {
             set_morrowind_data_files,
             unique_synced_instance_name,
             instance_data::commands::scan_instance_data,
-            instance_data::commands::get_instance_load_order,
-            instance_data::commands::save_instance_load_order,
+            instance_data::commands::get_instance_mods,
+            instance_data::commands::edit_instance_mods,
             instance_data::commands::delete_instance_package,
             instance_data::commands::import_mo2_modlist_csv,
             instance_data::commands::resolve_instance_openmw,
             instance_data::commands::write_instance_launch_cfg,
-            instance_data::commands::save_and_host_instance,
             instance_data::commands::build_instance_manifest,
             instance_data::commands::validate_instance_manifest,
             instance_data::commands::set_hosting_instance,
