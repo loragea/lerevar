@@ -64,7 +64,9 @@ mod windows {
     }
 
     /// Windows ends a program five seconds after it has said yes, and waits longer for the
-    /// answer. It then shows the reason, and whoever sits there can still go on at once.
+    /// answer. The reason is for the list of programs that it waits for, on which whoever
+    /// sits there can go on at once. Where somebody forces the restart, as an administrator
+    /// can from elsewhere, there are about five seconds in all.
     fn stop_server(window: HWND, manager: &ProcessManager) {
         if !server_runs(manager) {
             return;
