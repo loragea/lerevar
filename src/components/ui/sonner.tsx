@@ -39,6 +39,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           ...toastColours("warning", "--warning"),
           ...toastColours("error", "--destructive-text"),
           "--border-radius": "var(--radius)",
+          fontFamily: "var(--app-font-sans)",
         } as React.CSSProperties
       }
       toastOptions={{
