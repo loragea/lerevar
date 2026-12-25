@@ -214,7 +214,7 @@ export function hasTaken(
     );
   const names = new Set(sent.map(({ name }) => name));
   return (
-    sent.every(({ settings }) => Object.keys(settings).length === 0) &&
+    sent.every(({ settings }) => Object.keys(settings ?? {}).length === 0) &&
     sent.every(isIn) &&
     scripts.every(({ name, addedUnasked }) => addedUnasked || names.has(name))
   );
