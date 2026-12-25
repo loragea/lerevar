@@ -1203,18 +1203,17 @@ curl -X POST -H "$A" -H 'Content-Type: application/json' \
 }
 ```
 
-A script that Lerevar has no recipe for needs a `recipe` as well. What a script needs is added,
-and goes again with the last that needs it.
+A script that is not on Lerevar's own list needs a `recipe` as well, which says how it is loaded.
+[`found`](#the-sources-over-http) has it. What a script needs is added, and goes again with the
+last that needs it.
 
 **A choice is tried before it counts.** The host starts the server once more beside the real
 one, with the new scripts: in the [fence](#the-fence-round-the-game-server) and without any
 network, with an empty world, another password and copies of the files in `server/data/custom`.
-It has 20 seconds to start and then has to stay up for three. If scripts keep settings in files of
-their own, there are two such starts: one that shows what each version sets by itself, and one
-with the settings that will count. So the answer takes some seconds, and the game goes on
-meanwhile. If the server does not come up, the answer is `409` with the script
-and its error, and nothing is changed. What a script does later, as when a player joins, no
-trial can tell.
+It has 20 seconds to start and then has to stay up for three. There is a second such start if
+scripts keep settings in files of their own: the first shows what each version sets by itself. The
+game goes on meanwhile. If the server does not come up, the answer is `409` with the script and its
+error, and nothing is changed. What a script does later, as when a player joins, no trial can tell.
 
 Your own `customScripts.lua` runs in the trial too. Without a network, and with the folders that
 you have opened with `write` only readable, it may fail there. That keeps nobody from choosing
@@ -1222,8 +1221,8 @@ scripts as long as it fails in the same way with the scripts from before, which 
 shows. If it ends the server or never comes to an end, the answer says that the cause is this file
 and none of the chosen scripts.
 
-**The scripts count from the next start of the game,** as `waitForRestart` says. A change
-restarts nothing.
+**The scripts count from the next start of the game,** also one after a crash. A change restarts
+nothing. `waitForRestart` is `true` while a game runs that was started with another choice.
 
 **Going back.** The last ten choices are kept, and `earlier` lists them. This makes the one
 with the number `to` count again, as a new choice and without a trial:
@@ -1237,8 +1236,8 @@ A choice with a script that stopped the game has `stoppedTheGame` in that list. 
 from a source that you have withdrawn cannot be taken, and `cannotGoBackBecause` says so, unless
 the server has that script now at the same version.
 
-The world does not go back with them. Neither do the files that scripts keep in
-`server/data/custom`, but for their settings.
+The settings go back with the scripts. The world does not, and neither does anything else that
+scripts keep in `server/data/custom`.
 
 **A script's settings.** This lists what can be set in one script, each with a `key`, its `value`
 and the version's own as `default`:
@@ -1283,12 +1282,13 @@ it cannot write. `server/scripts/customScripts.lua` and `server/scripts/custom` 
 are loaded first. A co-admin's script is refused if you have one of its name there. Data files
 that come with a script are put into `server/data/custom` once, and stay when the script goes.
 
-**A server with such scripts starts only in the fence.** Where there is none, co-admins can only
-take scripts out, and a server that has some stays down until they are out or the fence works.
+**A server with such scripts starts only in the fence.** Where there is none, a server that has
+some stays down until the fence works or a co-admin has taken all of them out.
 
-It answers `412` when somebody else has changed the scripts since, `404` for a version, a
-source or a choice that is not there, `400` for a choice that it cannot read, and `507` when
-the disk has no room. The log says who chose which scripts.
+Besides the `409` of a trial there is one for scripts that cannot be together and for a host that
+takes none. It answers `412` when somebody else has changed the scripts since, `404` for a version
+or a choice that is not there and for a source that you do not allow, `400` for a choice that it
+cannot read, and `507` when the disk has no room. The log says who chose which scripts.
 
 ### Making a server
 
@@ -1537,8 +1537,9 @@ lerevar-cli admin --host $H restart
 lerevar-cli admin --host $H scripts dismiss            # or keep it, and put the message away
 ```
 
-`scripts back` goes to the last choice with which no script stopped the game, and `scripts back 6`
-to the one with that number in the list that `scripts` prints, with the settings from then. What a script has done to the world stays in each case. The owner can
+`scripts back` goes to the last choice that can still be had and with which no script stopped the
+game, and `scripts back 6` to the one with that number in the list that `scripts` prints, with the
+settings from then. What a script has done to the world stays in each case. The owner can
 [put back the world](#day-2-operations) from before the change.
 
 `scripts settings <name>` lists what can be set in a script, and `set` changes it, which is tried
@@ -1899,9 +1900,12 @@ not be started again.
 | --- | --- |
 | `scripts approve <address>…` | Approves other repositories, by the addresses that a browser shows, such as `https://github.com/ada/scripts`. For one that is approved already it fetches what is new. |
 | `scripts list` | Shows what is approved, when it was fetched, and what is wrong. |
-| `scripts withdraw <address>` | Takes an approval back and deletes the copy. A server keeps the scripts that it has from there, and co-admins can only take them out. |
+| `scripts withdraw <address>` | Takes an approval back and deletes the copy. A server keeps the scripts that it has from there. Co-admins can change their settings or take them out, and then not bring them back. |
 | `scripts accept-rewritten <address>` | See [below](#when-the-history-of-a-repository-has-changed). |
 | `scripts save-copies <folder> <address>…` | For [a host without internet](#a-host-without-internet). |
+
+A repository of your own choice needs nothing but its scripts. The host reads in their code and
+descriptions how each is loaded, and asks the co-admin where that does not say it.
 
 **To approve a repository is to trust its author** with what they publish now and later, and
 whoever gets into the author's account. Scripts are programs. The fence keeps them from the rest
@@ -2003,9 +2007,9 @@ curl -X POST -H "$A" -H 'Content-Type: application/json' \
 repository. `changes`, with `from` and `to` besides, has what is different between two versions.
 `found` has the scripts that the host finds in one version of the whole repository, each with how
 it is loaded, or with the question that is open. It reads the code and runs nothing of it. To
-answer, add `file=`, and `line=` with the line from the script's description that has `require` in
-it, or `needs=` with the names of the scripts that it needs, with commas between them. What is
-shown is not tried yet: that comes when a server chooses it.
+answer the question, add `file=`, and `line=` with the line from the script's description that has
+`require` in it, or `needs=` with the names of the scripts that it needs, with commas between them.
+What is shown is not tried yet: that comes when a server chooses it.
 `fetch` answers `202` at once, and the list says `fetching` until it is done. A source or a version
 that is not there is a `404`, and a script that the host does not take, for its size or the names
 of its files, a `409`.
