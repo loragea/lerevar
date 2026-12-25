@@ -47,34 +47,8 @@
     "place": "kanaHousing.lua",
     "module": "custom.kanaHousing",
     "global": "kanaHousing",
-    "needs": [
-      "kanaFurniture"
-    ],
     "about": "Players buy houses and live in them. An admin of the game says first which cells are houses and what they cost.",
     "tried": "1a8920d2cec3416ad31eef5dd247cf9f23d22e90"
-  },
-  {
-    "name": "kanaFurniture",
-    "source": "https://github.com/Atkana/tes3mp-scripts",
-    "path": "0.7/kanaFurniture/kanaFurniture.lua",
-    "place": "kanaFurniture.lua",
-    "module": "custom.kanaFurniture",
-    "global": "kanaFurniture",
-    "needs": [
-      "decorateHelp"
-    ],
-    "about": "Players buy furniture and put it where they like.",
-    "tried": "45ff752b3cbbcdb935070d98ce7540f8dfa32424"
-  },
-  {
-    "name": "decorateHelp",
-    "source": "https://github.com/Atkana/tes3mp-scripts",
-    "path": "0.7/decorateHelp.lua",
-    "place": "decorateHelp.lua",
-    "module": "custom.decorateHelp",
-    "global": "decorateHelp",
-    "about": "Players move, turn and scale the things that they have put down.",
-    "tried": "0bc913de2a3d7caaafe7b9cc327382fb0ef0c477"
   },
   {
     "name": "VisualHarvesting",
@@ -160,15 +134,6 @@
     },
     "about": "New characters choose from a list where they begin. For this it turns off the starting place that each new player has for themselves.",
     "tried": "0fe0e4718325d3e7ac1fd65b4482c38653776d67"
-  },
-  {
-    "name": "companionShare",
-    "source": "https://github.com/Nkfree/-TES3MP-Cooperative",
-    "path": "0.8.1/companionShare",
-    "place": "companionShare/",
-    "module": "custom.companionShare.main",
-    "about": "What companions carry is the same for all players, also when two of them look at it at the same time.",
-    "tried": "435068a8ecc588649815b3a74eeede8daeb2be06"
   },
   {
     "name": "inspectPlayerEquipment",

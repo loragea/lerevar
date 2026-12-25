@@ -1,5 +1,12 @@
 //! The scripts that Lerevar knows: `suggested.json`, a list of recipes. It has addresses and
 //! no scripts, since most authors have not said that others may pass theirs on.
+//!
+//! A script is in it only when players have played with it. These are not, since something that
+//! players ordinarily do ends the game for everybody:
+//! - `kanaFurniture`: putting down a piece of furniture. It was written for TES3MP 0.7.
+//! - `decorateHelp`: its "Fine Tune Scale", when nothing has been put down before.
+//! - `companionShare`: giving to or taking from a companion who stands across the border of an
+//!   outdoor cell.
 
 use std::sync::OnceLock;
 
@@ -88,11 +95,19 @@ mod tests {
 
     #[test]
     fn what_comes_along_is_named_with_what_that_needs() {
-        let housing = suggested()
-            .iter()
-            .find(|recipe| recipe.name == "kanaHousing");
-        let along = brings(housing.unwrap());
+        let mut letters = suggested_named("noteWriting").unwrap().clone();
+        letters.name = "letters".to_owned();
+        letters.needs = vec!["noteWriting".to_owned()];
+        let along = brings(&letters);
         let along: Vec<_> = along.iter().map(|recipe| recipe.name.as_str()).collect();
-        assert_eq!(along, ["decorateHelp", "kanaFurniture"]);
+        assert_eq!(along, ["playerPacketHelper", "noteWriting"]);
+    }
+
+    /// Why each of them is not in the list is said at the top.
+    #[test]
+    fn scripts_that_end_the_game_are_not_suggested() {
+        for name in ["kanaFurniture", "decorateHelp", "companionShare"] {
+            assert_eq!(suggested_named(name), None);
+        }
     }
 }
