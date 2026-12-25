@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod instance;
 mod manifest;
+mod scripts;
 mod servers;
 mod signal;
 mod sink;
@@ -27,6 +28,7 @@ use lerevar_core::port_conflict::{find_listening_process, is_addr_in_use_error};
 use lerevar_core::process_manager::{find_tes3mp_server_exe, Fence, ProcessManager};
 use lerevar_core::reporter::EventSink;
 use lerevar_core::runtime::normalize_runtime_hint;
+use lerevar_core::server_scripts::sources::ScriptSources;
 use lerevar_core::sync_host::{
     activate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
 };
@@ -58,6 +60,9 @@ async fn run(cli: Cli) -> Result<i32, String> {
     // does, then exit — they never bind a port or launch anything.
     if let Some(Command::Admin { action }) = &cli.command {
         return admin::run(&cli, action);
+    }
+    if let Some(Command::Scripts { action }) = &cli.command {
+        return scripts::run(&cli, action);
     }
 
     // Half a --tls-cert/--tls-key pair is a config error, and the config
@@ -162,6 +167,9 @@ async fn run(cli: Cli) -> Result<i32, String> {
     let sink: Arc<dyn EventSink> = Arc::new(LogEventSink::default());
     let process_manager = Arc::new(ProcessManager::ending_whole_groups().fenced(fence.clone()));
 
+    // Every server of the host chooses its scripts from the same copies.
+    let script_sources = Arc::new(ScriptSources::of_host(&data_dir));
+
     // The HTTP server's `/admin` routes need both: the sink so every
     // authenticated admin request lands in the journal, and the process
     // manager so `GET /admin/status` can say whether TES3MP is up.
@@ -170,6 +178,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         .with_process_manager(process_manager.clone())
         .with_open_servers_allowed(resolved.config.allow_servers_without_password)
         .with_admins_file(admins_file_path(&data_dir))
+        .with_script_sources(script_sources.clone())
         .shared();
 
     // The hint is advertised, not applied: a malformed one costs players a
@@ -214,6 +223,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         first_root: instance_root,
         first_data_dir: data_dir,
         fence,
+        script_sources,
     };
     let host = Arc::new(Host::new(resolved.clone(), wishes, running.clone()));
     let management = host.management(&instance_id, tls_files);

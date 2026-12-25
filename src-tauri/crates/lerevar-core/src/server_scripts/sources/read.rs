@@ -172,7 +172,7 @@ impl Reader<'_> {
             let mut words = line.split(' ');
             let tag = words.next().unwrap_or_default();
             // The last is the commit itself, where the tag has a text of its own.
-            if let Some(commit) = words.filter(|word| !word.is_empty()).last() {
+            if let Some(commit) = words.rfind(|word| !word.is_empty()) {
                 tags.insert(commit, tag);
             }
         }

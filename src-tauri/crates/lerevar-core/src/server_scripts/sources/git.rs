@@ -133,13 +133,13 @@ pub(super) fn last_words(said: &str) -> String {
     let lines = || said.lines().map(str::trim).filter(|line| !line.is_empty());
     let error = lines().find(|line| line.starts_with("fatal:") || line.starts_with("error:"));
     let line = error
-        .or_else(|| lines().last())
+        .or_else(|| lines().next_back())
         .unwrap_or("it said nothing");
     let plain = |c: char| if c.is_control() { ' ' } else { c };
     line.chars().map(plain).take(300).collect()
 }
 
-fn find_git() -> Result<PathBuf, String> {
+pub(super) fn find_git() -> Result<PathBuf, String> {
     // Where the fence shows programs.
     let folders = ["/usr/local/bin", "/usr/bin", "/bin"];
     let mut programs = folders.iter().map(|folder| Path::new(folder).join("git"));
@@ -268,7 +268,7 @@ impl Git {
             if begun.elapsed() > call.time {
                 return Err(Trouble::TookTooLong);
             }
-            if is_too_large(&call.repository, call.most_on_disk) {
+            if is_too_large(call.repository, call.most_on_disk) {
                 return Err(Trouble::TooLarge);
             }
         };
@@ -286,7 +286,7 @@ impl Git {
                 Err(error) => return Err(Trouble::CannotRun(error.to_string())),
             }
         };
-        if is_too_large(&call.repository, call.most_on_disk) {
+        if is_too_large(call.repository, call.most_on_disk) {
             return Err(Trouble::TooLarge);
         }
         if status.success() {

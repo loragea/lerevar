@@ -29,6 +29,7 @@ use lerevar_core::process_manager::{
     find_tes3mp_server_exe, parse_game_server_fence, Fence, FenceSettings, ProcessManager,
 };
 use lerevar_core::runtime::{server_build, RuntimeHint};
+use lerevar_core::server_scripts::sources::ScriptSources;
 use lerevar_core::sync_host::{
     activate_hosting, deactivate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
 };
@@ -176,6 +177,8 @@ pub struct Wishes {
     pub first_data_dir: PathBuf,
     /// Tried out once, and round every game server.
     pub fence: Fence,
+    /// The repositories that co-admins choose scripts from, for every server.
+    pub script_sources: Arc<ScriptSources>,
 }
 
 /// What lies on this host that is not for any server to have. `others_files` are of the
@@ -486,6 +489,7 @@ impl Runner for Host {
                 .with_open_servers_allowed(resolved.config.allow_servers_without_password)
                 // The co-admins of the first server are those of the whole host.
                 .with_admins_file(admins_file_path(&wishes.first_data_dir))
+                .with_approved_scripts(wishes.script_sources.clone())
                 .shared();
         activate_hosting(
             &ctx.sync_host,

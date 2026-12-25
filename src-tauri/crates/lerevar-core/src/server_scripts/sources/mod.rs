@@ -141,7 +141,7 @@ impl ScriptSources {
         self
     }
 
-    fn from_where<'a>(&'a self, address: &'a str) -> From<'a> {
+    fn way_to<'a>(&'a self, address: &'a str) -> From<'a> {
         #[cfg(any(test, feature = "test-util"))]
         if let Some(folder) = self.stand_ins.get(address) {
             return From::Folder(folder);
@@ -221,7 +221,7 @@ impl ScriptSources {
         }
         let from = match &file {
             Some(file) => From::File(file),
-            None => self.from_where(&source.address),
+            None => self.way_to(&source.address),
         };
         let copy = self.copy(&source.address);
         if is_new {
@@ -359,6 +359,15 @@ impl ScriptSources {
 
     /// Every approved source with its state and its scripts. Blocks.
     pub fn list(&self) -> Result<AdminScriptSources, String> {
+        self.listed(true)
+    }
+
+    /// [`ScriptSources::list`] without the scripts, for which each copy has to be read.
+    pub fn states(&self) -> Result<Vec<AdminScriptSource>, String> {
+        Ok(self.listed(false)?.sources)
+    }
+
+    fn listed(&self, with_scripts: bool) -> Result<AdminScriptSources, String> {
         let approved = self.approvals()?;
         let ahead = locked(&self.news).ahead.clone();
         let is_approved = |address: &str| {
@@ -398,7 +407,10 @@ impl ScriptSources {
                 state,
                 fetched_at: record.fetched_at,
                 error,
-                scripts: suggested_in(address).map(offered).collect(),
+                scripts: suggested_in(address)
+                    .filter(|_| with_scripts)
+                    .map(offered)
+                    .collect(),
             }
         };
         Ok(AdminScriptSources {
@@ -494,7 +506,7 @@ impl ScriptSources {
             return Ok(());
         };
         match git {
-            Ok(git) => Ok(self.bring(&git, &source, self.from_where(&source.address))?),
+            Ok(git) => Ok(self.bring(&git, &source, self.way_to(&source.address))?),
             Err(not_done) => {
                 let copy = self.copy(&source.address);
                 let mut record = copy.record();
@@ -620,8 +632,19 @@ impl ApprovedScripts for ScriptSources {
     }
 }
 
-fn file_in(folder: &Path, address: &str) -> PathBuf {
+/// Where in `folder` the copy of a repository is that [`save_copies`] made.
+pub fn file_in(folder: &Path, address: &str) -> PathBuf {
     folder.join(format!("{}.{FILE_ENDING}", name_on_disk(address)))
+}
+
+/// What a host lacks to fetch scripts, besides a fence. `None` when it has it.
+pub fn lacking() -> Option<String> {
+    git::find_git().err()
+}
+
+/// How many of the scripts that Lerevar knows are in a source.
+pub fn how_many_known(address: &str) -> usize {
+    suggested_in(address).count()
 }
 
 /// Fetches repositories on a machine with internet and puts a file for each into `folder`,

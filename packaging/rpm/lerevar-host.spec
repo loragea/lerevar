@@ -28,6 +28,8 @@ BuildRequires:  systemd-rpm-macros
 Requires(pre):  shadow-utils
 # Keeps server scripts away from the rest of the host.
 Recommends:     bubblewrap
+# Fetches the server scripts that co-admins choose.
+Recommends:     git
 %{?systemd_requires}
 
 %description

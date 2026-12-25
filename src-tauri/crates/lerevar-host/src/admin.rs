@@ -143,6 +143,7 @@ mod tests {
         let cli = Cli::try_parse_from(args).expect("parse");
         match cli.command.expect("a subcommand") {
             Command::Admin { action } => action,
+            other => panic!("not about admins: {other:?}"),
         }
     }
 
