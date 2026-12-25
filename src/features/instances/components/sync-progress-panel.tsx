@@ -72,10 +72,9 @@ export function SyncProgressPanel({
                 Sync incomplete — resume available
               </p>
               <p className="text-sm text-foreground/80">
-                {resumeStatus.percentComplete}% of the modlist is verified on
-                disk. Run{" "}
-                <span className="text-foreground">Sync from host</span> to
-                continue where you left off.
+                {resumeStatus.percentComplete}% of the modlist is on your
+                disk. Run <span className="text-foreground">Sync from host</span>{" "}
+                to continue where you left off.
               </p>
             </div>
           </div>

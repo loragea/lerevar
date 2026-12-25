@@ -15,7 +15,7 @@ use crate::AppState;
 /// entirely to core-side pure functions, so it stayed behind as a small app-side wrapper
 /// rather than dragging `AppState` into core ahead of step 7.
 #[tauri::command]
-pub fn get_instance_sync_status(
+pub async fn get_instance_sync_status(
     state: State<'_, Mutex<AppState>>,
     instance_id: String,
 ) -> Result<InstanceSyncStatus, String> {
@@ -28,11 +28,16 @@ pub fn get_instance_sync_status(
             .clone()
     };
 
-    let data_dir = resolve_package_data_dir(&instance);
-    if !manifest_path(&data_dir).exists() {
-        return Ok(instance_sync_status_absent());
-    }
+    // Looks at every mod file on the disk, which the window must not wait for.
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = resolve_package_data_dir(&instance);
+        if !manifest_path(&data_dir).exists() {
+            return Ok(instance_sync_status_absent());
+        }
 
-    let manifest = load_manifest(&data_dir)?;
-    instance_sync_status(&data_dir, &manifest)
+        let manifest = load_manifest(&data_dir)?;
+        instance_sync_status(&data_dir, &manifest)
+    })
+    .await
+    .map_err(|error| format!("Reading the sync status failed: {error}"))?
 }

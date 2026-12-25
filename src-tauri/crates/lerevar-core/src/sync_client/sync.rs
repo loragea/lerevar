@@ -342,21 +342,19 @@ async fn sync_if_needed_inner(
                         0
                     },
                 });
+            let percent = ((bytes_done.min(bytes_total) * 100) / bytes_total.max(1)) as u8;
             emit_event(
                 &*sink,
                 "sync-progress",
                 &SyncProgressEvent {
                     instance_id: instance_id.to_string(),
                     phase: SyncPhase::Cancelled,
-                    message: format!(
-                        "Sync paused at {}% — run Sync again to resume",
-                        status.percent_complete
-                    ),
+                    message: format!("Sync paused at {percent}% — run Sync again to resume"),
                     bytes_done,
                     bytes_total,
                     files_done: status.files_verified as u64,
                     files_total: status.files_total as u64,
-                    overall_percent: status.percent_complete,
+                    overall_percent: percent,
                     current_file: None,
                 },
             );

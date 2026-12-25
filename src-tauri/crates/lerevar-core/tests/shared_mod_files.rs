@@ -298,3 +298,23 @@ async fn a_new_version_leaves_the_file_of_the_other_server_alone() {
     assert_eq!(read("two"), b"a new sky");
     assert_eq!(read("one"), SHARED);
 }
+
+/// What is downloaded is written into a part beside the file. A host that lists another
+/// server's file under the name of a part must not get to write into that server's file.
+#[tokio::test]
+async fn a_file_that_could_be_taken_for_a_part_is_not_shared() {
+    let trial = Trial::new("shared-parts");
+    write(&trial.hosts("one", "Sky/sky.dds"), SHARED);
+    write(
+        &trial.hosts("one", "Sky/other.LEREVAR-part"),
+        b"another file",
+    );
+    write(&trial.hosts("two", "Weather/0123.lerevar-part"), SHARED);
+    write(&trial.hosts("two", "Weather/other.dds"), b"another file");
+    let one = trial.join("one").await;
+    let two = trial.join("two").await;
+    sync(&one, false, &[]).await;
+    let beside_two = [trial.0.join("joined-one/data")];
+    let all = (SHARED.len() + b"another file".len()) as u64;
+    assert_eq!(sync(&two, false, &beside_two).await, all);
+}

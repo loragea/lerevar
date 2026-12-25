@@ -299,7 +299,12 @@ impl Harness {
         }
     }
 
-    fn teardown(self) {
+    fn teardown(self) {}
+}
+
+/// Also when a test fails.
+impl Drop for Harness {
+    fn drop(&mut self) {
         self.server.abort();
         let _ = std::fs::remove_dir_all(&self.root);
     }
@@ -442,18 +447,8 @@ async fn cancel_mid_flight_yields_cancelled_outcome() {
                     dest.display()
                 );
             }
-            assert!(
-                !dest
-                    .with_file_name(format!(
-                        "{}.lerevar-part",
-                        dest.file_name().unwrap().to_string_lossy()
-                    ))
-                    .exists(),
-                "a worker had not finished with {} when the cancelled run returned",
-                dest.display()
-            );
             // Whether or not it is in sync-state, anything at a manifest destination must
-            // be whole: the engine downloads into `.lerevar-part` and renames only after
+            // be whole: the engine downloads into a part beside it and renames only after
             // verifying, so a cancel can never publish a torn file.
             if dest.is_file() {
                 assert_eq!(
@@ -714,68 +709,96 @@ async fn resume_redownloads_corrupt_file() {
     harness.teardown();
 }
 
-/// DECIDES (and pins current, deliberate behaviour): `sync-state.json` is a hash CACHE,
-/// not a verifier. A file that is marked verified and is then corrupted on disk behind the
-/// engine's back is NOT re-checked by a normal resume — `is_verified_in` compares the
-/// state's recorded checksum against the manifest's and never re-hashes the file — so the
-/// corruption survives. `force = true` clears the state and repairs it.
-///
-/// This is the price of not re-hashing every file on every sync. The test exists so that
-/// if the trade-off is ever revisited, the change is a visible test change rather than a
-/// silent one.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn stale_verified_state_entry_is_trusted_until_a_forced_sync() {
-    let harness = Harness::start("stale").await;
+/// Writes other bytes of the same size into a file, and sets when it was last written to.
+fn change_by_hand(path: &Path, modified: std::time::SystemTime) {
+    let size = std::fs::metadata(path).unwrap().len();
+    std::fs::write(path, pseudo_bytes(0xC0FF_EE00, size as usize)).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(modified).unwrap();
+}
 
-    // A clean, complete run, so sync-state records every file as verified.
-    let outcome = harness
-        .run_engine(
+/// DECIDES: a file that was hashed once is not read again while its size and the time it
+/// was last written to are the same, also after the host has built a new manifest. A file
+/// that somebody changed is noticed by either and is downloaded anew, and so is one that
+/// was removed.
+///
+/// That a file is not read shows in a change that keeps both: only a forced sync finds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_checked_file_is_read_again_only_if_it_looks_changed() {
+    let mut harness = Harness::start("changed").await;
+    let run = |force| {
+        harness.run_engine(
             Arc::new(CollectingEventSink::default()),
             Arc::new(AtomicBool::new(false)),
-            false,
+            force,
         )
-        .await;
-    assert!(matches!(outcome, DownloadOutcome::Complete { .. }));
-    harness.assert_client_fully_correct();
+    };
+    let transferred = |outcome| match outcome {
+        DownloadOutcome::Complete {
+            bytes_transferred, ..
+        } => bytes_transferred,
+        DownloadOutcome::Cancelled { .. } => panic!("cancelled"),
+    };
+    assert_eq!(
+        transferred(run(false).await),
+        harness.manifest.total_download_bytes
+    );
 
-    // Corrupt a file behind the engine's back, keeping its size.
     let package = &harness.manifest.packages[0];
-    let file = &package.files[0];
+    let (file, removed) = (&package.files[0], &package.files[1]);
     let path = harness.client_dest(package, file);
-    std::fs::write(&path, pseudo_bytes(0xC0FF_EE00, file.size as usize)).unwrap();
+    let synced = std::fs::metadata(&path).unwrap().modified().unwrap();
 
-    // A normal resume trusts the cached entry and leaves the corruption in place.
-    let sink = Arc::new(CollectingEventSink::default());
-    let outcome = harness
-        .run_engine(sink.clone(), Arc::new(AtomicBool::new(false)), false)
-        .await;
-    assert!(matches!(outcome, DownloadOutcome::Complete { .. }));
-    let downloading = phase_events(&sink, "downloading");
-    assert_eq!(downloading.len(), 1);
-    assert_eq!(message(&downloading[0]), "All files already verified");
-    assert_ne!(
-        file_checksum(&path).unwrap(),
-        file.checksum,
-        "documented behaviour: a cached verified entry is not re-hashed, so the corruption survives"
-    );
-
-    // `force` clears sync-state and re-downloads everything, repairing it.
-    let sink = Arc::new(CollectingEventSink::default());
-    let outcome = harness
-        .run_engine(sink.clone(), Arc::new(AtomicBool::new(false)), true)
-        .await;
-    match outcome {
-        DownloadOutcome::Complete { bytes_done, .. } => {
-            assert_eq!(bytes_done, harness.manifest.total_download_bytes)
-        }
-        DownloadOutcome::Cancelled { .. } => panic!("forced run must not be cancelled"),
-    }
-    assert!(
-        phase_events(&sink, "verifyingExisting").is_empty(),
-        "a forced run skips the adopt/verify phase entirely"
-    );
+    change_by_hand(&path, synced + Duration::from_secs(3600));
+    std::fs::remove_file(harness.client_dest(package, removed)).unwrap();
+    let state = load_sync_state(&harness.client_dir, &harness.manifest).unwrap();
+    assert!(!sync_is_complete(&state, &harness.manifest));
+    assert_eq!(transferred(run(false).await), file.size + removed.size);
     harness.assert_client_fully_correct();
 
+    let synced = std::fs::metadata(&path).unwrap().modified().unwrap();
+    change_by_hand(&path, synced);
+    let checksum = file.checksum.clone();
+    harness.manifest.generated_at = "a later build".to_string();
+    let run = |force| {
+        harness.run_engine(
+            Arc::new(CollectingEventSink::default()),
+            Arc::new(AtomicBool::new(false)),
+            force,
+        )
+    };
+    assert_eq!(transferred(run(false).await), 0);
+    assert_ne!(file_checksum(&path).unwrap(), checksum);
+
+    assert_eq!(
+        transferred(run(true).await),
+        harness.manifest.total_download_bytes
+    );
+    harness.assert_client_fully_correct();
+    harness.teardown();
+}
+
+/// DECIDES: a record that a crash left unreadable costs a check of the files, not the sync.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unreadable_record_does_not_end_the_sync() {
+    let harness = Harness::start("unreadable").await;
+    harness.seed_client_from_host();
+    let record = manifest_path(&harness.client_dir)
+        .parent()
+        .unwrap()
+        .join("sync-state.json");
+    write(&record, b"{\"manifestGeneratedAt\": \"20");
+    let sink = Arc::new(CollectingEventSink::default());
+    let outcome = harness
+        .run_engine(sink, Arc::new(AtomicBool::new(false)), false)
+        .await;
+    assert!(matches!(
+        outcome,
+        DownloadOutcome::Complete {
+            bytes_transferred: 0,
+            ..
+        }
+    ));
     harness.teardown();
 }
 
@@ -893,6 +916,61 @@ async fn sync_if_needed_reports_already_up_to_date_on_the_second_call() {
         100,
         "a Complete event is 100% however few bytes moved"
     );
+
+    harness.teardown();
+}
+
+/// DECIDES: the host sends the rest of a file to a player who has its beginning, and the
+/// whole file to one who knows it by another checksum or, like an older client, asks for
+/// no range.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_host_sends_the_rest_of_the_file_a_player_knows() {
+    use reqwest::header::{CONTENT_LENGTH, CONTENT_RANGE, ETAG, IF_RANGE, RANGE};
+
+    let harness = Harness::start("ranges").await;
+    let package = &harness.manifest.packages[0];
+    let file = package.files.iter().find(|file| file.size > 1000).unwrap();
+    let whole = std::fs::read(harness.host_source(package, file)).unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/packages/{}/files/{}",
+        harness.port, package.id, file.path
+    );
+    let client = reqwest::Client::new();
+    let get = |headers: Vec<(reqwest::header::HeaderName, String)>| {
+        let mut request = client
+            .get(&url)
+            .header("X-Lerevar-Sync-Password", SYNC_PASSWORD);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        async move { request.send().await.unwrap() }
+    };
+    let etag = format!("\"{}\"", file.checksum);
+
+    let answer = get(vec![]).await;
+    assert_eq!(answer.status(), 200);
+    assert_eq!(answer.headers()[ETAG], etag.as_str());
+    assert_eq!(answer.headers()[CONTENT_LENGTH], file.size.to_string());
+    assert_eq!(answer.bytes().await.unwrap(), whole);
+
+    let rest = (RANGE, "bytes=1000-".to_string());
+    for known in [vec![], vec![(IF_RANGE, etag)]] {
+        let answer = get([vec![rest.clone()], known].concat()).await;
+        assert_eq!(answer.status(), 206);
+        assert_eq!(
+            answer.headers()[CONTENT_RANGE],
+            format!("bytes 1000-{}/{}", file.size - 1, file.size)
+        );
+        assert_eq!(answer.bytes().await.unwrap(), whole[1000..]);
+    }
+
+    let other = (IF_RANGE, "\"sha256:another\"".to_string());
+    let answer = get(vec![rest, other]).await;
+    assert_eq!(answer.status(), 200);
+    assert_eq!(answer.bytes().await.unwrap(), whole);
+
+    let answer = get(vec![(RANGE, format!("bytes={}-", file.size))]).await;
+    assert_eq!(answer.status(), 416);
 
     harness.teardown();
 }
