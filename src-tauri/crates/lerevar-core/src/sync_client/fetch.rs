@@ -24,10 +24,10 @@ fn connection_error(
     if err.is_connect() {
         match port_hint {
             Some(port) => format!(
-                "{context} at {base}: could not connect. Ensure Lerevar is running and the sync server is listening on port {port}."
+                "{context} at {base}: could not connect. Check the address. If it is right, ask whoever runs the server whether it is on, and whether TCP port {port} is open to you."
             ),
             None => format!(
-                "{context} at {base}: could not connect. Ensure Lerevar is running and the reverse proxy in front of it is reachable."
+                "{context} at {base}: could not connect. Check the address. If it is right, ask whoever runs the server whether it is on and can be reached from outside."
             ),
         }
     } else if err.is_timeout() {
@@ -47,7 +47,7 @@ fn apply_sync_password(
     }
 }
 
-const NOT_HOSTING_YET: &str = "No instance is hosting sync yet. On the host instance, use \"Activate Lerevar syncing\" or save & host from the data manager.";
+const NOT_HOSTING_YET: &str = "The server answers, but offers no mods yet. Whoever runs it has to press \"Save & host manifest\" in the data manager, or \"Start hosting last manifest\".";
 
 const PASSWORD_REFUSED: &str =
     "The password is missing or wrong. Whoever runs the server can tell you the right one.";
