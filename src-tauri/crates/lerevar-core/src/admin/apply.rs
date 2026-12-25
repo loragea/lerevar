@@ -391,6 +391,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_apply_needs_room_unless_it_makes_some() {
         let data_dir = std::env::temp_dir().join(format!("lerevar-room-{}", uuid::Uuid::new_v4()));

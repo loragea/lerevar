@@ -163,6 +163,7 @@ async fn an_upload_on_its_way_keeps_nobody_else_from_changing_things() {
 }
 
 /// What each announces counts from its first byte on.
+#[cfg(unix)]
 #[tokio::test]
 async fn uploads_at_the_same_time_share_one_limit() {
     let limits = UploadLimits {

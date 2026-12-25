@@ -755,9 +755,11 @@ async fn receive<E: std::fmt::Display>(
     };
     let mut file = tokio::fs::File::create(path).await.map_err(not_written)?;
     let announced = announced.unwrap_or(0);
-    // Others that arrive meanwhile see how large this one will be. It takes no room yet, and
-    // on a system that cannot do this they see how large it is.
-    let _ = file.set_len(announced).await;
+    // Others that arrive meanwhile see how large this one will be. Elsewhere it would take
+    // that room at once, and they see how large it is.
+    if cfg!(unix) {
+        let _ = file.set_len(announced).await;
+    }
     let mut room = place
         .limits
         .room_on_disk(path.parent().unwrap_or(place.data_dir));
