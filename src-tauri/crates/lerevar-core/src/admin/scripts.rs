@@ -250,3 +250,72 @@ pub struct AdminScriptSourceFetch {
     /// `null` for all of them.
     pub source: Option<String>,
 }
+
+/// `GET /admin/script-sources/found?source=…&commit=…`: the scripts that the host finds in a
+/// source at one version, by its own rules.
+///
+/// With `file=…` it has that script and what comes along with it, made from what the co-admin
+/// answered: `line=…`, the line with `require` from its description, and `needs=…`, the names
+/// of other scripts with commas between them, or nothing. 400 with a sentence for an answer
+/// that cannot be used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AdminFoundScripts {
+    /// Those for TES3MP 0.8 come first.
+    pub scripts: Vec<AdminFoundScript>,
+    /// The other Lua files. A co-admin may say that one of them is the script.
+    pub left_out: Vec<AdminLeftOutFile>,
+    /// Whether the source has more than the host reads.
+    pub cut: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AdminFoundScript {
+    /// Two may have the same one: a script is there for TES3MP 0.7 and for 0.8.
+    pub name: String,
+    /// The file that is loaded, from the root of the source.
+    pub file: String,
+    /// `0.8.1`, if its folder or its description names one.
+    pub for_version: Option<String>,
+    /// How it is loaded. `null` while `question` is open.
+    pub recipe: Option<Recipe>,
+    pub question: Option<AdminScriptQuestion>,
+    /// Whether it does nothing by itself and is there for another one that needs it.
+    pub only_for_others: bool,
+    /// Sentences for the co-admin about what is not sure. They may quote its description.
+    pub notes: Vec<String>,
+}
+
+/// What the host cannot work out about a script.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind"
+)]
+#[ts(export)]
+pub enum AdminScriptQuestion {
+    /// How is it loaded? Its description may have a line with `require`.
+    WhichLine,
+    /// Which other scripts does it need?
+    WhatItNeeds {
+        /// Those that its description names, or its code for what may be off.
+        maybe: Vec<String>,
+        /// What its code uses and the host does not know: a module or a global name.
+        lacks: Vec<String>,
+    },
+    /// No answer helps.
+    CannotBeLoaded { why: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AdminLeftOutFile {
+    pub file: String,
+    /// A sentence that says why it was not taken for a script.
+    pub why: String,
+}

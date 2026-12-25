@@ -51,10 +51,11 @@ pub use capability::{
     capabilities_for_role, known_role_names, role_grants, role_is_known, Capability, ROLE_ADMIN,
 };
 pub use scripts::{
-    AdminOfferedScript, AdminScriptChanges, AdminScriptChoice, AdminScriptProblem, AdminScriptSet,
-    AdminScriptSetting, AdminScriptSettings, AdminScriptSettingsKind, AdminScriptSource,
-    AdminScriptSourceFetch, AdminScriptSourceState, AdminScriptSources, AdminScriptVersion,
-    AdminScriptsBack, AdminScriptsChange, AdminServerScript, AdminServerScripts,
+    AdminFoundScript, AdminFoundScripts, AdminLeftOutFile, AdminOfferedScript, AdminScriptChanges,
+    AdminScriptChoice, AdminScriptProblem, AdminScriptQuestion, AdminScriptSet, AdminScriptSetting,
+    AdminScriptSettings, AdminScriptSettingsKind, AdminScriptSource, AdminScriptSourceFetch,
+    AdminScriptSourceState, AdminScriptSources, AdminScriptVersion, AdminScriptsBack,
+    AdminScriptsChange, AdminServerScript, AdminServerScripts,
 };
 pub use servers::{
     AdminNewServer, AdminServer, AdminServerDeleted, AdminServerSettings,
