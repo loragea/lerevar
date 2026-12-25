@@ -12,7 +12,8 @@ use std::path::Path;
 use lerevar_core::admin::AdminScriptSourceState;
 use lerevar_core::instance_data::resolve_package_data_dir;
 use lerevar_core::server_scripts::sources::{
-    how_many_known, save_copies, suggested_sources, ScriptSources, USUAL_LIMIT_MB,
+    how_many_known, normalize_address, save_copies, suggested_sources, ScriptSources,
+    USUAL_LIMIT_MB,
 };
 
 use crate::cli::{Cli, ScriptsAction, Sources};
@@ -152,7 +153,9 @@ fn approve(
                 say(out, &format!("{address}  {}", known(&address)))?;
             }
             Err(not_done) => {
-                let was_approved = before.iter().any(|source| source.address == *address);
+                let kept = normalize_address(address).unwrap_or_default();
+                let mut before = before.iter();
+                let was_approved = before.any(|source| source.address.eq_ignore_ascii_case(&kept));
                 let state = match was_approved {
                     true => "Still approved, and not brought up to date",
                     false => "NOT approved",
@@ -361,6 +364,13 @@ mod tests {
             notes.matches("NOT approved").count(),
             suggested_sources().len() - 1
         );
+
+        // Written otherwise it is the same one.
+        let written = format!("{}.git", ADDRESS.to_lowercase());
+        let empty = host.0.to_str().unwrap();
+        let (code, _, notes) = call(&host, &["approve", &written, "--from", empty]);
+        assert_eq!(code, Ok(1));
+        assert!(notes.contains("Still approved"), "{notes}");
 
         let (code, out, _) = call(&host, &["list"]);
         assert_eq!((code, out.lines().count()), (Ok(0), 2));
