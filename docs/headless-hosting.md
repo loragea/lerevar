@@ -1280,7 +1280,8 @@ certificate once, at startup. Add the restart to the renewal:
 sudo certbot renew --deploy-hook 'systemctl restart lerevar-host'
 ```
 
-A restart drops connected clients mid-sync; they resume on their next attempt.
+A restart drops connected clients mid-sync. They try again by themselves for
+about a minute, and go on where they stopped.
 If the certificate is within 14 days of expiring, both startup and `--check`
 say so — which, with no hot reload, means renewal has silently stopped
 happening.

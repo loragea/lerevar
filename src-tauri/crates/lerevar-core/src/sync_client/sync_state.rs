@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::instance_data::{
     manifest_path, package_abs_path, replace_file, LerevarManifest, ManifestFileEntry,
 };
+use crate::sync_client::part_file::{kept_bytes, part_path};
 use crate::sync_client::types::InstanceSyncStatus;
 
 const SYNC_STATE_FILE: &str = "sync-state.json";
@@ -490,6 +491,10 @@ pub fn instance_sync_status(
             if state.is_verified(&package.id, file) {
                 files_verified += 1;
                 bytes_verified = bytes_verified.saturating_add(file.size);
+            } else {
+                let folder = package_abs_path(data_dir, &package.relative_dir);
+                let part = part_path(&folder.join(&file.path), &file.checksum);
+                bytes_verified = bytes_verified.saturating_add(kept_bytes(&part, file.size));
             }
         }
     }

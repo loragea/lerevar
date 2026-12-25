@@ -287,7 +287,7 @@ User data lives under a configurable **root path** (chosen in onboarding). Each 
 
 1. **Manifest** — JSON describing packages (mod folders), file paths, SHA-256 hashes, plugin load order, TES3MP server port, and optional password metadata.
 2. **Hosting** — When the host uses **Save & host manifest**, Lerevar writes the manifest and registers the instance as the active sync host. The local sync server serves manifest and file endpoints to authenticated clients.
-3. **Client sync** — Synced instances call the remote host’s Lerevar sync port (with optional `X-Lerevar-Sync-Password`). The client downloads only changed or missing files. It hashes a file once, and again only when its size or the time it was last written to has changed.
+3. **Client sync** — Synced instances call the remote host’s Lerevar sync port (with optional `X-Lerevar-Sync-Password`). The client downloads only changed or missing files. It hashes a file once, and again only when its size or the time it was last written to has changed. A download that broke goes on where it stopped, by itself for about a minute and otherwise at the next sync.
 4. **Validation** — Before launch, Lerevar verifies on-disk files against the manifest and resolves OpenMW load order from the synced data.
 5. **Launch** — OpenMW launch cfg is written to an instance overlay; TES3MP client cfg is updated with host, game port, and password. For owned instances connecting locally, client cfg targets `127.0.0.1` with settings read from the instance server cfg.
 

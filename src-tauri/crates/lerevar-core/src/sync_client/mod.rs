@@ -5,6 +5,8 @@ pub mod fetch;
 pub mod game_files;
 pub mod host_address;
 pub mod metadata;
+mod one_file;
+mod part_file;
 pub mod progress;
 pub mod resolve;
 pub mod shared_files;

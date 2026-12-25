@@ -442,18 +442,8 @@ async fn cancel_mid_flight_yields_cancelled_outcome() {
                     dest.display()
                 );
             }
-            assert!(
-                !dest
-                    .with_file_name(format!(
-                        "{}.lerevar-part",
-                        dest.file_name().unwrap().to_string_lossy()
-                    ))
-                    .exists(),
-                "a worker had not finished with {} when the cancelled run returned",
-                dest.display()
-            );
             // Whether or not it is in sync-state, anything at a manifest destination must
-            // be whole: the engine downloads into `.lerevar-part` and renames only after
+            // be whole: the engine downloads into a part beside it and renames only after
             // verifying, so a cancel can never publish a torn file.
             if dest.is_file() {
                 assert_eq!(
