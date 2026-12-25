@@ -102,6 +102,8 @@ You do not need to understand manifests, HTTP, or OpenMW cfg files to use Lereva
 4. **Launch the TES3MP server** from the instance page. It runs as long as Lerevar is open: closing the app stops it.
 5. **Share** your public IP, Lerevar sync port, TES3MP game port, and password with players.
 
+> **Windows Firewall:** Windows asks whether Lerevar and `tes3mp-server` may be reached from the network: about Lerevar when you create your first instance, and about `tes3mp-server` when you launch the server of an instance for the first time. Choose **Allow** for both, which takes an administrator. Otherwise nobody else can join, and neither program notices. Windows asks once for each. To change the answer, open **Windows Security → Firewall & network protection → Allow an app through firewall**.
+
 > **Note:** Generating a manifest from the data manager will take a while depending on the size of your mod list, so be patient. Lerevar syncing works through checking the checksum of files so those checksums have to be generated. Lerevar will do this process in parallel and use all available CPU power but it can still take some time.
 
 When you change mods, save and host again. Players pick up deltas on their next sync or launch.
