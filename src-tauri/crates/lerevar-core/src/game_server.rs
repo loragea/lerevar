@@ -42,7 +42,7 @@ use crate::process_manager::{
     ProcessRole,
 };
 use crate::server_scripts::problem::{keep_problem, GameOutput};
-use crate::server_scripts::sets::StartWith;
+use crate::server_scripts::sets::{Sets, StartWith};
 use crate::server_scripts::Recipe;
 use crate::sync_host::{set_hosting_password_and_name, SyncHostState};
 
@@ -608,6 +608,9 @@ fn keep_the_problem(ctx: &ServerContext, data_dir: &Path) {
     );
     if let Err(error) = keep_problem(data_dir, set, problem) {
         log::error!("{label}{error}");
+    }
+    if let Err(error) = Sets::of(data_dir).note_that_it_stopped_the_game(set) {
+        log::error!("{label}Cannot note that these scripts stopped the game: {error}");
     }
 }
 

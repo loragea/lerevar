@@ -7,6 +7,8 @@
 //! - `files/<script>/`: its files as they are in its repository, `lua/` those that are loaded
 //!   and `data/` those for `server/data/custom`
 //! - `lua/`: what TES3MP is shown ([`loader`])
+//! - `stopped-the-game`: there once one of its scripts did. It is the one thing that comes
+//!   later
 //!
 //! So a server starts without the copies of the repositories, and keeps its scripts when the
 //! owner of the host takes an approval back.
@@ -47,6 +49,7 @@ use crate::instance_data::{lerevar_dir, replace_file};
 const VERSION: u32 = 1;
 /// How many sets are kept, the one that counts included.
 const KEPT: usize = 10;
+const STOPPED_THE_GAME: &str = "stopped-the-game";
 
 /// What `set.json` says.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,6 +149,16 @@ impl Sets {
             .collect();
         numbers.sort_unstable_by(|a, b| b.cmp(a));
         numbers
+    }
+
+    /// Whether a script of the set `number` has stopped the game, or one of the set that it was
+    /// made from by going back.
+    pub fn has_stopped_the_game(&self, number: u32) -> bool {
+        self.set_folder(number).join(STOPPED_THE_GAME).exists()
+    }
+
+    pub fn note_that_it_stopped_the_game(&self, number: u32) -> std::io::Result<()> {
+        std::fs::write(self.set_folder(number).join(STOPPED_THE_GAME), "")
     }
 
     /// The files of a script that is in the set `number`.

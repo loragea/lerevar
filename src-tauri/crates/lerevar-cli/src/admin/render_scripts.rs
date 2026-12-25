@@ -83,10 +83,12 @@ pub fn scripts(has: &AdminServerScripts, address: &str, out: Out) -> Result<(), 
             minute(&problem.at)
         );
         say!(out, "    {}", host_words(&problem.error));
-        say!(
-            out,
-            "Take the script out, or go back to the scripts from before:"
-        );
+        let can_go_back = has.to_go_back_to().is_some();
+        let or_back = match can_go_back {
+            true => ", or go back to the scripts from before",
+            false => "",
+        };
+        say!(out, "Take the script out{or_back}:");
         // This is copied into a shell, and a hijacked host sends any name.
         if is_script_name(&script) {
             say!(
@@ -95,7 +97,9 @@ pub fn scripts(has: &AdminServerScripts, address: &str, out: Out) -> Result<(), 
                 command(address, &format!("scripts remove {script}"))
             );
         }
-        say!(out, "{}", command(address, "scripts back"));
+        if can_go_back {
+            say!(out, "{}", command(address, "scripts back"));
+        }
         say!(out, "and then restart the game:");
         say!(out, "{}", command(address, "restart"));
         say!(
@@ -133,9 +137,13 @@ pub fn scripts(has: &AdminServerScripts, address: &str, out: Out) -> Result<(), 
                 true => "no scripts".to_string(),
                 false => names(set.scripts.iter().map(String::as_str)),
             };
+            let mark = match set.stopped_the_game {
+                true => " (stopped the game)",
+                false => "",
+            };
             say!(
                 out,
-                "    {}  {} by {}: {scripts}",
+                "    {}  {} by {}: {scripts}{mark}",
                 set.set,
                 minute(&set.at),
                 host_words(&set.by)

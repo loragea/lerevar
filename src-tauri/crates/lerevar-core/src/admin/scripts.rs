@@ -41,6 +41,15 @@ pub struct AdminServerScripts {
     pub world_copy_problem: Option<String>,
 }
 
+impl AdminServerScripts {
+    /// What going back means when nobody says how far: the newest set from before with which
+    /// no script has stopped the game. The set that did is the newest one right after somebody
+    /// went back from it.
+    pub fn to_go_back_to(&self) -> Option<&AdminScriptSet> {
+        self.earlier.iter().find(|set| !set.stopped_the_game)
+    }
+}
+
 /// One script that a server has.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +97,9 @@ pub struct AdminScriptSet {
     pub at: String,
     pub by: String,
     pub scripts: Vec<String>,
+    /// Whether one of its scripts has stopped the game.
+    #[serde(default)]
+    pub stopped_the_game: bool,
 }
 
 /// The text is a stranger's program's. It is cut to a length, and has no password.

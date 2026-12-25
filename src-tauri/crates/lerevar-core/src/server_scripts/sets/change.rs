@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use super::choice::Given;
 use super::trial::try_out;
-use super::{Files, Set, SetScript, Sets, VERSION};
+use super::{Files, Set, SetScript, Sets, STOPPED_THE_GAME, VERSION};
 use crate::admin::{
     AdminScriptSet, AdminScriptSettingsKind, AdminScriptsBack, AdminScriptsChange,
     AdminServerScript, AdminServerScripts, ADMIN_SCRIPTS_EVENT,
@@ -225,6 +225,7 @@ pub(crate) fn show(server: Server) -> AdminServerScripts {
                 .into_iter()
                 .map(|script| script.recipe.name)
                 .collect(),
+            stopped_the_game: sets.has_stopped_the_game(number),
         })
     });
     let copies = world_copies(server.data_dir);
@@ -324,6 +325,10 @@ pub(crate) fn take_back(
     sets.clear_left_behind();
     let made = sets.make()?;
     made.write(&with_files(&sets, &set)?)?;
+    // They are the same scripts.
+    if sets.has_stopped_the_game(back.to) {
+        std::fs::write(made.set().join(STOPPED_THE_GAME), "")?;
+    }
     server.count(&made, set.scripts, by)?;
     Ok(show(server))
 }

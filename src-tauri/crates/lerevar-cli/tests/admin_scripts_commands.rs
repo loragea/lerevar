@@ -312,6 +312,35 @@ async fn an_earlier_choice_comes_back_also_where_nothing_can_be_changed() {
 }
 
 #[tokio::test]
+async fn nobody_goes_back_to_what_stopped_the_game_without_saying_so() {
+    let mut crashed = host(json!([script("bank", "b", &[])]));
+    let earlier = |set: u32, stopped: bool| {
+        json!({"set": set, "at": "2026-12-24T20:00:00Z", "by": "ada", "scripts": ["bank"],
+            "stoppedTheGame": stopped})
+    };
+    crashed.has["earlier"] = json!([earlier(6, true), earlier(5, false), earlier(4, true)]);
+    crashed.has["problem"] = json!({"script": "bank", "error": "no", "at": "2026-12-24T21:04:05Z"});
+    let stand = Stand::with(crashed).await;
+    let text = stand.scripts(&[]).await.unwrap();
+    assert!(
+        text.contains("by ada: bank (stopped the game)\n    5  "),
+        "{text}"
+    );
+    assert!(text.contains("by ada: bank\n    4  "), "{text}");
+    stand.scripts(&["back"]).await.unwrap();
+    stand.scripts(&["back", "6"]).await.unwrap();
+    let back = |to: u32| ("back", json!({"set": 7, "to": to}));
+    assert_eq!(stand.sent(), [back(5), back(6)]);
+
+    stand.host.lock().unwrap().has["earlier"] = json!([earlier(6, true)]);
+    let error = stand.scripts(&["back"]).await.unwrap_err();
+    assert!(error.contains("scripts back <number>"), "{error}");
+    assert_eq!(stand.sent(), []);
+    let text = stand.scripts(&[]).await.unwrap();
+    assert!(!text.contains("scripts back\n"), "{text}");
+}
+
+#[tokio::test]
 async fn a_script_that_stopped_the_game_is_shown_with_what_to_do() {
     let mut stopped = host(json!([script("bank", "b", &[])]));
     stopped.has["problem"] = json!({"script": "bank", "error": "bank.lua:3: \u{1b}[2Jno",

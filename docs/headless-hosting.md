@@ -993,6 +993,8 @@ curl -X POST -H "$A" -H 'Content-Type: application/json' \
      --data '{"set": 5, "to": 4}' "$H/friday/admin/scripts/back"
 ```
 
+A choice with a script that stopped the game has `stoppedTheGame` in that list.
+
 The world does not go back with them. Neither do the files that scripts keep in
 `server/data/custom`.
 
@@ -1266,8 +1268,8 @@ lerevar-cli admin --host $H restart
 lerevar-cli admin --host $H scripts dismiss            # or keep it, and put the message away
 ```
 
-`scripts back 6` goes back to the choice with that number in the list that `scripts` prints, with
-the settings from then. What a script has done to the world stays in each case. The owner can
+`scripts back` goes to the last choice with which no script stopped the game, and `scripts back 6`
+to the one with that number in the list that `scripts` prints, with the settings from then. What a script has done to the world stays in each case. The owner can
 [put back the world](#day-2-operations) from before the change.
 
 `scripts settings <name>` lists what can be set in a script, and `set` changes it, which is tried

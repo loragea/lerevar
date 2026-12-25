@@ -460,6 +460,21 @@ async fn a_script_that_stops_the_game_is_named_until_somebody_has_seen_it() {
     let (_, shown) = server.ask(Some(json!({})), "/dismiss").await;
     assert_eq!(shown["problem"], Value::Null, "{shown}");
     assert_eq!(shown["set"], 1);
+
+    // Its set keeps a mark, and so does what is made of it by going back to it.
+    server.choose(1, &[]).await;
+    server.ask(Some(json!({"set": 2, "to": 1})), "/back").await;
+    let (_, shown) = server.choose(3, &[]).await;
+    let marks = shown["earlier"].as_array().unwrap().iter();
+    let marks: Vec<_> = marks
+        .map(|set| (&set["set"], &set["stoppedTheGame"]))
+        .collect();
+    let (yes, no) = (json!(true), json!(false));
+    let numbers = [json!(3), json!(2), json!(1)];
+    assert_eq!(
+        marks,
+        [(&numbers[0], &yes), (&numbers[1], &no), (&numbers[2], &yes)]
+    );
     game_server::stop_for_good(context).unwrap();
     loop_of_the_host.await.unwrap().unwrap();
 }

@@ -288,8 +288,8 @@ pub enum ScriptsAction {
     ///
     /// What scripts have done to the world stays.
     Back {
-        /// The number of the choice, as `scripts` shows it. The last one before this,
-        /// without a number.
+        /// The number of the choice, as `scripts` shows it. Without a number it is the
+        /// last one before this with which no script stopped the game.
         set: Option<u32>,
     },
 

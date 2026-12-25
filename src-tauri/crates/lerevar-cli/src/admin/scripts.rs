@@ -137,9 +137,22 @@ pub async fn run(
             let has = scripts_of(client).await?;
             let to = match set {
                 Some(set) => *set,
-                None => has.earlier.first().map(|earlier| earlier.set).ok_or(
-                    "There is no earlier choice of scripts to go back to. Nothing was changed.",
-                )?,
+                None => match has.to_go_back_to() {
+                    Some(earlier) => earlier.set,
+                    None if has.earlier.is_empty() => {
+                        return Err(
+                            "There is no earlier choice of scripts to go back to. Nothing \
+                                    was changed."
+                                .to_string(),
+                        )
+                    }
+                    None => {
+                        return Err("A script has stopped the game with each of the earlier \
+                                    choices. `scripts` lists them, and `scripts back <number>` \
+                                    goes back to one all the same. Nothing was changed."
+                            .to_string())
+                    }
+                },
             };
             let back = AdminScriptsBack { set: has.set, to };
             let now = take_back(client, &back).await.map_err(in_words)?;
