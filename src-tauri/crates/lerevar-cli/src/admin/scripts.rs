@@ -106,7 +106,21 @@ pub async fn run(
                 render::added(name, &chosen, &has, &now, address, out)
             })
         }
-        Some(ScriptsAction::Remove { name }) => {
+        // Without a name it is all of them, which the host takes also where nothing else can
+        // be changed.
+        Some(ScriptsAction::Remove { name: None, .. }) => {
+            let has = scripts_of(client).await?;
+            if has.scripts.is_empty() {
+                return Err("The server has no scripts. Nothing was changed.".to_string());
+            }
+            let now = change(client, &has, Vec::new()).await?;
+            show(options, &now, out, |out| {
+                render::all_removed(&has, &now, address, out)
+            })
+        }
+        Some(ScriptsAction::Remove {
+            name: Some(name), ..
+        }) => {
             let has = changeable(client).await?;
             of_the_server(&has, name)?;
             let leaving = leaving_with(&has.scripts, name);
@@ -118,7 +132,8 @@ pub async fn run(
             })
         }
         Some(ScriptsAction::Back { set }) => {
-            // This works where nothing can be added: it needs neither fence nor source.
+            // The host may take this where nothing can be added: it needs no source, and to go
+            // back to no scripts no fence either.
             let has = scripts_of(client).await?;
             let to = match set {
                 Some(set) => *set,
@@ -189,8 +204,12 @@ async fn changeable(client: &AdminClient) -> Result<AdminServerScripts, String> 
         return Ok(has);
     }
     let why = has.cannot_change_because.as_deref();
+    let all = match has.scripts.is_empty() {
+        true => "",
+        false => " All of them together can be taken out, with `scripts remove --all`.",
+    };
     Err(format!(
-        "The scripts of this server cannot be changed. {}",
+        "The scripts of this server cannot be changed. {}{all}",
         why.unwrap_or("The host does not say why.")
     ))
 }
@@ -226,10 +245,12 @@ async fn change(
     has: &AdminServerScripts,
     scripts: Vec<AdminScriptChoice>,
 ) -> Result<AdminServerScripts, String> {
-    eprintln!(
-        "The host tries the scripts in a server of their own first. That takes up to a minute, \
-         and those who play notice nothing."
-    );
+    if !scripts.is_empty() {
+        eprintln!(
+            "The host tries the scripts in a server of their own first. That takes up to a \
+             minute, and those who play notice nothing."
+        );
+    }
     let change = AdminScriptsChange {
         set: has.set,
         scripts,

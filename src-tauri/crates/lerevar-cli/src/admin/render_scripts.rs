@@ -160,6 +160,13 @@ pub fn scripts(has: &AdminServerScripts, address: &str, out: Out) -> Result<(), 
             "\nThe scripts cannot be changed. {}",
             host_words(why.unwrap_or_default())
         );
+        if !has.scripts.is_empty() {
+            say!(
+                out,
+                "All of them together can be taken out, and the server runs without any then:"
+            );
+            say!(out, "{}", command(address, "scripts remove --all"));
+        }
     } else if has.scripts.is_empty() {
         say!(out, "What there is to add:");
         say!(out, "{}", command(address, "scripts available"));
@@ -352,6 +359,21 @@ pub fn removed(
     say!(
         out,
         "What it has done to the world stays, and so do the files that it has written."
+    );
+    counts_from(now, address, out)
+}
+
+pub fn all_removed(
+    before: &AdminServerScripts,
+    now: &AdminServerScripts,
+    address: &str,
+    out: Out,
+) -> Result<(), String> {
+    let had = before.scripts.iter().map(|one| one.name.as_str());
+    say!(out, "All scripts are taken out: {}", names(had));
+    say!(
+        out,
+        "What they have done to the world stays, and so do the files that they have written."
     );
     counts_from(now, address, out)
 }

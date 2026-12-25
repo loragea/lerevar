@@ -275,7 +275,13 @@ pub enum ScriptsAction {
     /// What it has done to the world stays, and so do the files that it has written.
     Remove {
         /// Its name, as `scripts` shows it.
-        name: String,
+        #[arg(required_unless_present = "all")]
+        name: Option<String>,
+
+        /// Take out all of them. This works on a host that runs no scripts any more too,
+        /// where the server does not start as long as it has any.
+        #[arg(long, conflicts_with = "name")]
+        all: bool,
     },
 
     /// Go back to an earlier choice of scripts, with the settings from then.

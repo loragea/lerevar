@@ -1175,7 +1175,8 @@ and which players do not notice. If that fails, the command says which script it
 server keeps what it had. Otherwise the game has the scripts from its next start on. `add` takes
 the version that `scripts available` shows; `--version <tag or commit>` takes another one, also
 of a script that is there already. `remove <name>` takes a script out, with all that does not
-work without it.
+work without it, and `remove --all` takes out all of them. A server that has scripts does not
+start on a host that has lost its fence. `remove --all` still works there, and lets it start.
 
 A script can still fail later, with players in the game, and then the game stops and is started
 again. `scripts` then begins with the name of the script, its error and what to do:
