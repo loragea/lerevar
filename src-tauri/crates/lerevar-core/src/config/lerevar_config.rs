@@ -103,6 +103,7 @@ pub fn load_or_create_lerevar_config_at(config_path: &Path) -> Result<LerevarCon
             allow_servers_without_password: false,
             game_ports: None,
             game_server_fence: None,
+            upload_limit_gib: None,
         };
         std::fs::write(
             config_path,
@@ -919,6 +920,7 @@ mod tests {
             allow_servers_without_password: false,
             game_ports: None,
             game_server_fence: None,
+            upload_limit_gib: None,
         };
         std::fs::write(&path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
 
@@ -950,7 +952,8 @@ mod tests {
     fn the_app_keeps_what_only_a_headless_host_uses() {
         let scratch = scratch("game-ports");
         let path = scratch.0.join("config.json");
-        let only_a_host = r#"{"gamePorts": "25566-25570", "gameServerFence": {"tcp": true},"#;
+        let only_a_host = r#"{"gamePorts": "25566-25570", "gameServerFence": {"tcp": true},
+            "uploadLimitGib": 40,"#;
         std::fs::write(&path, LEGACY_CONFIG.replacen('{', only_a_host, 1)).unwrap();
         let state = Mutex::new(AppState {
             lerevar_config: load_lerevar_config_at(&path).unwrap(),
@@ -968,8 +971,10 @@ mod tests {
         let written: LerevarConfig = serde_json::from_str(&written).unwrap();
         let fence = serde_json::json!({"tcp": true});
         assert_eq!(written.game_server_fence, Some(fence));
+        assert_eq!(written.upload_limit_gib, Some(40));
         let default = serde_json::to_string(&LerevarConfig::default()).unwrap();
         assert!(!default.contains("gamePorts") && !default.contains("gameServerFence"));
+        assert!(!default.contains("uploadLimitGib"));
     }
 
     /// The join path names an instance after the host's; two hosts using the
@@ -1003,6 +1008,7 @@ mod tests {
             allow_servers_without_password: false,
             game_ports: None,
             game_server_fence: None,
+            upload_limit_gib: None,
         };
 
         assert_eq!(

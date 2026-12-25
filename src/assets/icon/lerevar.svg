@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Lerevar</title>
+  <defs>
+    <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3fae9a"/><stop offset="1" stop-color="#237a72"/>
+    </linearGradient>
+    <linearGradient id="stem" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c98a35"/><stop offset=".3" stop-color="#f3e0ba"/><stop offset="1" stop-color="#d9c095"/>
+    </linearGradient>
+    <clipPath id="c"><path d="M20 258C24 176 96 36 244 36C396 36 488 172 492 258C492 276 400 282 256 282S20 276 20 258Z"/></clipPath>
+  </defs>
+  <!-- one dark body behind everything: the edge on a light ground -->
+  <path d="M20 258C24 176 96 36 244 36C396 36 488 172 492 258C492 290 460 310 410 318C410 380 426 420 456 470Q458 484 444 484H68Q54 484 56 470C86 420 102 380 102 318C52 310 20 290 20 258Z" fill="#14262b" stroke="#14262b" stroke-width="28" stroke-linejoin="round"/>
+  <g fill="url(#stem)">
+    <path d="M112 296H190C190 370 188 420 180 470Q178 484 164 484H68Q54 484 60 470C96 420 112 370 112 296Z"/>
+    <path d="M214 296H298C298 370 302 420 310 470Q312 484 298 484H214Q200 484 202 470C210 420 214 370 214 296Z"/>
+    <path d="M400 296H322C322 370 324 420 332 470Q334 484 348 484H444Q458 484 452 470C416 420 400 370 400 296Z"/>
+  </g>
+  <!-- gills, lit from below -->
+  <path d="M20 258C20 300 110 326 256 326S492 300 492 258Z" fill="#f4b04a"/>
+  <path d="M100 280L84 298M152 284L140 310M204 286L198 318M256 288V320M308 286L314 318M360 284L372 310M412 280L428 298" stroke="#a5611c" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <g clip-path="url(#c)">
+    <path d="M0 0H512V300H0Z" fill="url(#cap)"/>
+    <path d="M0 0H300C170 40 100 150 96 300H0Z" fill="#6ed0b8"/>
+    <path d="M512 60C470 200 330 276 40 284V300H512Z" fill="#185b5a" opacity=".6"/>
+  </g>
+</svg>

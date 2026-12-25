@@ -5,4 +5,4 @@
  * what is not. It may have the server's password, so there is no `Debug`, as with
  * [`AdminNewServer`].
  */
-export type AdminServerSettingsChange = { displayName?: string | null, password?: string | null, maxPlayers?: number | null, };
+export type AdminServerSettingsChange = { displayName?: string | null, password?: string | null, maxPlayers?: number | null, listedPublicly?: boolean | null, };

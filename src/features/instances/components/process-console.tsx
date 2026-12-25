@@ -39,7 +39,7 @@ export function ProcessConsole({
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 rounded-lg border border-border/50 bg-[#0d0b09] p-3",
+        "dark flex flex-col gap-2 rounded-lg border border-border/50 bg-[#0d0b09] p-3 text-foreground",
         fillHeight && "h-full",
         className,
       )}
@@ -52,7 +52,7 @@ export function ProcessConsole({
           <span
             className={cn(
               "size-2 rounded-full",
-              running ? "bg-emerald-500 animate-pulse" : "bg-foreground/30",
+              running ? "bg-success animate-pulse" : "bg-foreground/30",
             )}
           />
         </div>
@@ -74,7 +74,7 @@ export function ProcessConsole({
       >
         <div className="space-y-0.5 p-3 font-mono text-sm leading-relaxed">
           {lines.length === 0 ? (
-            <p className="text-foreground/40">{emptyHint}</p>
+            <p className="text-foreground/65">{emptyHint}</p>
           ) : (
             lines.map((line) => (
               <div

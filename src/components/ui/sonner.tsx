@@ -8,6 +8,15 @@ import {
   Loader2Icon,
 } from "lucide-react";
 
+/** The colours of the theme, in place of the ones that come with sonner. */
+function toastColours(kind: string, ink: string) {
+  return {
+    [`--${kind}-bg`]: "hsl(var(--popover))",
+    [`--${kind}-text`]: `hsl(var(${ink}))`,
+    [`--${kind}-border`]: `hsl(var(${ink}) / 0.4)`,
+  };
+}
+
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme();
 
@@ -24,9 +33,11 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
-          "--normal-bg": "var(--popover)",
-          "--normal-text": "var(--popover-foreground)",
-          "--normal-border": "var(--border)",
+          ...toastColours("normal", "--popover-foreground"),
+          ...toastColours("success", "--success"),
+          ...toastColours("info", "--popover-foreground"),
+          ...toastColours("warning", "--warning"),
+          ...toastColours("error", "--destructive-text"),
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }

@@ -40,13 +40,14 @@
 //! discard takes whatever is staged. A caller that says which state it read
 //! ([`EXPECTED_REVISION_HEADER`]) gets a `412` when that state is gone.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{Extension, OriginalUri, Path as AxumPath, Request, State};
 use axum::http::{
     header::{AUTHORIZATION, CONTENT_LENGTH},
@@ -56,23 +57,25 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
 use crate::admin::staging::{
-    available_package_names, clear_staging, data_package_names, load_pending, save_pending,
-    staged_archive_path, staged_package_dir, staging_dir, validate_pending_load_order,
-    validate_staged_package_name,
+    available_package_names, clear_staging, clear_unrecorded, data_package_names, load_pending,
+    save_pending, staged_archive_path, staged_package_dir, staging_dir, uploads_dir,
+    validate_pending_load_order, validate_staged_package_name,
 };
+use crate::admin::upload::not_applied_bytes;
 use crate::admin::{
     admins_file_path, build_admin_status, current_revision, execute_apply,
     instance_name_for_rebuild, read_admins, read_load_order, read_pending, role_grants,
-    stage_uploaded_archive, ApplyPlan, Capability, ADMIN_APPLY_EVENT, ADMIN_DOWNLOAD_PAGE_EVENT,
-    ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
+    stage_uploaded_archive, ApplyPlan, Capability, NotStaged, UploadLimits, ADMIN_APPLY_EVENT,
+    ADMIN_DOWNLOAD_PAGE_EVENT, ADMIN_REQUEST_EVENT, ADMIN_RESTART_EVENT, EXPECTED_REVISION_HEADER,
 };
+use crate::disk_room::{is_full, NoRoom, LOOK_EVERY};
 use crate::game_server::{self, StartError};
-use crate::instance_data::{lerevar_dir, LoadOrder};
+use crate::instance_data::LoadOrder;
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::ProcessRole;
 use crate::reporter::emit_event;
@@ -83,10 +86,10 @@ use super::sync::{hosting_runtime_hint, hosting_tes3mp_build, password_required,
 
 /// The largest archive `PUT /admin/packages/{name}` takes. 4 GiB is above the
 /// largest Morrowind package anyone ships (Tamriel Rebuilt is ~2 GiB unpacked)
-/// and still a real ceiling. It bounds the bytes of one upload: not how many
-/// arrive at once, nor how much an archive unpacks to.
+/// and still a real ceiling. It bounds the bytes of one upload. How many arrive at
+/// once and what they unpack to is bounded by [`crate::admin::UploadLimits`].
 ///
-/// [`upload_package`] holds to it itself. axum's own body limit does not reach
+/// [`receive_upload`] holds to it itself. axum's own body limit does not reach
 /// a handler that takes the raw `Body`, neither its 2 MiB default nor a
 /// `DefaultBodyLimit` layer.
 pub const MAX_PACKAGE_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -275,10 +278,36 @@ impl AdminError {
         error_response(self.status, self.message)
     }
 
-    fn bad_request(message: impl Into<String>) -> Self {
+    fn new(status: StatusCode, message: impl Into<String>) -> Self {
         Self {
-            status: StatusCode::BAD_REQUEST,
+            status,
             message: message.into(),
+        }
+    }
+
+    fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, message)
+    }
+}
+
+impl From<NoRoom> for AdminError {
+    fn from(refused: NoRoom) -> Self {
+        Self {
+            status: match refused.disk_is_full {
+                true => StatusCode::INSUFFICIENT_STORAGE,
+                false => StatusCode::PAYLOAD_TOO_LARGE,
+            },
+            message: refused.why,
+        }
+    }
+}
+
+impl From<NotStaged> for AdminError {
+    fn from(error: NotStaged) -> Self {
+        match error {
+            NotStaged::NoRoom(refused) => refused.into(),
+            // A body that is not a readable archive is the client's mistake.
+            NotStaged::Refused(reason) => Self::bad_request(reason),
         }
     }
 }
@@ -523,6 +552,9 @@ async fn admin_status(State(ctx): State<Arc<ServerContext>>) -> Response {
 /// already exists in `data/` is a replace-at-apply, which the pending set
 /// records and `GET /admin/status` reports.
 ///
+/// It is held to the host's [`UploadLimits`] before its first byte, as it arrives, and as it
+/// is unpacked.
+///
 /// An upload that is refused, or that ends before its last byte, changes
 /// nothing: no `.part` and no half-extracted tree stays, and what was staged
 /// under the name before is still there. One that arrived whole is staged also
@@ -534,46 +566,74 @@ async fn upload_package(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let name = match validate_staged_package_name(&name) {
-        Ok(name) => name,
-        Err(reason) => return error_response(StatusCode::BAD_REQUEST, reason),
-    };
-    if announced_length(&headers).is_some_and(|length| length > MAX_PACKAGE_UPLOAD_BYTES) {
-        let (status, reason) = too_large(MAX_PACKAGE_UPLOAD_BYTES);
-        return error_response(status, reason);
+    let mut pieces = body.into_data_stream();
+    match receive_upload(&ctx, &name, &headers, &mut pieces).await {
+        Ok(upload) => stage_received(ctx, identity, upload).await,
+        Err(refused) => {
+            tokio::spawn(let_the_sender_read(pieces));
+            refused.into_response()
+        }
     }
+}
 
-    let hosted = match hosted_instance(&ctx) {
-        Ok(hosted) => hosted,
-        Err((status, message)) => return error_response(status, message),
-    };
+/// How long a sender may go on after its upload was refused.
+const TIME_TO_READ: Duration = Duration::from_secs(60);
+
+/// Takes in and drops what still comes of an upload that has been refused. A connection
+/// that is closed on a sender loses it the answer, and with that the reason.
+async fn let_the_sender_read<E>(mut pieces: impl Stream<Item = Result<Bytes, E>> + Unpin) {
+    let rest = async { while let Some(Ok(_)) = pieces.next().await {} };
+    let _ = tokio::time::timeout(TIME_TO_READ, rest).await;
+}
+
+/// An archive that has arrived whole.
+struct Upload {
+    hosted: Hosted,
+    name: String,
+    file: ReceivedArchive,
+    bytes: u64,
+}
+
+async fn receive_upload(
+    ctx: &ServerContext,
+    name: &str,
+    headers: &HeaderMap,
+    pieces: &mut BodyDataStream,
+) -> Result<Upload, AdminError> {
+    let name = validate_staged_package_name(name).map_err(AdminError::bad_request)?;
+    let announced = announced_length(headers);
+    if announced.is_some_and(|length| length > MAX_PACKAGE_UPLOAD_BYTES) {
+        return Err(too_large(MAX_PACKAGE_UPLOAD_BYTES));
+    }
+    let hosted =
+        hosted_instance(ctx).map_err(|(status, message)| AdminError::new(status, message))?;
 
     // Received before the write lock is taken: gigabytes over a home line take
     // hours, and nobody else could change anything meanwhile.
-    let received = match ReceivedArchive::create_in(&hosted.data_dir) {
-        Ok(received) => received,
-        Err(error) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, error),
+    let file = ReceivedArchive::create_in(&hosted.data_dir)?;
+    let place = Place {
+        path: &file.0,
+        data_dir: &hosted.data_dir,
+        limits: ctx.upload_limits,
+        largest: MAX_PACKAGE_UPLOAD_BYTES,
     };
-    let archive_bytes = match stream_body_to_file(body, &received.0, MAX_PACKAGE_UPLOAD_BYTES).await
-    {
-        Ok(bytes) => bytes,
-        Err((status, reason)) => return error_response(status, reason),
-    };
-    if announced_length(&headers).is_some_and(|length| length != archive_bytes) {
-        return error_response(StatusCode::BAD_REQUEST, "The upload did not arrive whole");
+    let bytes = receive(pieces, announced, place).await?;
+    if announced.is_some_and(|length| length != bytes) {
+        return Err(AdminError::bad_request("The upload did not arrive whole"));
     }
-
-    stage_received(ctx, identity, hosted, name, received, archive_bytes).await
+    Ok(Upload {
+        hosted,
+        name,
+        file,
+        bytes,
+    })
 }
 
 /// Makes a staged package of an archive that has arrived whole.
 async fn stage_received(
     ctx: Arc<ServerContext>,
     identity: AdminIdentity,
-    hosted: Hosted,
-    name: String,
-    received: ReceivedArchive,
-    archive_bytes: u64,
+    upload: Upload,
 ) -> Response {
     // Serialized with every other admin write: two uploads landing at once
     // would otherwise read and write `pending.json` over each other.
@@ -582,70 +642,79 @@ async fn stage_received(
         Err((status, message)) => return error_response(status, message),
     };
 
-    let data_dir = hosted.data_dir.clone();
-    let staged_by = identity.name.clone();
-    let staged_name = name.clone();
+    let limits = ctx.upload_limits;
     let staged = blocking(move || -> Result<_, AdminError> {
-        let archive = staged_archive_path(&data_dir, &staged_name);
-        let staging = staging_dir(&data_dir);
+        let (data_dir, name) = (&upload.hosted.data_dir, &upload.name);
+        let archive = staged_archive_path(data_dir, name);
+        let staging = staging_dir(data_dir);
+        let mut pending = load_pending(data_dir)?;
+        clear_unrecorded(data_dir, &pending);
         std::fs::create_dir_all(&staging)
             .map_err(|error| format!("Failed to create {}: {error}", staging.display()))?;
-        std::fs::rename(&received.0, &archive)
+        std::fs::rename(&upload.file.0, &archive)
             .map_err(|error| format!("Failed to move the upload into staging: {error}"))?;
-        let replaces_existing = data_package_names(&data_dir)?
+        let replaces_existing = data_package_names(data_dir)?
             .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&staged_name));
-        // A body that is not a readable archive is the client's mistake.
+            .any(|existing| existing.eq_ignore_ascii_case(name));
         let staged = stage_uploaded_archive(
-            &data_dir,
-            &staged_name,
-            archive_bytes,
+            data_dir,
+            name,
+            upload.bytes,
             replaces_existing,
-            &staged_by,
-        )
-        .map_err(AdminError::bad_request)?;
-        let mut pending = load_pending(&data_dir)?;
+            &identity.name,
+            &limits,
+        )?;
         pending.upsert_staged(staged.clone());
-        save_pending(&data_dir, &pending)?;
+        save_pending(data_dir, &pending)?;
         Ok(staged)
     })
     .await;
 
     match staged {
         Ok(staged) => Json(staged).into_response(),
-        // Extraction refuses a body that is not an archive; that is the
-        // client's mistake, not the host's.
         Err(error) => error.into_response(),
     }
 }
 
-/// The file an upload arrives in, `<data dir>/.lerevar/uploads/<id>.part`. It
-/// is outside `staging/`, which an apply or a discard may clear meanwhile. The
+/// The file an upload arrives in, `<data dir>/.lerevar/uploads/<id>.part`. The
 /// file goes with this value, also when the sender hangs up.
 struct ReceivedArchive(PathBuf);
 
-/// How long an upload may have received nothing before it counts as left behind
-/// by a host that was stopped.
-const ABANDONED_UPLOAD_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long the next piece of an upload may take. A sender that is gone without a word, or
+/// means harm, would otherwise take up room for ever.
+const LONGEST_SILENCE: Duration = Duration::from_secs(10 * 60);
+
+/// The names of the files that uploads arrive in now. Any other was left behind by a host
+/// that was stopped, and would count as an upload on its way.
+static ARRIVING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn arriving() -> MutexGuard<'static, BTreeSet<String>> {
+    ARRIVING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl ReceivedArchive {
     fn create_in(data_dir: &Path) -> Result<Self, String> {
-        let dir = lerevar_dir(data_dir).join("uploads");
+        let dir = uploads_dir(data_dir);
         std::fs::create_dir_all(&dir)
             .map_err(|error| format!("Failed to create {}: {error}", dir.display()))?;
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let age = entry.metadata().and_then(|file| file.modified());
-            if age.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > ABANDONED_UPLOAD_AGE)) {
+            if !arriving().contains(&*entry.file_name().to_string_lossy()) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
-        Ok(Self(dir.join(format!("{}.part", uuid::Uuid::new_v4()))))
+        let name = format!("{}.part", uuid::Uuid::new_v4());
+        let path = dir.join(&name);
+        // Before there is a file.
+        arriving().insert(name);
+        Ok(Self(path))
     }
 }
 
 impl Drop for ReceivedArchive {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        let name = self.0.file_name().unwrap_or_default().to_string_lossy();
+        arriving().remove(&*name);
     }
 }
 
@@ -653,43 +722,93 @@ fn announced_length(headers: &HeaderMap) -> Option<u64> {
     headers.get(CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
 }
 
-fn too_large(limit: u64) -> (StatusCode, String) {
-    (
+fn too_large(limit: u64) -> AdminError {
+    AdminError::new(
         StatusCode::PAYLOAD_TOO_LARGE,
         format!("The archive is larger than this host takes, which is {limit} bytes"),
     )
 }
 
-/// Streams a request body to `path`, returning the bytes written, and stops at
-/// the first chunk that goes over `limit`: a body need not announce its length.
-/// The caller removes the file on failure.
-async fn stream_body_to_file(
-    body: Body,
-    path: &Path,
-    limit: u64,
-) -> Result<u64, (StatusCode, String)> {
-    let failed = |reason: String| (StatusCode::BAD_REQUEST, reason);
-    let mut file = tokio::fs::File::create(path)
-        .await
-        .map_err(|error| failed(format!("Failed to create {}: {error}", path.display())))?;
+/// Where an upload is written, and what it is held to.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    path: &'a Path,
+    data_dir: &'a Path,
+    limits: UploadLimits,
+    /// The most that one archive can have.
+    largest: u64,
+}
 
-    let mut stream = body.into_data_stream();
-    let mut written = 0u64;
-    while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|error| failed(format!("Failed to read the upload body: {error}")))?;
-        written = written.saturating_add(chunk.len() as u64);
-        if written > limit {
-            return Err(too_large(limit));
-        }
-        file.write_all(&chunk)
-            .await
-            .map_err(|error| failed(format!("Failed to write {}: {error}", path.display())))?;
+impl Place<'_> {
+    /// Looks at what is there beside this upload, of which `bytes` are known.
+    fn refuse_beside_others(&self, bytes: u64) -> Result<(), AdminError> {
+        let others = not_applied_bytes(self.data_dir, Some(self.path))?;
+        Ok(self.limits.refuse_over(others, bytes)?)
     }
-    file.flush()
-        .await
-        .map_err(|error| failed(format!("Failed to flush {}: {error}", path.display())))?;
+}
 
+/// Streams a request body to its place, returning the bytes written, and stops at
+/// the first piece that goes over a limit: a body need not announce its length.
+/// The caller removes the file on failure.
+async fn receive<E: std::fmt::Display>(
+    pieces: &mut (impl Stream<Item = Result<Bytes, E>> + Unpin),
+    announced: Option<u64>,
+    place: Place<'_>,
+) -> Result<u64, AdminError> {
+    let path = place.path;
+    let not_written = |error: std::io::Error| match is_full(&error) {
+        true => AdminError::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "The host's disk is full, so it cannot take this upload.",
+        ),
+        false => format!("Failed to write {}: {error}", path.display()).into(),
+    };
+    let mut file = tokio::fs::File::create(path).await.map_err(not_written)?;
+    let announced = announced.unwrap_or(0);
+    // Others that arrive meanwhile see how large this one will be. Elsewhere it would take
+    // that room at once, and they see how large it is.
+    if cfg!(unix) {
+        let _ = file.set_len(announced).await;
+    }
+    let mut room = place
+        .limits
+        .room_on_disk(path.parent().unwrap_or(place.data_dir));
+    place.refuse_beside_others(announced)?;
+    // The archive, and at least as much again for what is in it.
+    room.refuse_without(announced.saturating_mul(2))?;
+
+    let mut written = 0u64;
+    let mut looked_at = 0;
+    loop {
+        let piece = tokio::time::timeout(LONGEST_SILENCE, pieces.next()).await;
+        let piece = piece.map_err(|_| {
+            AdminError::new(
+                StatusCode::REQUEST_TIMEOUT,
+                "Nothing more of the upload arrived for ten minutes",
+            )
+        })?;
+        let Some(piece) = piece else {
+            break;
+        };
+        let piece = piece.map_err(|error| {
+            AdminError::bad_request(format!("Failed to read the upload body: {error}"))
+        })?;
+        written = written.saturating_add(piece.len() as u64);
+        if written > place.largest {
+            return Err(too_large(place.largest));
+        }
+        if written - looked_at >= LOOK_EVERY {
+            looked_at = written;
+            place.refuse_beside_others(announced.max(written))?;
+            let to_come = announced.saturating_sub(written);
+            room.refuse_without(to_come.saturating_add(announced.max(written)))?;
+        }
+        file.write_all(&piece).await.map_err(not_written)?;
+        room.wrote(piece.len() as u64);
+    }
+    file.flush().await.map_err(not_written)?;
+    // What did not announce itself may be over it by the last pieces.
+    place.refuse_beside_others(written)?;
     Ok(written)
 }
 
@@ -1207,24 +1326,85 @@ mod tests {
         map
     }
 
+    /// A folder for uploads that goes with the test.
+    struct Uploads(PathBuf);
+
+    impl Drop for Uploads {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Uploads {
+        fn new() -> Self {
+            let name = format!("lerevar-uploads-{}", uuid::Uuid::new_v4());
+            let folder = Self(std::env::temp_dir().join(name));
+            std::fs::create_dir_all(uploads_dir(&folder.0)).unwrap();
+            folder
+        }
+
+        /// Receives an upload of these pieces that nobody has announced.
+        async fn receive(
+            &self,
+            pieces: &[&'static str],
+            limits: UploadLimits,
+            largest: u64,
+        ) -> Result<u64, StatusCode> {
+            let place = Place {
+                path: &uploads_dir(&self.0).join("it.part"),
+                data_dir: &self.0,
+                limits,
+                largest,
+            };
+            let pieces: Vec<_> = pieces
+                .iter()
+                .map(|piece| Ok::<_, String>(Bytes::from(*piece)))
+                .collect();
+            let mut pieces = futures_util::stream::iter(pieces);
+            let received = receive(&mut pieces, None, place).await;
+            assert!(std::fs::metadata(place.path).unwrap().len() <= largest);
+            received.map_err(|refused| refused.status)
+        }
+    }
+
     /// The body comes in pieces and without a length, which is how a client
     /// would get around a check of the header alone.
     #[tokio::test]
-    async fn an_upload_that_grows_past_the_limit_is_refused() {
-        let path = std::env::temp_dir().join(format!("lerevar-upload-{}", uuid::Uuid::new_v4()));
-        let body = || {
-            Body::from_stream(futures_util::stream::iter([
-                Ok::<_, std::io::Error>("1234"),
-                Ok("5678"),
-            ]))
+    async fn an_upload_that_grows_past_a_limit_is_refused() {
+        let folder = Uploads::new();
+        let pieces = ["1234", "5678"];
+        let limits = |not_applied, stays_free| UploadLimits {
+            not_applied,
+            stays_free,
         };
+        let too_large = Err(StatusCode::PAYLOAD_TOO_LARGE);
+        let no_room = Err(StatusCode::INSUFFICIENT_STORAGE);
+        let free = u64::MAX / 2;
+        assert_eq!(folder.receive(&pieces, limits(8, 0), 8).await, Ok(8));
+        assert_eq!(folder.receive(&pieces, limits(8, 0), 7).await, too_large);
+        assert_eq!(folder.receive(&pieces, limits(7, 0), 8).await, too_large);
+        assert_eq!(folder.receive(&pieces, limits(8, free), 8).await, no_room);
 
-        assert_eq!(stream_body_to_file(body(), &path, 8).await, Ok(8));
+        // Others that are on their way count, too.
+        std::fs::write(uploads_dir(&folder.0).join("other.part"), "1").unwrap();
+        assert_eq!(folder.receive(&pieces, limits(8, 0), 8).await, too_large);
+        assert_eq!(folder.receive(&pieces, limits(9, 0), 8).await, Ok(8));
+    }
 
-        let (status, _) = stream_body_to_file(body(), &path, 7).await.unwrap_err();
-        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-        assert!(std::fs::metadata(&path).unwrap().len() <= 7);
-        std::fs::remove_file(&path).unwrap();
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_that_falls_silent_is_given_up() {
+        let folder = Uploads::new();
+        let place = Place {
+            path: &uploads_dir(&folder.0).join("it.part"),
+            data_dir: &folder.0,
+            limits: UploadLimits::default(),
+            largest: 100,
+        };
+        let mut silent = futures_util::stream::pending::<Result<Bytes, String>>();
+        let received = receive(&mut silent, Some(8), place);
+        let received = tokio::time::timeout(LONGEST_SILENCE * 2, received).await;
+        let refused = received.expect("it waits for ever").unwrap_err();
+        assert_eq!(refused.status, StatusCode::REQUEST_TIMEOUT);
     }
 
     #[test]

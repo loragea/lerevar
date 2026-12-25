@@ -108,6 +108,9 @@ pub struct AdminServerSettings {
     /// `null` when the server's cfg does not say.
     pub max_players: Option<u32>,
     pub has_password: bool,
+    /// Whether TES3MP's public list shows it. `null` from a host that is older than this
+    /// setting, which co-admins cannot change there.
+    pub listed_publicly: Option<bool>,
     /// Whether the game that runs now was started with other settings than these, which the
     /// host's owner can have changed too. Always `false` on a host that runs no game.
     pub wait_for_restart: bool,
@@ -129,6 +132,9 @@ pub struct AdminServerSettingsChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub max_players: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub listed_publicly: Option<bool>,
 }
 
 impl AdminServerSettingsChange {
@@ -137,7 +143,11 @@ impl AdminServerSettingsChange {
             display_name,
             password,
             max_players,
+            listed_publicly,
         } = self;
-        display_name.is_none() && password.is_none() && max_players.is_none()
+        display_name.is_none()
+            && password.is_none()
+            && max_players.is_none()
+            && listed_publicly.is_none()
     }
 }

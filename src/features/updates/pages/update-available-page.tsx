@@ -145,7 +145,7 @@ export function UpdateAvailablePage() {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-lg border border-border/50 bg-background/20 px-4 py-3">
-              <p className="font-display text-xs tracking-[0.15em] text-foreground/55 uppercase">
+              <p className="font-display text-xs tracking-[0.15em] text-foreground/65 uppercase">
                 Current version
               </p>
               <p className="mt-1 font-mono text-lg text-foreground">

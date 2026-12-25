@@ -757,7 +757,7 @@ function JoinConnectStep({
                   Download it from {screen.repo} now (
                   {formatByteSize(screen.sizeBytes)})?
                 </p>
-                <p className="font-mono text-xs break-all text-foreground/55">
+                <p className="font-mono text-xs break-all text-foreground/65">
                   {screen.assetName}
                 </p>
                 <button

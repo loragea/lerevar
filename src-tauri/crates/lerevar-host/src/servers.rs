@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lerevar_core::admin::admins_file_path;
+use lerevar_core::admin::{admins_file_path, UploadLimits};
 use lerevar_core::game_server::{keep_running, stop_all_for_good};
 use lerevar_core::hosted_servers::{
     parse_game_ports, read_server_list, server_list_path, sort_out, Claim, Fate, FirstServer,
@@ -484,6 +484,9 @@ impl Runner for Host {
                 .with_sink(sink.clone())
                 .with_process_manager(Arc::new(process_manager))
                 .with_open_servers_allowed(resolved.config.allow_servers_without_password)
+                .with_upload_limits(UploadLimits::with_not_applied_gib(
+                    resolved.config.upload_limit_gib,
+                ))
                 // The co-admins of the first server are those of the whole host.
                 .with_admins_file(admins_file_path(&wishes.first_data_dir))
                 .shared();

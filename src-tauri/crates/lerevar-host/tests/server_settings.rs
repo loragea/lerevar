@@ -17,10 +17,14 @@ const CFG: &str = "tes3mp/tes3mp-server-default.cfg";
 
 /// What an owner has written into friday's cfg, and what of it a co-admin does not change.
 fn cfg(hostname: &str, port: u16, players: &str, password: &str) -> String {
+    listed_cfg(hostname, port, players, password, true)
+}
+
+fn listed_cfg(hostname: &str, port: u16, players: &str, password: &str, listed: bool) -> String {
     format!(
         "# friday's\n[General]\nhostname = {hostname}\nport = {port}\n\
          maximumPlayers = {players} # enough for us\npassword = {password}\n\
-         [Plugins]\nhome = ./server\n[MasterServer]\nenabled = true\n"
+         [Plugins]\nhome = ./server\n[MasterServer]\nenabled = {listed}\n"
     )
 }
 
@@ -78,6 +82,7 @@ async fn a_change_is_in_force_from_the_next_start_of_the_game() {
         "displayNameFixedBecause": null,
         "maxPlayers": 4,
         "hasPassword": true,
+        "listedPublicly": true,
         "waitForRestart": false,
     });
     assert_eq!(daemon.ask(&ada, "GET", settings).await, (200, before));
@@ -89,6 +94,7 @@ async fn a_change_is_in_force_from_the_next_start_of_the_game() {
         "displayNameFixedBecause": null,
         "maxPlayers": 9,
         "hasPassword": true,
+        "listedPublicly": true,
         "waitForRestart": true,
     });
     assert_eq!((code, &changed), (200, &expected));
@@ -181,10 +187,10 @@ async fn what_cannot_be_changed_is_refused() {
         (json!({}), "one or more"),
         (json!({"password": null}), "one or more"),
         (json!([]), "one or more"),
-        // The address, the port and the listing are the owner's.
+        // The address and the port are the owner's.
         (json!({"maxPlayers": 5, "name": "sunday"}), "nothing else"),
         (json!({"maxPlayers": 5, "port": 25565}), "nothing else"),
-        (json!({"maxPlayers": 5, "listed": true}), "nothing else"),
+        (json!({"listedPublicly": "yes"}), "true or false"),
         // What is wrong with these would have the password in it.
         (json!({"maxPlayers": secret}), "maxPlayers"),
         (json!({"s3cret": 1}), "nothing else"),
@@ -254,6 +260,45 @@ async fn what_cannot_be_changed_is_refused() {
         assert_eq!(daemon.send(&ada, method, path, &renamed).await.0, 404);
     }
     assert_eq!(daemon.logged("s3cret"), 0);
+}
+
+/// What else the change does not name stays, as in one from an app that is older than this.
+#[tokio::test]
+async fn whether_a_server_is_listed_publicly_can_be_changed() {
+    let Host { root, ada, port } = host("listed");
+    let daemon = Daemon::hosting(root);
+    daemon.ready("/friday", "friday").await;
+    started(&daemon, "friday", 1).await;
+    let path = "/friday/admin/settings";
+    let change = async |change: Value| daemon.send(&ada, "POST", path, &change).await;
+    let of_friday = |players: &str, password: &str, listed: bool| {
+        listed_cfg("On friday", port, players, password, listed)
+    };
+
+    let (code, now) = change(json!({"listedPublicly": false})).await;
+    assert_eq!((code, &now["listedPublicly"]), (200, &false.into()));
+    assert_eq!(now["waitForRestart"], true, "{now}");
+    let written = read_cfg(&daemon.root, "friday");
+    assert_eq!(written, of_friday("4", "friday", false));
+    assert_eq!(
+        daemon.logged("ada changed this server: not listed publicly."),
+        1
+    );
+    let (_, now) = change(json!({"maxPlayers": 5})).await;
+    assert_eq!(now["listedPublicly"], false, "{now}");
+
+    // Strangers could join one without a password.
+    let open = of_friday("5", "", false);
+    std::fs::write(daemon.root.join("friday").join(CFG), &open).unwrap();
+    let (code, said) = change(json!({"listedPublicly": true})).await;
+    assert_eq!(code, 409, "{said}");
+    let said = said["error"].as_str().unwrap();
+    assert!(said.contains("needs a password"), "{said}");
+    assert_eq!(read_cfg(&daemon.root, "friday"), open);
+    let (code, now) = change(json!({"listedPublicly": true, "password": "herring"})).await;
+    assert_eq!((code, &now["listedPublicly"]), (200, &true.into()));
+    let written = read_cfg(&daemon.root, "friday");
+    assert_eq!(written, of_friday("5", "herring", true));
 }
 
 /// There is no start of a game to wait for. An open server is the owner's to allow.

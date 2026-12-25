@@ -156,6 +156,11 @@ pub struct LerevarConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "unknown")]
     pub game_server_fence: Option<serde_json::Value>,
+    /// How many GiB each server of a headless host holds at most in uploads by co-admins
+    /// that are not applied yet ([`crate::admin::UploadLimits`]). Kept by the app like
+    /// `game_ports`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_limit_gib: Option<u32>,
 }
 
 impl LerevarConfig {

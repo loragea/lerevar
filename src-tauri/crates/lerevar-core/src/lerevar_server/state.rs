@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use crate::admin::UploadLimits;
 use crate::game_server::GameServer;
 use crate::hosted_servers::read_server_list;
 use crate::process_manager::ProcessManager;
@@ -45,6 +46,8 @@ pub struct ServerContext {
     /// The owner's `allow_servers_without_password`. A start reads the server's
     /// cfg anew and must not start an open server that the owner did not allow.
     pub open_servers_allowed: bool,
+    /// How much of the disk co-admins can fill.
+    pub upload_limits: UploadLimits,
     /// The `admins.json` that says who the co-admins are. Without one it is the
     /// file of whatever instance is hosted, as in the desktop app, where that
     /// changes.
@@ -80,6 +83,7 @@ impl ServerContext {
             tes3mp_plugin_list_stale: Arc::new(AtomicBool::new(false)),
             game_server: Arc::new(GameServer::default()),
             open_servers_allowed: false,
+            upload_limits: UploadLimits::default(),
             admins_file: None,
             name: None,
             listed_in: None,
@@ -90,6 +94,11 @@ impl ServerContext {
 
     pub fn with_open_servers_allowed(mut self, allowed: bool) -> Self {
         self.open_servers_allowed = allowed;
+        self
+    }
+
+    pub fn with_upload_limits(mut self, limits: UploadLimits) -> Self {
+        self.upload_limits = limits;
         self
     }
 

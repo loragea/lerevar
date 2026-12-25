@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::SystemTime;
@@ -8,7 +8,16 @@ use crate::instance_data::{is_official_game_file, load_manifest, manifest_path};
 #[derive(Clone)]
 struct HostingPackageIndex {
     relative_dir: PathBuf,
-    files: HashSet<String>,
+    /// The checksum of each file, by its path.
+    files: HashMap<String, String>,
+}
+
+/// A file a player may have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostedFile {
+    pub path: PathBuf,
+    /// As the manifest gives it.
+    pub checksum: String,
 }
 
 #[derive(Clone)]
@@ -33,16 +42,14 @@ impl HostingManifestCache {
         data_dir: &Path,
         package_id: &str,
         relative_path: &str,
-    ) -> Option<(PathBuf, PathBuf)> {
+    ) -> Option<HostedFile> {
         let cache = self.inner.as_ref()?;
         if cache.data_dir != data_dir {
             return None;
         }
 
         let package = cache.packages.get(package_id)?;
-        if !package.files.contains(relative_path) {
-            return None;
-        }
+        let checksum = package.files.get(relative_path)?;
         // A manifest built before official game data was excluded may still
         // list it; it is never served regardless.
         if is_official_game_file(relative_path) {
@@ -52,10 +59,10 @@ impl HostingManifestCache {
             return None;
         }
 
-        Some((
-            cache.data_dir.clone(),
-            package.relative_dir.join(relative_path),
-        ))
+        Some(HostedFile {
+            path: data_dir.join(&package.relative_dir).join(relative_path),
+            checksum: checksum.clone(),
+        })
     }
 
     fn is_current(&self, data_dir: &Path, manifest_mtime: SystemTime) -> bool {
@@ -80,12 +87,13 @@ impl HostingManifestCache {
         let mut packages = HashMap::with_capacity(manifest.packages.len());
 
         for package in &manifest.packages {
-            let files = package.files.iter().map(|file| file.path.clone()).collect();
+            let files = package.files.iter();
+            let files = files.map(|file| (file.path.clone(), file.checksum.clone()));
             packages.insert(
                 package.id.clone(),
                 HostingPackageIndex {
                     relative_dir: PathBuf::from(&package.relative_dir),
-                    files,
+                    files: files.collect(),
                 },
             );
         }
@@ -111,7 +119,7 @@ pub fn get_package_file_path(
     data_dir: &Path,
     package_id: &str,
     relative_path: &str,
-) -> Result<Option<(PathBuf, PathBuf)>, String> {
+) -> Result<Option<HostedFile>, String> {
     let path = manifest_path(data_dir);
     let manifest_mtime = std::fs::metadata(&path)
         .map_err(|e| format!("Failed to read manifest metadata: {e}"))?

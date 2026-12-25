@@ -1,22 +1,23 @@
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use reqwest::{Client, Response};
-use sha2::{Digest, Sha256};
-use tokio::fs::{self, File};
-use tokio::io::AsyncWriteExt;
+use reqwest::Client;
 use tokio::task::JoinSet;
 
 use crate::instance_data::{package_abs_path, LerevarManifest, ManifestFileEntry};
 use crate::reporter::EventSink;
-use crate::sync_auth::SYNC_PASSWORD_HEADER;
 use crate::sync_paths::normalize_manifest_file_path;
 
 use super::host_address::base_url;
+use super::one_file::{download_one_file, PAUSES};
+use super::part_file::{kept_bytes, may_be_taken_for_a_part, part_path, remove_other_parts};
 use super::progress::emit_sync_progress;
+use super::room::{refuse_without_room, Wanted};
 use super::sync_state::{
     adopt_existing_files_into_state, clear_sync_state, count_verified_in_manifest, is_verified_in,
     SharedSyncState,
@@ -25,26 +26,27 @@ use super::types::SyncPhase;
 
 const MAX_CONCURRENT_DOWNLOADS: usize = 16;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// A connection that carries nothing for so long is broken, though nobody said so.
+const SILENCE_TIMEOUT: Duration = Duration::from_secs(60);
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
-const CANCELLED: &str = "Sync cancelled";
+pub(super) const CANCELLED: &str = "Sync cancelled";
 
 fn sync_download_client() -> Result<Client, String> {
     Client::builder()
         .pool_max_idle_per_host(MAX_CONCURRENT_DOWNLOADS)
         .tcp_nodelay(true)
         .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(SILENCE_TIMEOUT)
         .build()
         .map_err(|e| format!("Failed to create download client: {e}"))
 }
 
 pub enum DownloadOutcome {
-    /// `bytes_done` is every manifest byte now on disk — the bytes adopted from
-    /// files that were already verified included — which is what the
+    /// `bytes_done` is every manifest byte now on disk — files that were
+    /// already verified and kept parts of files included — which is what the
     /// Downloading-phase events count against `manifest.total_download_bytes`.
-    /// `bytes_transferred` is only what this run pulled over the network. A
-    /// `Complete` outcome means every planned job finished, so
-    /// `bytes_transferred` is also the number of bytes this run needed to move.
+    /// `bytes_transferred` is only what this run pulled over the network.
     Complete {
         bytes_done: u64,
         bytes_transferred: u64,
@@ -107,11 +109,15 @@ fn maybe_emit_progress(
     }
 }
 
-struct DownloadJob {
-    package_id: String,
-    file_entry: ManifestFileEntry,
-    dest: PathBuf,
-    url: String,
+pub(super) struct DownloadJob {
+    pub(super) package_id: String,
+    /// The mod folder it goes to.
+    folder: PathBuf,
+    pub(super) file_entry: ManifestFileEntry,
+    pub(super) dest: PathBuf,
+    pub(super) url: String,
+    /// How much of it an earlier run left.
+    pub(super) kept: u64,
 }
 
 struct JobQueue {
@@ -133,15 +139,6 @@ impl JobQueue {
     }
 }
 
-fn part_path(dest: &Path) -> PathBuf {
-    dest.with_file_name(format!(
-        "{}.lerevar-part",
-        dest.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("download")
-    ))
-}
-
 fn manifest_file_count(manifest: &LerevarManifest) -> u64 {
     manifest
         .packages
@@ -156,10 +153,16 @@ fn collect_download_jobs(
     host: &str,
     port: u16,
     force: bool,
-    completed: &std::collections::HashMap<String, String>,
+    completed: &HashMap<String, String>,
 ) -> Result<Vec<DownloadJob>, String> {
     let base = base_url(host, port)?;
     let mut jobs = Vec::new();
+    // The parts to go on with, and what the host may list under such a name.
+    let mut keep = HashSet::new();
+    // Each part has one worker, or one would write into what the other has checked. A host
+    // can list a file twice, and Windows finds one folder under several names.
+    let mut parts = HashSet::new();
+    let mut real_folders: HashMap<PathBuf, PathBuf> = HashMap::new();
 
     for package in &manifest.packages {
         let package_dir = package_abs_path(data_dir, &package.relative_dir);
@@ -167,16 +170,33 @@ fn collect_download_jobs(
             .map_err(|e| format!("Failed to create {}: {e}", package_dir.display()))?;
 
         for file_entry in &package.files {
+            if may_be_taken_for_a_part(&file_entry.path) {
+                keep.extend(Path::new(&file_entry.path).file_name().map(Into::into));
+            }
             if !force && is_verified_in(completed, &package.id, file_entry) {
                 continue;
             }
 
             let dest = package_dir.join(&file_entry.path);
-            if let Some(parent) = dest.parent() {
+            let parent = dest.parent().unwrap_or(&package_dir);
+            if !real_folders.contains_key(parent) {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                let real = parent.canonicalize().map_err(|e| e.to_string())?;
+                real_folders.insert(parent.to_path_buf(), real);
             }
 
-            let _ = std::fs::remove_file(part_path(&dest));
+            let part = part_path(&dest, &file_entry.checksum);
+            if !parts.insert((
+                real_folders[parent].clone(),
+                part.file_name().map(OsString::from),
+            )) {
+                continue;
+            }
+            if force {
+                let _ = std::fs::remove_file(&part);
+            }
+            let kept = kept_bytes(&part, file_entry.size);
+            keep.extend(part.file_name().map(Into::into));
 
             let normalized_path =
                 normalize_manifest_file_path(&file_entry.path).map_err(|reason| {
@@ -195,19 +215,24 @@ fn collect_download_jobs(
 
             jobs.push(DownloadJob {
                 package_id: package.id.clone(),
+                folder: package_dir.clone(),
                 file_entry: file_entry.clone(),
                 dest,
                 url,
+                kept,
             });
         }
     }
 
+    for package in &manifest.packages {
+        remove_other_parts(&package_abs_path(data_dir, &package.relative_dir), &keep);
+    }
     Ok(jobs)
 }
 
 /// Waits for the network until the sync is cancelled. A host that has stopped
 /// answering must not hold a cancel up.
-async fn unless_cancelled<T>(
+pub(super) async fn unless_cancelled<T>(
     cancel: &AtomicBool,
     network: impl Future<Output = T>,
 ) -> Result<T, String> {
@@ -223,113 +248,89 @@ async fn unless_cancelled<T>(
     }
 }
 
-/// Writes the body to `file` and checks it against the manifest.
-async fn receive_file(
-    response: &mut Response,
-    file: &mut File,
-    entry: &ManifestFileEntry,
-    cancel: &AtomicBool,
-) -> Result<(), String> {
-    let mut hasher = Sha256::new();
-    let mut downloaded = 0u64;
-
-    while let Some(chunk) = unless_cancelled(cancel, response.chunk())
-        .await?
-        .map_err(|e| format!("Failed to read {}: {e}", entry.path))?
-    {
-        hasher.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Failed to write {}: {e}", entry.path))?;
-        downloaded = downloaded.saturating_add(chunk.len() as u64);
-    }
-
-    if downloaded != entry.size {
-        return Err(format!(
-            "Incomplete download for {} (expected {} bytes, got {downloaded})",
-            entry.path, entry.size
-        ));
-    }
-
-    let checksum = format!("sha256:{}", hex_encode(hasher.finalize()));
-    if checksum != entry.checksum {
-        return Err(format!(
-            "Checksum mismatch for {} (expected {}, got {checksum})",
-            entry.path, entry.checksum
-        ));
-    }
-    Ok(())
+/// One run of [`download_manifest_files`], as its workers see it.
+pub(super) struct Run {
+    sink: Arc<dyn EventSink>,
+    instance_id: String,
+    pub(super) client: Client,
+    pub(super) sync_password: Option<String>,
+    queue: JobQueue,
+    pub(super) state: Arc<SharedSyncState>,
+    pub(super) cancel: Arc<AtomicBool>,
+    pub(super) pauses: &'static [Duration],
+    /// Every byte on disk that is needed, parts of files included.
+    bytes_done: AtomicU64,
+    bytes_total: u64,
+    bytes_transferred: AtomicU64,
+    files_done: AtomicU64,
+    files_total: u64,
+    throttler: ProgressThrottler,
 }
 
-/// Downloads one file, and returns only when nothing it started still touches
-/// the disk. A write or a create left running would land in the file the next
-/// run downloads to the same place, after that run has checked it.
-async fn download_one_file(
-    client: &Client,
-    sync_password: Option<&str>,
-    job: &DownloadJob,
-    state: &SharedSyncState,
-    cancel: &AtomicBool,
-) -> Result<u64, String> {
-    let entry = &job.file_entry;
-    let mut request = client.get(&job.url).header("User-Agent", crate::USER_AGENT);
-    if let Some(password) = sync_password.filter(|value| !value.is_empty()) {
-        request = request.header(SYNC_PASSWORD_HEADER, password);
+impl Run {
+    fn report(&self, message: String, current_file: Option<String>, force: bool) {
+        maybe_emit_progress(
+            &self.throttler,
+            &*self.sink,
+            &self.instance_id,
+            SyncPhase::Downloading,
+            message,
+            self.bytes_done.load(Ordering::Relaxed),
+            self.bytes_total,
+            self.files_done.load(Ordering::Relaxed),
+            self.files_total,
+            current_file,
+            force,
+        );
     }
 
-    let mut response = unless_cancelled(cancel, request.send())
-        .await?
-        .map_err(|e| format!("Failed to download {}: {e}", entry.path))?;
-
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err("Sync password required or incorrect".to_string());
+    fn report_files(&self, job: &DownloadJob, force: bool) {
+        let files_done = self.files_done.load(Ordering::Relaxed);
+        self.report(
+            format!("Downloaded {files_done}/{} files", self.files_total),
+            Some(job.file_entry.path.clone()),
+            force,
+        );
     }
 
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = unless_cancelled(cancel, response.text())
-            .await?
-            .unwrap_or_default();
-        let detail = if body.is_empty() {
-            String::new()
-        } else {
-            format!(" — {body}")
-        };
-        return Err(format!(
-            "Failed to download {} (HTTP {status}){detail}",
-            entry.path,
-        ));
+    pub(super) fn report_pause(&self, job: &DownloadJob, pause: Duration, tries: usize) {
+        self.report(
+            format!(
+                "Lost the connection to the host. Trying again in {} s ({tries} of {})",
+                pause.as_secs(),
+                self.pauses.len()
+            ),
+            Some(job.file_entry.path.clone()),
+            true,
+        );
     }
 
-    if let Some(parent) = job.dest.parent() {
-        fs::create_dir_all(parent)
-            .await
-            .map_err(|e| e.to_string())?;
+    /// Of a file `before` bytes were counted, and `now` are there.
+    pub(super) fn count_kept(&self, before: u64, now: u64) {
+        self.bytes_done.fetch_add(now, Ordering::Relaxed);
+        self.bytes_done.fetch_sub(before, Ordering::Relaxed);
     }
 
-    let temp_path = part_path(&job.dest);
-    let mut file = File::create(&temp_path)
-        .await
-        .map_err(|e| format!("Failed to create {}: {e}", temp_path.display()))?;
-
-    let received = receive_file(&mut response, &mut file, entry, cancel).await;
-    let flushed = file
-        .flush()
-        .await
-        .map_err(|e| format!("Failed to flush {}: {e}", temp_path.display()));
-    drop(file);
-    if let Err(err) = received.and(flushed) {
-        let _ = fs::remove_file(&temp_path).await;
-        return Err(err);
+    pub(super) fn count_received(&self, job: &DownloadJob, bytes: u64) {
+        self.bytes_done.fetch_add(bytes, Ordering::Relaxed);
+        self.bytes_transferred.fetch_add(bytes, Ordering::Relaxed);
+        self.report_files(job, false);
     }
 
-    fs::rename(&temp_path, &job.dest)
-        .await
-        .map_err(|e| format!("Failed to finalize {}: {e}", job.dest.to_string_lossy()))?;
-
-    state.mark_verified(&job.package_id, entry, &entry.checksum)?;
-
-    Ok(entry.size)
+    async fn work(&self) -> Result<(), String> {
+        loop {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED.to_string());
+            }
+            let Some(job) = self.queue.pop() else {
+                return Ok(());
+            };
+            download_one_file(self, job).await?;
+            let files_done = self.files_done.fetch_add(1, Ordering::Relaxed) + 1;
+            let first = self.files_total - self.queue.jobs.len() as u64 + 1;
+            self.report_files(job, files_done == first || files_done == self.files_total);
+        }
+    }
 }
 
 pub async fn download_manifest_files(
@@ -342,6 +343,34 @@ pub async fn download_manifest_files(
     manifest: &LerevarManifest,
     force: bool,
     cancel: Arc<AtomicBool>,
+) -> Result<DownloadOutcome, String> {
+    download_with_pauses(
+        sink,
+        instance_id,
+        host,
+        port,
+        sync_password,
+        data_dir,
+        manifest,
+        force,
+        cancel,
+        PAUSES,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn download_with_pauses(
+    sink: Arc<dyn EventSink>,
+    instance_id: &str,
+    host: &str,
+    port: u16,
+    sync_password: Option<&str>,
+    data_dir: &Path,
+    manifest: &LerevarManifest,
+    force: bool,
+    cancel: Arc<AtomicBool>,
+    pauses: &'static [Duration],
 ) -> Result<DownloadOutcome, String> {
     if force {
         clear_sync_state(data_dir)?;
@@ -411,15 +440,15 @@ pub async fn download_manifest_files(
     // `count_verified_in_manifest` returns (bytes, files) — keep both from the one call so
     // the two counters can never be swapped again.
     let (skipped_bytes, files_already_verified) = count_verified_in_manifest(manifest, &completed);
-    let bytes_done = Arc::new(AtomicU64::new(skipped_bytes));
-    let files_done = Arc::new(AtomicU64::new(0));
+    let kept_bytes = jobs.iter().map(|job| job.kept).sum::<u64>();
+    let bytes_done = skipped_bytes + kept_bytes;
     emit_sync_progress(
         &*sink,
         instance_id,
         SyncPhase::Downloading,
         if jobs.is_empty() {
             "All files already verified".to_string()
-        } else if files_already_verified > 0 {
+        } else if bytes_done > 0 {
             format!(
                 "Resuming download — {} files remaining ({} concurrent)",
                 jobs.len(),
@@ -432,7 +461,7 @@ pub async fn download_manifest_files(
                 MAX_CONCURRENT_DOWNLOADS
             )
         },
-        bytes_done.load(Ordering::Relaxed),
+        bytes_done,
         bytes_total,
         files_already_verified,
         manifest_files_total,
@@ -442,34 +471,46 @@ pub async fn download_manifest_files(
     if jobs.is_empty() {
         state.flush()?;
         return Ok(DownloadOutcome::Complete {
-            bytes_done: bytes_done.load(Ordering::Relaxed),
+            bytes_done,
             bytes_transferred: 0,
         });
     }
 
-    let client = sync_download_client()?;
-    let queue = Arc::new(JobQueue::new(jobs));
-    let sync_password = sync_password.map(str::to_string);
-    let worker_count = MAX_CONCURRENT_DOWNLOADS.min(queue.jobs.len());
-    let progress_throttler = Arc::new(ProgressThrottler::new());
-    let mut workers = JoinSet::new();
+    let wanted = jobs.iter().map(|job| Wanted {
+        folder: job.folder.clone(),
+        missing: job.file_entry.size.saturating_sub(job.kept),
+        replaces: std::fs::symlink_metadata(&job.dest).map_or(0, |about| {
+            if about.is_file() {
+                about.len()
+            } else {
+                0
+            }
+        }),
+    });
+    refuse_without_room(wanted, MAX_CONCURRENT_DOWNLOADS)?;
 
+    let client = sync_download_client()?;
+    let worker_count = MAX_CONCURRENT_DOWNLOADS.min(jobs.len());
+    let run = Arc::new(Run {
+        sink,
+        instance_id: instance_id.to_string(),
+        client,
+        sync_password: sync_password.map(str::to_string),
+        queue: JobQueue::new(jobs),
+        state,
+        cancel,
+        pauses,
+        bytes_done: AtomicU64::new(bytes_done),
+        bytes_total,
+        bytes_transferred: AtomicU64::new(0),
+        files_done: AtomicU64::new(files_already_verified),
+        files_total: manifest_files_total,
+        throttler: ProgressThrottler::new(),
+    });
+    let mut workers = JoinSet::new();
     for _ in 0..worker_count {
-        spawn_download_worker(
-            &mut workers,
-            sink.clone(),
-            instance_id.to_string(),
-            client.clone(),
-            sync_password.clone(),
-            queue.clone(),
-            state.clone(),
-            cancel.clone(),
-            bytes_done.clone(),
-            files_done.clone(),
-            manifest_files_total,
-            bytes_total,
-            progress_throttler.clone(),
-        );
+        let run = run.clone();
+        workers.spawn(async move { run.work().await });
     }
 
     // Every worker is waited for, also after a cancel or an error, so that
@@ -478,106 +519,31 @@ pub async fn download_manifest_files(
     while let Some(result) = workers.join_next().await {
         let result = result.unwrap_or_else(|err| Err(format!("Download worker failed: {err}")));
         if let Err(err) = result {
-            if !cancel.swap(true, Ordering::Relaxed) {
+            if !run.cancel.swap(true, Ordering::Relaxed) {
                 first_error = Some(err);
             }
         }
     }
 
-    let _ = state.flush();
+    let _ = run.state.flush();
 
     if let Some(err) = first_error {
         return Err(err);
     }
 
-    if cancel.load(Ordering::Relaxed) {
+    let bytes_done = run.bytes_done.load(Ordering::Relaxed);
+    if run.cancel.load(Ordering::Relaxed) {
         return Ok(DownloadOutcome::Cancelled {
-            bytes_done: bytes_done.load(Ordering::Relaxed),
+            bytes_done,
             bytes_total,
         });
     }
 
-    emit_sync_progress(
-        &*sink,
-        instance_id,
-        SyncPhase::Downloading,
-        "Download complete",
-        bytes_done.load(Ordering::Relaxed),
-        bytes_total,
-        manifest_files_total,
-        manifest_files_total,
-        None,
-    );
-
-    let final_bytes_done = bytes_done.load(Ordering::Relaxed);
+    run.report("Download complete".to_string(), None, true);
     Ok(DownloadOutcome::Complete {
-        bytes_done: final_bytes_done,
-        // The counter was seeded with `skipped_bytes` and only ever grows by the
-        // length of a downloaded file, so the difference is exactly what moved.
-        bytes_transferred: final_bytes_done.saturating_sub(skipped_bytes),
+        bytes_done,
+        bytes_transferred: run.bytes_transferred.load(Ordering::Relaxed),
     })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_download_worker(
-    workers: &mut JoinSet<Result<(), String>>,
-    sink: Arc<dyn EventSink>,
-    instance_id: String,
-    client: Client,
-    sync_password: Option<String>,
-    queue: Arc<JobQueue>,
-    state: Arc<SharedSyncState>,
-    cancel: Arc<AtomicBool>,
-    bytes_done: Arc<AtomicU64>,
-    files_done: Arc<AtomicU64>,
-    manifest_file_count: u64,
-    bytes_total: u64,
-    progress_throttler: Arc<ProgressThrottler>,
-) {
-    let files_remaining = queue.jobs.len() as u64;
-    let files_already_verified = manifest_file_count.saturating_sub(files_remaining);
-
-    workers.spawn(async move {
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(CANCELLED.to_string());
-            }
-
-            let Some(job) = queue.pop() else {
-                return Ok(());
-            };
-
-            let password = sync_password.as_deref();
-            let downloaded = download_one_file(&client, password, job, &state, &cancel).await?;
-            bytes_done.fetch_add(downloaded, Ordering::Relaxed);
-            let completed_this_run = files_done.fetch_add(1, Ordering::Relaxed) + 1;
-            let done = bytes_done.load(Ordering::Relaxed);
-            let files_done_total = files_already_verified + completed_this_run;
-            let force = completed_this_run == files_remaining;
-
-            maybe_emit_progress(
-                &progress_throttler,
-                &*sink,
-                &instance_id,
-                SyncPhase::Downloading,
-                format!("Downloaded {files_done_total}/{manifest_file_count} files"),
-                done,
-                bytes_total,
-                files_done_total,
-                manifest_file_count,
-                Some(job.file_entry.path.clone()),
-                force,
-            );
-        }
-    });
-}
-
-fn hex_encode(bytes: impl AsRef<[u8]>) -> String {
-    bytes
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 fn encode_path_segments(path: &str) -> String {
@@ -601,95 +567,4 @@ pub fn persist_manifest(data_dir: &Path, manifest: &LerevarManifest) -> Result<P
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::instance_data::{ManifestPackage, PackageKind, ResolvedOpenMwConfig};
-    use crate::instance_settings::InstanceSettings;
-    use crate::sync_client::sync_state::{hash_file_checksum, load_sync_state};
-    use std::fs;
-
-    fn empty_manifest(packages: Vec<ManifestPackage>) -> LerevarManifest {
-        LerevarManifest {
-            version: 1,
-            instance_id: "test".into(),
-            instance_name: "test".into(),
-            generated_at: "2026-01-01T00:00:00Z".into(),
-            base_game_data: None,
-            packages,
-            resolved: ResolvedOpenMwConfig {
-                encoding: "win1252".into(),
-                data_paths: vec![],
-                content: vec![],
-                archives: vec![],
-            },
-            total_download_bytes: 0,
-            tes3mp_server_port: 25565,
-            tes3mp_server_password: String::new(),
-            required_data_files: vec![],
-            instance_settings: InstanceSettings::default(),
-        }
-    }
-
-    fn sample_package(
-        id: &str,
-        relative_dir: &str,
-        files: Vec<ManifestFileEntry>,
-    ) -> ManifestPackage {
-        let total_size_bytes = files.iter().map(|file| file.size).sum();
-        ManifestPackage {
-            id: id.to_string(),
-            name: id.to_string(),
-            kind: PackageKind::Mod,
-            relative_dir: relative_dir.to_string(),
-            priority: 0,
-            tree_checksum: "sha256:tree".to_string(),
-            total_size_bytes,
-            file_count: files.len() as u32,
-            files,
-            plugins: vec![],
-        }
-    }
-
-    #[test]
-    fn skips_files_recorded_in_sync_state() {
-        let data_dir =
-            std::env::temp_dir().join(format!("lerevar-download-test-{}", uuid::Uuid::new_v4()));
-        let lerevar_dir = data_dir.join(".lerevar");
-        fs::create_dir_all(&lerevar_dir).unwrap();
-
-        let content = b"verified";
-        let checksum = {
-            let path = data_dir.join("probe.bin");
-            fs::write(&path, content).unwrap();
-            let sum = hash_file_checksum(&path).unwrap();
-            let _ = fs::remove_file(&path);
-            sum
-        };
-
-        let entry = ManifestFileEntry {
-            path: "done.txt".to_string(),
-            size: content.len() as u64,
-            checksum,
-        };
-        let manifest = empty_manifest(vec![sample_package(
-            "pkg-1",
-            "mods/foo",
-            vec![entry.clone()],
-        )]);
-
-        let mut state_file = load_sync_state(&data_dir, &manifest).unwrap();
-        state_file
-            .completed
-            .insert("pkg-1\x1fdone.txt".to_string(), entry.checksum.clone());
-        crate::sync_client::sync_state::save_sync_state_file(&data_dir, &state_file).unwrap();
-
-        let state = SharedSyncState::load(&data_dir, &manifest).unwrap();
-        let completed = state.completed_snapshot();
-        let jobs =
-            collect_download_jobs(&data_dir, &manifest, "127.0.0.1", 8080, false, &completed)
-                .unwrap();
-        assert!(jobs.is_empty());
-
-        let _ = fs::remove_dir_all(&data_dir);
-    }
-}
+mod tests;

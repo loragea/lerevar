@@ -26,6 +26,7 @@ use crate::instance_data::{
 };
 use crate::sync_paths::refuse_escaping_paths;
 
+use super::part_file::may_be_taken_for_a_part;
 use super::sync_state::{is_verified_in, load_sync_state};
 
 /// The data folders of every other server the player has joined. A server they
@@ -104,7 +105,9 @@ fn files_of<'a>(
     manifest.packages.iter().flat_map(move |package| {
         let folder = package_abs_path(data_dir, &package.relative_dir);
         let files = package.files.iter();
-        files.map(move |entry| (folder.join(&entry.path), package.id.as_str(), entry))
+        files
+            .filter(|entry| !may_be_taken_for_a_part(&entry.path))
+            .map(move |entry| (folder.join(&entry.path), package.id.as_str(), entry))
     })
 }
 
@@ -147,7 +150,12 @@ fn link(have: &Path, wanted: &Path) -> std::io::Result<()> {
         .write(true)
         .create_new(true)
         .open(wanted)?;
-    std::io::copy(&mut source, &mut copy).map(|_| ())
+    std::io::copy(&mut source, &mut copy)
+        .map(|_| ())
+        .inspect_err(|_| {
+            // On a full disk, what there is of it only takes up room.
+            let _ = std::fs::remove_file(wanted);
+        })
 }
 
 #[cfg(test)]

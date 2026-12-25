@@ -6,7 +6,7 @@
 mod daemon;
 
 use std::net::{TcpListener, UdpSocket};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use daemon::{command, free_tcp_port, free_udp_port, instance, signal, until, Daemon, STAND_IN};
@@ -44,6 +44,43 @@ fn sigterm_ends_the_daemon_and_its_game_server() {
     daemon.wait_until_no_game_server_is_left();
     // It was asked to, and not killed.
     assert_eq!(daemon.pids("ends").len(), 1);
+}
+
+/// Which it gets when the terminal it was started in is closed.
+#[test]
+fn sighup_ends_the_daemon_and_its_game_server() {
+    let mut daemon = Daemon::start("hangup", free_udp_port());
+    until("the game server is up", || {
+        !daemon.pids("servers").is_empty()
+    });
+    daemon.signal("-HUP");
+    assert_eq!(daemon.ended(), Some(0));
+    daemon.wait_until_no_game_server_is_left();
+    assert_eq!(daemon.pids("ends").len(), 1);
+}
+
+#[tokio::test]
+async fn a_daemon_started_with_nohup_outlives_its_terminal() {
+    let root = instance("nohup", free_udp_port(), true);
+    let port = free_tcp_port();
+    let ordinary = command(&root, port);
+    let mut command = Command::new("nohup");
+    command
+        .arg(ordinary.get_program())
+        .args(ordinary.get_args());
+    command.env_remove("RUST_LOG");
+    command.stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut daemon = Daemon::started(root, port, command);
+    until("the game server is up", || {
+        !daemon.pids("servers").is_empty()
+    });
+    daemon.signal("-HUP");
+    // One that minds it has begun to end by then.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(daemon.logged("Received SIGHUP"), 0);
+    assert!(daemon.answers_players().await);
+    assert_eq!(daemon.terminate(), Some(0));
+    daemon.wait_until_no_game_server_is_left();
 }
 
 /// The first start waits for its port, and players are served meanwhile.

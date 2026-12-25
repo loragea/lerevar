@@ -467,7 +467,7 @@ export function OnboardingGuideStep({
       </Tabs>
 
       {!canContinue ? (
-        <p className="px-6 pb-2 text-center font-serif text-xs text-foreground/55">
+        <p className="px-6 pb-2 text-center font-serif text-xs text-foreground/65">
           {scrollHint(personaProgress, persona)}
         </p>
       ) : null}

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lerevar_core::admin::{
-    add_admin, load_pending, save_pending, staged_package_dir, StagedPackage,
+    add_admin, load_pending, save_pending, staged_package_dir, StagedPackage, UploadLimits,
     EXPECTED_REVISION_HEADER, ROLE_ADMIN,
 };
 use lerevar_core::instance_data::{
@@ -71,6 +71,10 @@ pub fn zip(files: &[&str]) -> Vec<u8> {
 impl CoAdminHost {
     /// Hosts packages with these names and plugins, all enabled, in this order.
     pub async fn start(packages: &[(&str, &[&str])]) -> Self {
+        Self::start_with(packages, UploadLimits::default()).await
+    }
+
+    pub async fn start_with(packages: &[(&str, &[&str])], limits: UploadLimits) -> Self {
         let root = scratch("co-admin-host");
         let instance_root = root.join("instance");
         let data_dir = instance_root.join("data");
@@ -113,6 +117,7 @@ impl CoAdminHost {
         let journal = Arc::new(CollectingEventSink::default());
         let ctx = ServerContext::builder(sync_host, new_shared_hosting_manifest_cache())
             .with_sink(journal.clone() as Arc<dyn EventSink>)
+            .with_upload_limits(limits)
             .shared();
         let listener = try_bind(0).await.unwrap();
         let port = listener.local_addr().unwrap().port();

@@ -184,7 +184,8 @@ pub enum AdminAction {
         action: DownloadPageAction,
     },
 
-    /// Show a server's display name, player limit and whether it has a password.
+    /// Show a server's display name, player limit, whether it has a password and whether it
+    /// is listed publicly.
     ///
     /// `set` changes them. --server says which server, on a host with more than one.
     Settings {
@@ -231,6 +232,10 @@ pub enum SettingsAction {
         /// without this.
         #[arg(long)]
         password_from_env: bool,
+
+        /// Whether TES3MP's server browser shows the server, where strangers see it.
+        #[arg(long, value_name = "true|false")]
+        listed: Option<bool>,
     },
 }
 

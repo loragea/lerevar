@@ -44,4 +44,10 @@ gamePorts?: string | null,
  * `false` for none ([`crate::process_manager::parse_game_server_fence`]). Kept by the
  * app like `game_ports`, whatever it says: only the daemon has to understand it.
  */
-gameServerFence?: unknown, };
+gameServerFence?: unknown, 
+/**
+ * How many GiB each server of a headless host holds at most in uploads by co-admins
+ * that are not applied yet ([`crate::admin::UploadLimits`]). Kept by the app like
+ * `game_ports`.
+ */
+uploadLimitGib?: number | null, };

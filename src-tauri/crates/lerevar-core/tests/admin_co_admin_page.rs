@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use co_admin_host::{write, zip, CoAdminHost};
 use lerevar_core::admin::{
-    add_admin, load_pending, revoke_admin, save_admins, AdminStore, StagedPackage,
+    add_admin, load_pending, revoke_admin, save_admins, AdminStore, StagedPackage, UploadLimits,
     ROLE_TEST_STATUS_ONLY,
 };
 use lerevar_core::admin_client::load_order::LoadOrderEdit;
@@ -345,6 +345,41 @@ async fn an_upload_cancelled_before_its_last_byte_leaves_nothing_on_the_host() {
     }
     assert_eq!(left(), 0);
     assert!(load_pending(&host.data_dir).unwrap().is_empty());
+}
+
+/// Gigabytes are not sent first, and the reason is not lost with the connection.
+#[tokio::test]
+async fn a_co_admin_reads_why_the_host_has_no_room() {
+    let limits = UploadLimits::default();
+    let (little, all_of_it) = (100 << 20, u64::MAX / 2);
+    for (not_applied, stays_free, kind, words) in [
+        (little, 0, AdminProblemKind::Refused, "at most 100 MiB"),
+        (
+            limits.not_applied,
+            all_of_it,
+            AdminProblemKind::HostFailed,
+            "are free now",
+        ),
+    ] {
+        let limits = UploadLimits {
+            not_applied,
+            stays_free,
+        };
+        let host = CoAdminHost::start_with(&[], limits).await;
+        let uploads = Arc::new(AdminUploads::default());
+        let events = Arc::new(CollectingEventSink::default());
+        let running = start_upload(&host, 2_000_000_000, &uploads, events.clone());
+        let problem = running.await.unwrap().unwrap_err();
+        assert_eq!(problem.kind, kind, "{problem}");
+        assert!(problem.message.contains(words), "{problem}");
+        assert_eq!(problem.clone().explained(), problem);
+
+        let events = events.events();
+        let sent = events.last().unwrap().1["sentBytes"].as_u64().unwrap();
+        assert!(sent < 1_000_000_000, "{sent}");
+        let left = std::fs::read_dir(host.data_dir.join(".lerevar/uploads")).unwrap();
+        assert_eq!(left.count(), 0);
+    }
 }
 
 #[tokio::test]

@@ -769,10 +769,13 @@ async fn a_change_of_settings_has_only_what_changes() {
     let AdminServerSettings {
         display_name,
         display_name_fixed_because,
+        listed_publicly,
         ..
     } = change_settings(&client(&host.address), &change)
         .await
         .unwrap();
     assert_eq!(display_name, "Friday");
     assert!(display_name_fixed_because.unwrap().chars().count() <= 601);
+    // A host that is older than this setting says nothing of it.
+    assert_eq!(listed_publicly, None);
 }

@@ -1,5 +1,5 @@
-//! `/admin/settings`: the display name, the player limit and the password of one server
-//! ([`crate::hosted_servers`]).
+//! `/admin/settings`: the display name, the player limit and the password of one server,
+//! and whether it is listed publicly ([`crate::hosted_servers`]).
 //!
 //! At a server's own address, as its other co-admin routes. It is a router of its own
 //! because the display name of a server is on the list of the host's servers.
@@ -58,7 +58,8 @@ async fn change(
         return error_response(
             StatusCode::BAD_REQUEST,
             "A change of a server's settings is JSON with one or more of \"displayName\" and \
-             \"password\", which are text, and \"maxPlayers\", a number, and nothing else.",
+             \"password\", which are text, \"maxPlayers\", a number, and \"listedPublicly\", \
+             true or false, and nothing else.",
         );
     };
     answer(move || servers.change_settings(&ctx, &change, &identity.name)).await

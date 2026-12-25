@@ -12,15 +12,22 @@
 
 use std::path::Path;
 
+use crate::disk_room::size_text;
+use crate::disk_space::free_bytes;
 use crate::instance_data::{
     build_manifest, package_abs_path, save_load_order, scan_and_merge_load_order,
     validate_package_dir_name, LerevarManifest,
 };
 
 use super::staging::{
-    clear_staging, data_package_names, load_pending, staged_package_dir, PendingChanges,
+    clear_staging, data_package_names, load_pending, staged_package_dir, tree_size_bytes,
+    PendingChanges,
 };
 use super::upload::refuse_official_game_files;
+
+/// What an apply writes, at most: the load order and the manifest, first beside the old
+/// ones. The packages themselves are moved and take up no more room than before.
+const ROOM_TO_APPLY: u64 = 256 << 20;
 
 /// One staged package moving into `data/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +161,7 @@ pub fn execute_apply(
         refuse_official_game_files(&source)
             .map_err(|reason| format!("Staged package \"{}\": {reason}", install.name))?;
     }
+    refuse_without_room(data_dir, &plan, ROOM_TO_APPLY)?;
 
     for name in &plan.removals {
         let path = package_abs_path(data_dir, name);
@@ -201,6 +209,29 @@ pub fn execute_apply(
     clear_staging(data_dir)?;
 
     Ok(ApplyOutcome { plan, manifest })
+}
+
+/// Refuses an apply that could not write its files at the end, unless what it deletes
+/// makes room for them.
+fn refuse_without_room(data_dir: &Path, plan: &ApplyPlan, needed: u64) -> Result<(), String> {
+    let Ok(free) = free_bytes(data_dir) else {
+        return Ok(());
+    };
+    let replaced = plan.installs.iter().filter_map(|i| i.replaces.as_ref());
+    let mut deleted = plan.removals.iter().chain(replaced);
+    let mut room = free;
+    while room < needed {
+        let Some(name) = deleted.next() else {
+            return Err(format!(
+                "The host's disk has no room to apply this; nothing was changed. It takes up to \
+                 {}, and {} are free now. Take uploads back or remove packages to make room",
+                size_text(needed),
+                size_text(free)
+            ));
+        };
+        room = room.saturating_add(tree_size_bytes(&package_abs_path(data_dir, name)));
+    }
+    Ok(())
 }
 
 /// The instance name to build the manifest under.
@@ -359,6 +390,28 @@ mod tests {
         }
         assert_eq!(load_pending(&data_dir).unwrap(), pending);
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_apply_needs_room_unless_it_makes_some() {
+        let data_dir = std::env::temp_dir().join(format!("lerevar-room-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(data_dir.join("Old Mod")).unwrap();
+        let file = std::fs::File::create(data_dir.join("Old Mod/a.bsa")).unwrap();
+        // It has this size and takes up nothing.
+        file.set_len(1 << 40).unwrap();
+        let mut plan = ApplyPlan {
+            writes_load_order: true,
+            ..ApplyPlan::default()
+        };
+        let needed = free_bytes(&data_dir).unwrap() + (1 << 39);
+        let refused = refuse_without_room(&data_dir, &plan, needed);
+        plan.removals.push("Old Mod".to_string());
+        let removing = refuse_without_room(&data_dir, &plan, needed);
+        std::fs::remove_dir_all(&data_dir).unwrap();
+        let why = refused.unwrap_err();
+        assert!(why.contains("nothing was changed"), "{why}");
+        assert_eq!(removing, Ok(()));
     }
 
     #[test]
