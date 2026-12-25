@@ -389,7 +389,7 @@ async fn scripts_that_fail_in_the_trial_change_nothing() {
         "cat server/data/custom/own.txt && echo gone > server/data/custom/own.txt\n\
          mkdir -p server/data/cell/deep && chmod 0 server/data/cell/deep\n\
          grep -q swordfish tes3mp-server-default.cfg && echo '[Lerevar] script a failed: knows'\n\
-         [ \"$(ls /sys/class/net 2>/dev/null)\" ] && echo '[Lerevar] script a failed: net'\n\
+         grep -v -e '|' -e ' lo:' /proc/net/dev && echo '[Lerevar] script a failed: net'\n\
          echo '[Lerevar] script bad failed: it is broken'; exit 134",
     );
     let (status, refused) = server.choose(0, &[("good", 1), ("bad", 1)]).await;
