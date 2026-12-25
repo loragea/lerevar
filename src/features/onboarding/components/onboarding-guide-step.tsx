@@ -122,7 +122,7 @@ const HOST_GUIDE: GuideSectionData = {
     },
     {
       title: "Launch and share connection info",
-      body: "Launch the TES3MP server from the instance page. Give players your public IP, Lerevar sync port, and password. Lerevar handles passing along the port for your TES3MP server to the connecting client. Just make sure port forwarding is setup for both the Lerevar sync port and the TES3MP Server port.",
+      body: "Launch the TES3MP server from the instance page. Give players your address and the password. Lerevar tells their game the game port. The mods and the password travel unencrypted, so keep the sync port on your own network or a VPN, or put a reverse proxy in front of it for friends over the internet. The README on Lerevar's GitHub page shows how.",
     },
     {
       title: "Update anytime",

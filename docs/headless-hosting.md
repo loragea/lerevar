@@ -127,16 +127,22 @@ servers run away from the rest of the host`. If the fence does not work, see
 says that the game is up. Its complaint `Could not find Lua CJSON` is harmless. Ctrl+C leaves
 the log, and the server runs on.
 
-**7. Open two ports** in the server's firewall, and forward them if it is behind a router:
-**TCP 25567** for Lerevar and **UDP 25565** for the game. From another computer,
-`http://<your address>:25567/health` then shows `ok` in a browser. The game's port cannot be
-seen that way: join once from outside your own network before you invite anybody.
+**7. Let your friends reach it.** The game uses **UDP 25565**: open it in the server's firewall,
+and forward it if the server is behind a router. The mods and the password go through **TCP
+25567**, which is not encrypted as it is now. So choose:
 
-**8. Invite your friends.** Send them your server's address, such as `mw.example.org`, the
-password from step 3, and a link to the
-[releases page](https://github.com/loragea/lerevar/releases). As it is now, the password
-crosses the internet unencrypted. If the server has a domain name, set up [HTTPS](#https)
-first, and give them the address with `https://`.
+- **All of you are on one network or VPN.** Open TCP 25567 there, and not to the internet. The
+  server's address is the one it has in that network, such as `192.168.1.20`.
+- **Your friends come over the internet.** Put a [reverse proxy](#reverse-proxy) in front of it,
+  Caddy for one, and open the proxy's ports instead: TCP 443, and TCP 80 for its certificate. The
+  server needs a domain name, and its address is `https://mw.example.org`.
+
+From another computer, `http://192.168.1.20:25567/health` or `https://mw.example.org/health` then
+shows `ok` in a browser. The game's port cannot be seen that way: join once the way your friends
+will before you invite anybody.
+
+**8. Invite your friends.** Send them that address, the password from step 3, and a link to the
+[releases page](https://github.com/loragea/lerevar/releases).
 
 **9. Put mods on it.** Make a token for yourself, and one for each friend who may change the
 mods:
@@ -1353,8 +1359,10 @@ nothing — the daemon warns once and treats those records as inert.
 
 Over a LAN or a VPN, plain HTTP is fine. Over the internet it is not: both the
 sync password and a co-admin's bearer token travel in plaintext headers,
-readable by anything on the path. Two ways to fix that — the daemon can
-terminate TLS itself, or a reverse proxy can do it.
+readable by anything on the path. Two ways to fix that: a [reverse
+proxy](#reverse-proxy) can terminate TLS, which is the easier one if you have no
+certificate yet, or the daemon can do it itself with yours. Lerevar neither makes
+nor fetches certificates.
 
 Either way, players and co-admins then enter the `https://` URL as the **host
 address** in the desktop app's connection form — the same field that otherwise
@@ -1532,6 +1540,10 @@ the top of the Caddyfile, leaves it out of both:
 
 For an access log, add a plain `log` to the site. One with settings of its own needs
 the same `format`.
+
+How to install Caddy and point a domain name at it is in [its own
+guide](https://caddyserver.com/docs/quick-starts/reverse-proxy). It fetches and renews
+the certificate by itself.
 
 Only the *sync* traffic goes through the proxy. TES3MP itself is UDP straight to
 the game port, so that port stays open on the host and the game connection is
@@ -1731,8 +1743,8 @@ curl http://localhost:25567/health      # no password needed; "ok" if hosting is
 | `syncPort` (e.g. 25567) | TCP | Lerevar clients, co-admins | HTTP, or HTTPS when `--tls-cert`/`--tls-key` are set (never both on one port). Manifest + mod-file downloads, password-protected when the server password is set; also the `/admin` routes, which take a bearer token instead. |
 | `[General] port` (e.g. 25565) | UDP | TES3MP game clients | The game itself. Each [server](#more-than-one-server) has its own, those that co-admins make out of the config's `gamePorts`. |
 
-All of them need to be reachable from the internet (or your VPN) for friends to sync
-and play; `/health` on the sync port is a cheap external liveness check.
+Friends need to reach the game port from where they are, and the sync port over your own
+network, a VPN or [HTTPS](#https); `/health` on the sync port is a cheap external liveness check.
 
 ## Gotchas
 

@@ -87,7 +87,9 @@ pub async fn get_sync_host_status(
 }
 
 /// Start hosting using the manifest already on disk (does not rebuild).
-#[tauri::command]
+/// `async`, since a large manifest takes a while to read and the window stands still
+/// while any other command runs.
+#[tauri::command(async)]
 pub fn activate_hosting_instance(
     app: AppHandle,
     state: State<'_, Mutex<AppState>>,

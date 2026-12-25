@@ -42,34 +42,50 @@ pub fn is_addr_in_use_error(message: &str) -> bool {
         || message.contains("os error 98")
 }
 
+/// The process that listens on the TCP port `port`, unless that is this one.
 pub fn find_listening_process(port: u16) -> Result<Option<(u32, String, Option<String>)>, String> {
+    let holder = holder_of(port, PortRole::LerevarSync, |pid| pid == std::process::id())?;
+    Ok(holder.map(|pid| {
+        let (process_name, executable_path) = process_details(pid);
+        (pid, process_name, executable_path)
+    }))
+}
+
+/// The process that has the port `port` of the kind that `role` needs, and is none of
+/// `ours`. The sync server listens on TCP. A TES3MP server has a UDP port.
+fn holder_of(port: u16, role: PortRole, ours: impl Fn(u32) -> bool) -> Result<Option<u32>, String> {
+    let protocol = match role {
+        PortRole::LerevarSync => ProtocolFlags::TCP,
+        PortRole::Tes3mpServer => ProtocolFlags::UDP,
+    };
     let sockets = get_sockets_info(
         AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
-        ProtocolFlags::TCP,
+        protocol,
     )
     .map_err(|error| format!("Failed to inspect network sockets: {error}"))?;
 
-    for socket in sockets {
-        let ProtocolSocketInfo::Tcp(tcp) = socket.protocol_socket_info else {
-            continue;
-        };
-        if tcp.state != TcpState::Listen || tcp.local_port != port {
-            continue;
+    let holders = sockets.into_iter().filter(|socket| {
+        let info = &socket.protocol_socket_info;
+        match info {
+            ProtocolSocketInfo::Tcp(tcp) => tcp.state == TcpState::Listen && tcp.local_port == port,
+            ProtocolSocketInfo::Udp(udp) => udp.local_port == port,
         }
+    });
+    Ok(holders
+        .filter_map(|socket| socket.associated_pids.first().copied())
+        .find(|pid| !ours(*pid)))
+}
 
-        let Some(pid) = socket.associated_pids.first().copied() else {
-            continue;
-        };
-
-        if pid == std::process::id() {
-            continue;
-        }
-
-        let (process_name, executable_path) = process_details(pid);
-        return Ok(Some((pid, process_name, executable_path)));
-    }
-
-    Ok(None)
+/// Whether `pid` is this process or was started by it, also by way of a wrapper script.
+fn is_this_or_below(pid: u32) -> bool {
+    let mut system = System::new();
+    system.refresh_processes(ProcessesToUpdate::All, true);
+    let parent = |pid: &Pid| system.process(*pid)?.parent();
+    let this = Pid::from_u32(std::process::id());
+    // Windows gives numbers out again, so a line of parents may be a circle.
+    std::iter::successors(Some(Pid::from_u32(pid)), parent)
+        .take(16)
+        .any(|pid| pid == this)
 }
 
 fn process_details(pid: u32) -> (String, Option<String>) {
@@ -91,15 +107,18 @@ fn is_protected_pid(pid: u32) -> bool {
     pid == 0 || pid == 4
 }
 
+/// Who keeps `role` from having the port `port`. The game server that this app runs is not in
+/// its own way.
 pub fn conflict_for_port(
     port: u16,
     role: PortRole,
     instance_id: Option<String>,
     instance_name: Option<String>,
 ) -> Result<Option<PortConflict>, String> {
-    let Some((pid, process_name, executable_path)) = find_listening_process(port)? else {
+    let Some(pid) = holder_of(port, role, is_this_or_below)? else {
         return Ok(None);
     };
+    let (process_name, executable_path) = process_details(pid);
 
     Ok(Some(PortConflict {
         port,
@@ -164,8 +183,12 @@ pub fn kill_process(pid: u32) -> Result<(), String> {
 
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        // The app has no console, so this would open one for a moment.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let output = Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|error| format!("Failed to run taskkill: {error}"))?;
 
@@ -204,3 +227,55 @@ pub fn emit_port_conflicts(sink: &dyn EventSink, conflicts: Vec<PortConflict>) {
 // The three `#[tauri::command]` wrappers (`check_port_conflicts`, `kill_port_process`,
 // `retry_sync_server`) stay app-side in `src-tauri/src/port_conflict.rs` — they read
 // `State<Mutex<AppState>>`, which doesn't move into core until step 7.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{TcpListener, UdpSocket};
+
+    /// Such as one that is left of an app that crashed.
+    #[test]
+    fn a_game_server_is_found_by_its_udp_port() {
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let holder = |role| holder_of(port, role, |_| false).unwrap();
+        assert_eq!(holder(PortRole::Tes3mpServer), Some(std::process::id()));
+        assert_eq!(holder(PortRole::LerevarSync), None);
+        assert!(conflict_for_port(port, PortRole::Tes3mpServer, None, None)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn a_sync_server_is_found_by_its_tcp_port() {
+        let socket = TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let holder = |role| holder_of(port, role, |_| false).unwrap();
+        assert_eq!(holder(PortRole::LerevarSync), Some(std::process::id()));
+        assert_eq!(holder(PortRole::Tes3mpServer), None);
+    }
+
+    /// The game server of this app is its child, or on Linux that of a wrapper script.
+    #[test]
+    fn what_this_process_started_is_told_from_the_rest() {
+        let mut child = Command::new(if cfg!(windows) { "ping" } else { "sleep" })
+            .args(if cfg!(windows) {
+                &["-n", "60", "127.0.0.1"][..]
+            } else {
+                &["60"][..]
+            })
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let ours = is_this_or_below(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(ours);
+        assert!(is_this_or_below(std::process::id()));
+
+        let mut system = System::new();
+        system.refresh_processes(ProcessesToUpdate::All, true);
+        let this = system.process(Pid::from_u32(std::process::id())).unwrap();
+        assert!(!is_this_or_below(this.parent().unwrap().as_u32()));
+    }
+}

@@ -108,10 +108,14 @@ This is hosting from the app, on your own computer. For a server that runs witho
 2. **Open data manager** on the instance's page — scan mod folders, set load order, or import from Mod Organizer 2.
 3. **Save & host manifest** — this activates sync for that instance and publishes your list to connected players.
 4. **Launch server** on the instance's page. It runs as long as Lerevar is open: closing the app stops it.
-5. **Open both ports** in your firewall and forward them on your router: the Lerevar sync port (TCP, `25567`) and the TES3MP game port (UDP, `25565`).
-6. **Give your players** your public IP address and the server password. If your sync port is another one, put it behind the address: `203.0.113.7:25570`. Lerevar tells their game the game port.
+5. **Let your players reach it.** The game uses UDP port `25565`. The mods and the server password go through the sync port, TCP `25567`, and Lerevar does not encrypt that when you host from the app. So keep the sync port at home, or put a reverse proxy in front of it:
+   - **On your own network,** or on a VPN that you share with your friends, such as WireGuard or Tailscale: open both ports in your firewall, and forward neither on your router. Players type your address in that network, such as `192.168.1.20`.
+   - **Over the internet:** a reverse proxy adds the encryption. [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) is an easy one, as it fetches its certificate by itself. You need a domain name that points to you. Forward UDP `25565` to the game and TCP `80` and `443` to the proxy, but not `25567`. Players type the name with `https://` before it, such as `https://mw.example.org`. The [proxy's settings](docs/headless-hosting.md#reverse-proxy) are the same as for a server without a desktop.
+6. **Give your players** the address and the server password. If your sync port is another one and there is no proxy, put it behind the address: `192.168.1.20:25570`. Lerevar tells their game the game port.
 
 Under **Suggest this runtime to players** on the instance's page you can name the TES3MP release that you use. Players then get it with one button.
+
+> **Windows Firewall:** Windows asks whether Lerevar and `tes3mp-server` may be reached from the network: about Lerevar when you create your first instance, and about `tes3mp-server` when you launch the server of an instance for the first time. Choose **Allow** for both, which takes an administrator. Otherwise nobody else can join, and neither program notices. Windows asks once for each. To change the answer, open **Windows Security → Firewall & network protection → Allow an app through firewall**.
 
 > **Note:** Generating a manifest from the data manager will take a while depending on the size of your mod list, so be patient. Lerevar syncing works through checking the checksum of files so those checksums have to be generated. Lerevar will do this process in parallel and use all available CPU power but it can still take some time.
 
