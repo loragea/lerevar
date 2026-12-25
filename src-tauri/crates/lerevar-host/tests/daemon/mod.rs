@@ -294,8 +294,12 @@ impl Daemon {
     /// Sends SIGTERM and returns the exit code. The unit gives the daemon 30
     /// seconds, and so does this.
     pub fn terminate(&mut self) -> Option<i32> {
-        assert!(signal("-TERM", &self.child.id().to_string()));
+        self.signal("-TERM");
         self.ended()
+    }
+
+    pub fn signal(&self, which: &str) {
+        assert!(signal(which, &self.child.id().to_string()));
     }
 
     pub fn ended(&mut self) -> Option<i32> {

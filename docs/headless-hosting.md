@@ -442,8 +442,9 @@ A normal run does this, in order:
 4. Launch the TES3MP dedicated server in [its fence](#the-fence-round-the-game-server),
    piping its output into the log.
 5. Wait, and [start the game server again](#when-the-game-server-goes-down) if it
-   goes down. On SIGTERM/SIGINT: [end the game server](#how-a-game-server-ends),
-   deactivate hosting, exit 0.
+   goes down. On SIGTERM, Ctrl+C, or SIGHUP when its terminal is closed:
+   [end the game server](#how-a-game-server-ends), deactivate hosting, exit 0. Started
+   with `nohup`, it goes on when the terminal is closed.
 
 Rebuilding costs a checksum pass over the whole data directory at every start
 (seconds for a small list, longer for a big one). `--no-manifest-rebuild` skips
