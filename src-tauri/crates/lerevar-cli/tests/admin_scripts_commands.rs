@@ -1,0 +1,405 @@
+//! `lerevar-cli admin scripts …` against a stand-in for a host, which takes what it is sent
+//! and says what it has. A real one needs a TES3MP and a fence for that.
+
+use std::sync::{Arc, Mutex};
+
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use clap::Parser as _;
+use lerevar_cli::cli::{Cli, Command};
+use lerevar_core::lerevar_server::{serve, try_bind};
+use serde_json::{json, Value};
+
+const SOURCE: &str = "https://example.org/scripts";
+
+fn commit(letter: &str) -> String {
+    letter.repeat(40)
+}
+
+/// What the host says of the server, and what it was sent.
+struct Host {
+    has: Value,
+    sources: Value,
+    sent: Vec<(&'static str, Value)>,
+    /// What the next change is refused with.
+    refuses: Option<(StatusCode, &'static str)>,
+}
+
+type Shared = Arc<Mutex<Host>>;
+type Answer = (StatusCode, Json<Value>);
+
+fn script(name: &str, letter: &str, needed_by: &[&str]) -> Value {
+    json!({"name": name, "source": SOURCE, "path": format!("{name}.lua"),
+        "commit": commit(letter), "date": "2022-04-02T10:00:00Z", "tag": null,
+        "about": format!("What {name} does."), "neededBy": needed_by,
+        "addedUnasked": !needed_by.is_empty(), "newer": 0, "sourceApproved": true,
+        "settings": "constants"})
+}
+
+fn offered(name: &str, brings: &[&str], lacks: &[&str]) -> Value {
+    json!({"recipe": {"name": name, "source": SOURCE, "path": format!("{name}.lua"),
+            "place": format!("{name}.lua"), "module": format!("custom.{name}"),
+            "about": format!("What {name} does.")},
+        "version": {"commit": commit("a"), "date": "2022-04-02T10:00:00Z", "tag": null,
+            "message": "Fix it", "tried": true},
+        "brings": brings, "lacks": lacks})
+}
+
+fn host(scripts: Value) -> Host {
+    Host {
+        has: json!({"canChange": true, "cannotChangeBecause": null, "set": 7,
+            "waitForRestart": false, "ownFiles": 0, "scripts": scripts,
+            "earlier": [{"set": 6, "at": "2026-12-24T20:00:00Z", "by": "ada",
+                "scripts": ["bank"]}],
+            "problem": null, "worldCopies": [], "worldCopyProblem": null}),
+        sources: json!({"sources": [{"address": SOURCE, "state": "ready", "fetchedAt": null,
+            "error": null, "scripts": [offered("bank", &[], &[]),
+                offered("housing", &["furniture"], &[]), offered("marks", &["data"], &["data"])]}]}),
+        sent: Vec::new(),
+        refuses: None,
+    }
+}
+
+/// Takes a change without looking at it, but for what the CLI has to know of the host: it
+/// adds what is needed.
+fn take(shared: &Shared, route: &'static str, body: Value) -> Answer {
+    let mut host = shared.lock().unwrap();
+    host.sent.push((route, body.clone()));
+    if let Some((status, error)) = host.refuses.take() {
+        return (status, Json(json!({"error": error})));
+    }
+    if let Some(chosen) = body["scripts"].as_array() {
+        let name = |one: &Value| one["name"].as_str().unwrap().to_string();
+        let mut now: Vec<_> = chosen
+            .iter()
+            .map(|one| script(&name(one), &one["commit"].as_str().unwrap()[..1], &[]))
+            .collect();
+        let has = |now: &[Value], what: &str| now.iter().any(|one| name(one) == what);
+        if has(&now, "housing") && !has(&now, "furniture") {
+            now.insert(0, script("furniture", "f", &["housing"]));
+        } else if !has(&now, "housing") {
+            now.retain(|one| name(one) != "furniture");
+        }
+        host.has["scripts"] = json!(now);
+    }
+    host.has["waitForRestart"] = json!(true);
+    (StatusCode::OK, Json(host.has.clone()))
+}
+
+/// A server at the host's own address, and the same as `friday`.
+fn routes(shared: Shared) -> Router {
+    let server = || {
+        Router::new()
+            .route(
+                "/admin/scripts",
+                get(|State(host): State<Shared>| async move {
+                    Json(host.lock().unwrap().has.clone())
+                })
+                .post(|State(host): State<Shared>, Json(body): Json<Value>| async move {
+                    take(&host, "scripts", body)
+                }),
+            )
+            .route(
+                "/admin/scripts/back",
+                post(|State(host): State<Shared>, Json(body): Json<Value>| async move {
+                    take(&host, "back", body)
+                }),
+            )
+            .route(
+                "/admin/scripts/dismiss",
+                post(|State(host): State<Shared>| async move { take(&host, "dismiss", json!({})) }),
+            )
+            .route(
+                "/admin/scripts/bank/settings",
+                get(|| async {
+                    Json(json!({"kind": "constants", "dropped": ["old"], "entries": [
+                        {"key": "days", "value": 3, "default": 7,
+                            "explanation": "How long it lasts."},
+                        {"key": "greeting", "value": "Welcome", "default": "Welcome",
+                            "explanation": null}]}))
+                }),
+            )
+    };
+    let host =
+        Router::new()
+            .route(
+                "/admin/script-sources",
+                get(|State(host): State<Shared>| async move {
+                    Json(host.lock().unwrap().sources.clone())
+                }),
+            )
+            .route(
+                "/admin/script-sources/versions",
+                get(|Query(asked): Query<Vec<(String, String)>>| async move {
+                    assert_eq!(asked[0], ("source".to_string(), SOURCE.to_string()));
+                    let version = |letter: &str, tag: Option<&str>| {
+                        json!({"commit": commit(letter), "date": "2020-01-01T00:00:00Z", "tag": tag,
+                        "message": "Older", "tried": false})
+                    };
+                    Json(json!([version("a", None), version("b", Some("1.2"))]))
+                }),
+            );
+    host.route("/ping", get(|| async {}))
+        .merge(server())
+        .nest("/friday", server())
+        .with_state(shared)
+}
+
+struct Stand {
+    host: Shared,
+    port: u16,
+}
+
+impl Stand {
+    async fn with(host: Host) -> Self {
+        let host = Arc::new(Mutex::new(host));
+        let listener = try_bind(0).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(serve(listener, routes(host.clone())));
+        Self { host, port }
+    }
+
+    /// What a person sees who writes `line` behind `lerevar-cli admin … scripts`.
+    async fn scripts(&self, line: &[&str]) -> Result<String, String> {
+        let address = format!("http://127.0.0.1:{}", self.port);
+        let to = ["lerevar-cli", "admin", "--host", &address];
+        let line = to
+            .iter()
+            .chain(&["--token", "a token", "scripts"])
+            .chain(line);
+        let Command::Admin(command) = Cli::try_parse_from(line)
+            .map_err(|error| error.to_string())?
+            .command
+        else {
+            unreachable!()
+        };
+        let client = lerevar_cli::admin::connect(&command.options).await?;
+        let mut out = Vec::new();
+        lerevar_cli::admin::run(&client, &command.options, &command.action, &mut out).await?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
+    fn sent(&self) -> Vec<(&'static str, Value)> {
+        std::mem::take(&mut self.host.lock().unwrap().sent)
+    }
+
+    fn refuse_with(&self, status: StatusCode, error: &'static str) {
+        self.host.lock().unwrap().refuses = Some((status, error));
+    }
+}
+
+fn choice(name: &str, letter: &str) -> Value {
+    json!({"name": name, "source": SOURCE, "commit": commit(letter)})
+}
+
+#[tokio::test]
+async fn adding_a_script_sends_the_whole_choice_and_says_what_came_along() {
+    let stand = Stand::with(host(json!([script("bank", "b", &[])]))).await;
+    let text = stand.scripts(&["add", "housing"]).await.unwrap();
+    let whole = json!({"set": 7, "scripts": [choice("bank", "b"), choice("housing", "a")]});
+    assert_eq!(stand.sent(), [("scripts", whole)]);
+    assert!(text.contains("housing is added: 2022-04-02"), "{text}");
+    assert!(
+        text.contains("Also added, since it needs them: furniture\n"),
+        "{text}"
+    );
+    // From when it counts, and how to bring that about.
+    assert!(text.contains("next start on"), "{text}");
+    let restart = format!(
+        "lerevar-cli admin --host http://127.0.0.1:{} restart\n",
+        stand.port
+    );
+    assert!(text.contains(&restart), "{text}");
+
+    let again = stand.scripts(&["add", "housing"]).await.unwrap_err();
+    assert!(again.contains("already"), "{again}");
+    // Its settings and its place among the needed ones are the host's to remember.
+    let text = stand.scripts(&["add", "bank", "--version", "1.2"]).await;
+    assert!(text.unwrap_err().contains("already"));
+    let text = stand
+        .scripts(&["add", "bank", "--version", "aaaaaaa"])
+        .await;
+    assert!(text.unwrap().contains("bank now has this version"));
+    let sent = &stand.sent()[0].1["scripts"];
+    assert_eq!(sent.as_array().unwrap().len(), 3);
+    assert_eq!(sent[2], choice("bank", "a"));
+}
+
+#[tokio::test]
+async fn what_cannot_be_added_is_not_sent() {
+    let stand = Stand::with(host(json!([]))).await;
+    for (line, says) in [
+        (&["add", "banc"][..], "`scripts available`"),
+        (&["add", "Bank"], "there is bank"),
+        (&["add", "marks"], "marks needs data"),
+        (&["add", "bank", "--version", "2.0"], "no version \"2.0\""),
+        (
+            &["add", "bank", "--source", "https://example.org"],
+            "no script",
+        ),
+        (&["remove", "bank"], "no script \"bank\""),
+        (&["settings", "bank", "set", "days=1"], "no script \"bank\""),
+    ] {
+        let error = stand.scripts(line).await.unwrap_err();
+        assert!(error.contains(says), "{line:?}: {error}");
+    }
+    stand.host.lock().unwrap().sources = json!({"sources": []});
+    let error = stand.scripts(&["add", "bank"]).await.unwrap_err();
+    assert!(
+        error.contains("lerevar-host scripts approve --suggested"),
+        "{error}"
+    );
+    let why = "There is no fence.";
+    stand.host.lock().unwrap().has["canChange"] = json!(false);
+    stand.host.lock().unwrap().has["cannotChangeBecause"] = json!(why);
+    let error = stand.scripts(&["add", "bank"]).await.unwrap_err();
+    assert!(error.contains(why), "{error}");
+    assert_eq!(stand.sent(), []);
+}
+
+#[tokio::test]
+async fn a_script_goes_with_what_needs_it() {
+    let furniture = script("furniture", "f", &["housing"]);
+    let has = json!([
+        furniture,
+        script("housing", "a", &[]),
+        script("bank", "b", &[])
+    ]);
+    let stand = Stand::with(host(has.clone())).await;
+    let text = stand.scripts(&["remove", "furniture"]).await.unwrap();
+    let whole = json!({"set": 7, "scripts": [choice("bank", "b")]});
+    assert_eq!(stand.sent(), [("scripts", whole)]);
+    assert!(text.contains("So is what needs it: housing\n"), "{text}");
+    assert!(text.contains("done to the world stays"), "{text}");
+
+    let stand = Stand::with(host(has)).await;
+    let text = stand.scripts(&["remove", "housing"]).await.unwrap();
+    assert!(
+        text.contains("nothing needs any more: furniture\n"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_change_that_fails_says_what_became_of_it() {
+    let stand = Stand::with(host(json!([]))).await;
+    stand.refuse_with(StatusCode::CONFLICT, "bank failed: bank.lua:3: no");
+    let error = stand.scripts(&["add", "bank"]).await.unwrap_err();
+    assert!(error.contains("bank failed: bank.lua:3: no"), "{error}");
+    assert!(error.contains("keeps the scripts that it has"), "{error}");
+    stand.refuse_with(StatusCode::PRECONDITION_FAILED, "It is 8 now.");
+    let error = stand.scripts(&["add", "bank"]).await.unwrap_err();
+    assert!(error.contains("Somebody else"), "{error}");
+    assert!(!error.contains("staged"), "{error}");
+}
+
+#[tokio::test]
+async fn an_earlier_choice_comes_back_also_where_nothing_can_be_changed() {
+    let mut without_a_fence = host(json!([script("bank", "b", &[])]));
+    without_a_fence.has["canChange"] = json!(false);
+    let stand = Stand::with(without_a_fence).await;
+    let text = stand.scripts(&["back"]).await.unwrap();
+    assert!(text.contains("The choice 6 is back"), "{text}");
+    stand.scripts(&["back", "3"]).await.unwrap();
+    let back = |to: u32| ("back", json!({"set": 7, "to": to}));
+    assert_eq!(stand.sent(), [back(6), back(3)]);
+    stand.host.lock().unwrap().has["earlier"] = json!([]);
+    let error = stand.scripts(&["back"]).await.unwrap_err();
+    assert!(error.contains("no earlier choice"), "{error}");
+    assert_eq!(stand.sent(), []);
+}
+
+#[tokio::test]
+async fn a_script_that_stopped_the_game_is_shown_with_what_to_do() {
+    let mut stopped = host(json!([script("bank", "b", &[])]));
+    stopped.has["problem"] = json!({"script": "bank", "error": "bank.lua:3: \u{1b}[2Jno",
+        "at": "2026-12-24T21:04:05Z"});
+    let stand = Stand::with(stopped).await;
+    let text = stand.scripts(&[]).await.unwrap();
+    let first = "The game stopped at 2026-12-24 21:04 UTC because of bank:\n    bank.lua:3: [2Jno";
+    assert!(text.starts_with(first), "{text}");
+    for command in [
+        "scripts remove bank\n",
+        "scripts back\n",
+        "restart\n",
+        "scripts dismiss\n",
+    ] {
+        assert!(text.contains(command), "{text}");
+    }
+    assert!(
+        text.contains("6  2026-12-24 20:00 UTC by ada: bank\n"),
+        "{text}"
+    );
+    stand.scripts(&["dismiss"]).await.unwrap();
+    assert_eq!(stand.sent(), [("dismiss", json!({}))]);
+}
+
+#[tokio::test]
+async fn settings_are_shown_and_sent_with_their_type() {
+    let has = json!([script("bank", "b", &[]), script("notes", "c", &[])]);
+    let stand = Stand::with(host(has)).await;
+    let text = stand.scripts(&["settings", "bank"]).await.unwrap();
+    assert!(
+        text.starts_with(
+            "days = 3  (it comes with 7)\n    How long it lasts.\ngreeting = Welcome\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("gone with this one: old\n"), "{text}");
+    let set = ["settings", "bank", "set", "days=30", "greeting=Hello there"];
+    let text = stand.scripts(&set).await.unwrap();
+    let mut bank = choice("bank", "b");
+    bank["settings"] = json!({"days": 30, "greeting": "Hello there"});
+    let whole = json!({"set": 7, "scripts": [bank, choice("notes", "c")]});
+    assert_eq!(stand.sent(), [("scripts", whole)]);
+    assert!(text.contains("    days = 30\n"), "{text}");
+    let error = stand
+        .scripts(&["settings", "bank", "set", "days=soon"])
+        .await;
+    assert!(error.unwrap_err().contains("days has to be a number"));
+    assert_eq!(stand.sent(), []);
+}
+
+/// The sources are the host's, at its own address.
+#[tokio::test]
+async fn a_server_beside_the_first_gets_scripts_from_the_hosts_sources() {
+    let stand = Stand::with(host(json!([]))).await;
+    let text = stand.scripts(&["available", "--server", "friday"]).await;
+    let text = text.unwrap();
+    assert!(
+        text.starts_with(&format!("{SOURCE}\n  bank\n    What bank does.\n")),
+        "{text}"
+    );
+    assert!(text.contains("tried with TES3MP"), "{text}");
+    assert!(
+        text.contains("Also adds furniture, which it needs."),
+        "{text}"
+    );
+    assert!(text.contains("not allowed the source of data"), "{text}");
+    let text = stand
+        .scripts(&["add", "bank", "--server", "friday"])
+        .await
+        .unwrap();
+    let restart = format!("--host http://127.0.0.1:{}/friday restart\n", stand.port);
+    assert!(text.contains(&restart), "{text}");
+    assert_eq!(stand.sent().len(), 1);
+    let json = stand.scripts(&["--json"]).await.unwrap();
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["scripts"][0]["name"], "bank");
+}
+
+#[tokio::test]
+async fn a_host_from_before_scripts_is_said_to_be_older() {
+    let listener = try_bind(0).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let older = Router::new().route("/ping", get(|| async {}));
+    tokio::spawn(serve(listener, older));
+    let host = Arc::new(Mutex::new(host(json!([]))));
+    let stand = Stand { host, port };
+    for line in [&[][..], &["available"], &["add", "bank"], &["dismiss"]] {
+        let error = stand.scripts(line).await.unwrap_err();
+        assert!(error.contains("older"), "{line:?}: {error}");
+    }
+}

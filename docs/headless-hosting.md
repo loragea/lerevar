@@ -1159,12 +1159,55 @@ is read from the file, or from `LEREVAR_SERVER_PASSWORD`, and is never an argume
 of a machine can read those. `remove` and `purge` say what will happen and ask first; `--yes`
 skips that.
 
-Nothing is live until `apply`, and a running TES3MP server keeps the old
+`scripts` is about the server scripts, small programs that change how the game plays: looted
+places fill up again, players own houses. The owner of the host decides where they may come
+from, and co-admins choose from that:
+
+```
+lerevar-cli admin --host $H scripts available          # what there is, and what it does
+lerevar-cli admin --host $H scripts add kanaHousing    # with all that it needs
+lerevar-cli admin --host $H restart                    # from here on it counts
+lerevar-cli admin --host $H scripts                    # what the server has
+```
+
+`add` first has the host start a server of its own with the scripts, which takes some seconds
+and which players do not notice. If that fails, the command says which script it was, and the
+server keeps what it had. Otherwise the game has the scripts from its next start on. `add` takes
+the version that `scripts available` shows; `--version <tag or commit>` takes another one, also
+of a script that is there already. `remove <name>` takes a script out, with all that does not
+work without it.
+
+A script can still fail later, with players in the game, and then the game stops and is started
+again. `scripts` then begins with the name of the script, its error and what to do:
+
+```
+lerevar-cli admin --host $H scripts remove kanaHousing # take it out,
+lerevar-cli admin --host $H scripts back               # or go back to the choice from before
+lerevar-cli admin --host $H restart
+lerevar-cli admin --host $H scripts dismiss            # or keep it, and put the message away
+```
+
+`scripts back 6` goes back to the choice with that number in the list that `scripts` prints, with
+the settings from then. What a script has done to the world stays in each case. The owner can
+[put back the world](#day-2-operations) from before the change.
+
+`scripts settings <name>` lists what can be set in a script, and `set` changes it, which is tried
+and counts from the next start as well:
+
+```
+lerevar-cli admin --host $H scripts settings kanaBank
+lerevar-cli admin --host $H scripts settings kanaBank set 'denyBankerDelete=false'
+```
+
+A value keeps its kind: true or false, a number, a text. A list or a table is written as JSON.
+
+No change to the mods is live until `apply`, and a running TES3MP server keeps the old
 plugin list until `restart` — which prompts first, because it kicks everyone
 connected; `--yes` skips the prompt for a script.
 
 Every command takes `--json`, which prints the host's response body verbatim
-instead of a summary, for scripting. A non-2xx prints the host's own `error`
+instead of a summary, for scripting. `scripts` prints as JSON what it read of the
+host's answer. A non-2xx prints the host's own `error`
 string and exits 1; a request that never reached a server names the address it
 tried.
 
