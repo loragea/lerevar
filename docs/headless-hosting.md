@@ -187,6 +187,11 @@ stays stopped.
 The prerelease `v0.2.0-rc` was called `nerevar-host`. That is another package, and this one does
 not take its place or its servers. Remove it first, since both want the same ports.
 
+**To remove it,** `sudo apt remove lerevar-host` ends the game servers in order and takes the
+programs away. Your config in `/etc/lerevar/`, the user `lerevar` and everything in
+`/srv/lerevar` stay, after `apt purge` too. After `remove`, a new installation is enabled as
+before and starts at the next boot. After `purge` it is disabled.
+
 **Not on a Debian derivative?** Three other routes, same contents:
 
 - **Arch** — `packaging/arch/lerevar-host/PKGBUILD`; `makepkg -si` from that

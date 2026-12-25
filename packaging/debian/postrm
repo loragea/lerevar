@@ -14,6 +14,8 @@ remove)
 
 purge)
 	rmdir /etc/lerevar 2>/dev/null || true
+	# What `systemctl enable` made. A later installation would begin enabled.
+	rm -f /etc/systemd/system/multi-user.target.wants/lerevar-host.service
 	if [ -d /run/systemd/system ]; then
 		systemctl daemon-reload >/dev/null 2>&1 || true
 	fi
