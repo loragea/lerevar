@@ -33,7 +33,7 @@ mod trial;
 pub(crate) use change::{
     change_scripts, copy_current_set, dismiss_problem, show, take_back, NotChanged, Reason, Server,
 };
-pub(crate) use loader::{LUA_PATH, PLACE};
+pub(crate) use loader::{IN_TRIAL, LUA_PATH, PLACE};
 pub(crate) use settings::show_settings;
 use start::started;
 pub(crate) use start::StartWith;

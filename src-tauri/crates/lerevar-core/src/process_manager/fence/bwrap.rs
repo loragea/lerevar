@@ -11,7 +11,7 @@ use super::view::{profile_of_the_build, View};
 use super::{FenceSettings, Running, Tool};
 use crate::instance_setup::{instance_tes3mp_dir, server_home};
 use crate::process_manager::profile::PROFILE_DIR_NAME;
-use crate::server_scripts::sets::LUA_PATH;
+use crate::server_scripts::sets::{IN_TRIAL, LUA_PATH};
 
 /// Processes and threads of one server and all that it starts. A limit from outside would
 /// count everything that the user of the daemon runs, so the program sets it for itself,
@@ -165,6 +165,9 @@ pub(super) fn around(
     let mut command = command(bwrap, &view, limits, settings, &folder, &exe)?;
     if scripts.is_some() {
         command.env("LUA_PATH", LUA_PATH);
+        if trial.is_some() {
+            command.env(IN_TRIAL, "1");
+        }
     }
     Ok(command)
 }

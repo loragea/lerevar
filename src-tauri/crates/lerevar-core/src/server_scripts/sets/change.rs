@@ -12,7 +12,7 @@ use chrono::Utc;
 use serde::Serialize;
 
 use super::choice::Given;
-use super::trial::{try_out, Run};
+use super::trial::{excuse_the_owners, try_out, Run};
 use super::{settings, Files, Set, SetScript, Sets, STOPPED_THE_GAME, VERSION};
 use crate::admin::{
     AdminScriptSet, AdminScriptSettingsKind, AdminScriptsBack, AdminScriptsChange,
@@ -353,9 +353,20 @@ pub(crate) fn change_scripts(
         std::fs::remove_dir_all(made.set())?;
         made.write(&scripts)?;
     }
-    if first.left_out_settings || !files.is_empty() {
-        run(&scripts, Run::With(&files))?;
-    }
+    // The one that is as the server will be.
+    let said = match first.left_out_settings || !files.is_empty() {
+        true => run(&scripts, Run::With(&files))?.said,
+        false => first.said,
+    };
+    let make_before = || {
+        let has = current.as_ref().map(|set| with_files(&sets, set));
+        let has = has.transpose()?.unwrap_or_default();
+        let before = sets.make()?;
+        before.write(&has)?;
+        Ok((before, has))
+    };
+    let (fence, limits) = (manager.fence(), Limits::default());
+    excuse_the_owners(fence, server.instance_root, &said, make_before, limits)?;
     made.write_settings(&files)?;
     let scripts = scripts.into_iter().map(|(script, _)| script).collect();
     server.count(&made, scripts, by)?;

@@ -13,7 +13,9 @@
 //! - `all scripts started`, from the last `OnServerPostInit` handler
 //! - `script <name> failed: <error>`, with a traceback on the lines after it. The error that
 //!   then ends TES3MP is the same text
-//! - `the server's own customScripts.lua failed: <error>`
+//! - `the server's own customScripts.lua failed: <error>`. It does not end a trial start
+//! - in a trial start `loading the server's own customScripts.lua`, `running` it `in` the two
+//!   events above, and `ran` it
 
 use serde_json::Value;
 
@@ -25,6 +27,12 @@ pub(crate) const PLACE: &str = "/lerevar/scripts";
 
 /// TES3MP puts the folders of its own scripts behind what this has.
 pub(crate) const LUA_PATH: &str = "/lerevar/scripts/?.lua;;";
+
+/// Is in the environment of a trial start.
+pub(crate) const IN_TRIAL: &str = "LEREVAR_TRIAL";
+
+/// What the loader calls the file in which the owner has scripts of their own.
+pub(super) const OWN: &str = "the server's own customScripts.lua";
 
 /// What a new line of the loader begins with.
 pub(crate) const MARK: &str = "[Lerevar] ";

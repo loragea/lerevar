@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use super::change::{NotChanged, Reason};
-use super::loader::{MARK, STARTED};
+use super::loader::{MARK, OWN, STARTED};
 use super::settings::{custom_folder, is_settings_file, SettingsFile};
 use super::{Files, SetScript, Unfinished};
 use crate::instance_setup::{find_server_defaults_cfg, instance_tes3mp_dir, OpenFolder, ServerCfg};
@@ -47,22 +47,23 @@ pub(super) struct Passed {
     pub left_out_settings: bool,
 }
 
-/// Starts the server in `instance_root` with the set in `made`. An error is a sentence for the
-/// co-admin that names the script.
-pub(super) fn try_out(
+fn failed(error: String) -> NotChanged {
+    NotChanged::new(
+        Reason::Failed,
+        format!("The host cannot try the scripts: {error}"),
+    )
+}
+
+/// Runs the server in `instance_root` with the set in `made`, however that ends. With it comes
+/// where it wrote, and what [`Passed::left_out_settings`] says.
+fn start(
     fence: &Fence,
     instance_root: &Path,
     made: &Unfinished,
     scripts: &[(SetScript, Files)],
     run: Run,
     limits: Limits,
-) -> Result<Passed, NotChanged> {
-    let failed = |error: String| {
-        NotChanged::new(
-            Reason::Failed,
-            format!("The host cannot try the scripts: {error}"),
-        )
-    };
+) -> Result<(Ended, TrialFolders, bool), NotChanged> {
     let (own, left_out_settings) =
         prepare(instance_root, made, scripts, run).map_err(|error| match error.kind() {
             std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => error.into(),
@@ -77,6 +78,20 @@ pub(super) fn try_out(
             "The host is trying the scripts of other servers right now. Try again in a minute.",
         )
     })?;
+    Ok((ended, own, left_out_settings))
+}
+
+/// Starts the server in `instance_root` with the set in `made`. An error is a sentence for the
+/// co-admin that names the script.
+pub(super) fn try_out(
+    fence: &Fence,
+    instance_root: &Path,
+    made: &Unfinished,
+    scripts: &[(SetScript, Files)],
+    run: Run,
+    limits: Limits,
+) -> Result<Passed, NotChanged> {
+    let (ended, own, left_out_settings) = start(fence, instance_root, made, scripts, run, limits)?;
     let Some(why) = what_went_wrong(&ended) else {
         let custom = OpenFolder::open(&own.data).and_then(|data| data.folder("custom".as_ref()));
         return Ok(Passed {
@@ -91,6 +106,50 @@ pub(super) fn try_out(
         log::warn!(target: "tes3mp", "trial: {}", cut(line));
     }
     Err(NotChanged::new(Reason::NotNow, why))
+}
+
+/// After a trial start that passed and in which `said` tells that the owner's own scripts
+/// failed: passes if they fail in the same way with the scripts from `before`. Then it is the
+/// trial that they cannot do with, or they are broken anyway, and no co-admin can help either.
+pub(super) fn excuse_the_owners(
+    fence: &Fence,
+    instance_root: &Path,
+    said: &[String],
+    make_before: impl FnOnce() -> Result<(Unfinished, Vec<(SetScript, Files)>), NotChanged>,
+    limits: Limits,
+) -> Result<(), NotChanged> {
+    let failures = failures_of_the_owners(said);
+    if failures.is_empty() {
+        return Ok(());
+    }
+    let (before, scripts) = make_before()?;
+    let run = Run::With(&[]);
+    let (ended, ..) = start(fence, instance_root, &before, &scripts, run, limits)?;
+    let known = failures_of_the_owners(&ended.marked);
+    match failures.iter().find(|failure| !known.contains(failure)) {
+        Some(new) => Err(NotChanged::new(
+            Reason::NotNow,
+            format!(
+                "Nothing was changed. These scripts start, but with them {OWN} fails, which the \
+                 owner of this host has put there and which did not fail so before: {}",
+                cut(new)
+            ),
+        )),
+        None => {
+            log::warn!(
+                "In a trial start with other scripts {OWN} failed, as it does without them: {}",
+                cut(failures[0])
+            );
+            Ok(())
+        }
+    }
+}
+
+/// The errors of the owner's own scripts.
+fn failures_of_the_owners(lines: &[String]) -> Vec<&str> {
+    let said = lines.iter().filter_map(|line| line.split_once(MARK));
+    let error = said.filter_map(|(_, said)| said.strip_prefix(OWN)?.strip_prefix(" failed: "));
+    error.collect()
 }
 
 /// Makes the folders that the trial sees in the place of the server's own.
@@ -219,40 +278,48 @@ fn what_went_wrong(ended: &Ended) -> Option<String> {
         End::TooLong => "it did not come to an end with starting in time",
         End::PrintedTooMuch => "it printed without an end",
     };
-    let blamed = blame(&ended.marked);
-    let did_not_start = "The server did not start with these scripts, and nothing was changed.";
-    Some(match (blamed, ended.end) {
-        (Some((name, Some(error))), _) => {
-            format!("{did_not_start} {name} failed: {}", cut(&error))
-        }
-        (Some((name, None)), End::Exited(_)) => {
-            format!("{did_not_start} It ended while {name} was starting.")
-        }
-        (Some((name, None)), End::PrintedTooMuch) => {
-            format!("{did_not_start} {name} printed without an end while it was starting.")
-        }
-        (Some((name, None)), _) => {
-            format!("{did_not_start} {name} did not come to an end with starting in time.")
-        }
-        (None, _) => {
-            let last = ended
-                .lines
-                .iter()
-                .rev()
-                .find(|line| !line.trim().is_empty());
+    let nothing = "The server did not start with these scripts, and nothing was changed.";
+    let of_the_owners = failures_of_the_owners(&ended.marked);
+    let (name, error) = match blame(&ended.marked) {
+        Some(blamed) => blamed,
+        None => {
+            let mut lines = ended.lines.iter().rev();
+            let last = lines.find(|line| !line.trim().is_empty());
             let last = last.map(|line| format!(" The last that it said: {}", cut(line)));
-            format!(
-                "{did_not_start} In the trial {how}.{}",
-                last.unwrap_or_default()
-            )
+            let last = last.unwrap_or_default();
+            return Some(format!("{nothing} In the trial {how}.{last}"));
         }
+    };
+    let what = match (error, ended.end) {
+        (Some(error), _) => format!("{name} failed: {}", cut(&error)),
+        (None, End::Exited(_)) => format!("It ended while {name} was starting."),
+        (None, End::PrintedTooMuch) => {
+            format!("{name} printed without an end while it was starting.")
+        }
+        (None, _) => format!("{name} did not come to an end with starting in time."),
+    };
+    Some(if name == OWN {
+        format!(
+            "{nothing} The cause is none of them: {what} That file is for the owner of this host \
+             to look at. In a trial it has no network, and can write only in the server's own \
+             folders."
+        )
+    } else if let Some(before) = of_the_owners.first() {
+        // It may miss something for that reason.
+        format!(
+            "{nothing} {what} Before that, {OWN} had failed: {}",
+            cut(before)
+        )
+    } else {
+        format!("{nothing} {what}")
     })
 }
 
 /// Which script stopped a server that printed `lines`, and its error if there was one.
 ///
 /// The words are those of the loader. A script can print them too, and then blames another:
-/// what comes of that is a wrong name in a message.
+/// what comes of that is a wrong name in a message. An error of the owner's own scripts is not
+/// counted, as a trial goes on after it.
 fn blame(lines: &[String]) -> Option<(String, Option<String>)> {
     // A script may have printed something before it without a line break.
     let of_the_loader = |line: &'_ String| {
@@ -261,15 +328,13 @@ fn blame(lines: &[String]) -> Option<(String, Option<String>)> {
     };
     let said: Vec<_> = lines.iter().filter_map(of_the_loader).collect();
     let failed = said.iter().find_map(|said| {
-        let (who, error) = said.split_once(" failed: ")?;
-        let who = who.strip_prefix("script ").unwrap_or(who);
-        Some((who.to_string(), Some(error.to_string())))
+        let (name, error) = said.strip_prefix("script ")?.split_once(" failed: ")?;
+        Some((name.to_string(), Some(error.to_string())))
     });
     failed.or_else(|| {
         let last = said.last()?;
-        let name = last
-            .strip_prefix("loading ")
-            .or_else(|| last.strip_prefix("running ")?.split(' ').next())?;
+        let running = || Some(last.strip_prefix("running ")?.rsplit_once(" in ")?.0);
+        let name = last.strip_prefix("loading ").or_else(running)?;
         Some((name.to_string(), None))
     })
 }
@@ -318,6 +383,10 @@ mod tests {
             named("a", None)
         );
         assert_eq!(blamed(&[a, "[Lerevar] all scripts loaded"]), None);
+        let own = format!("[Lerevar] running {OWN} in OnServerInit");
+        assert_eq!(blamed(&[&own]), named(OWN, None));
+        let failed = format!("[Lerevar] {OWN} failed: no network");
+        assert_eq!(blamed(&[&failed, a]), named("a", None));
         assert_eq!(blamed(&["loading a"]), None);
     }
 

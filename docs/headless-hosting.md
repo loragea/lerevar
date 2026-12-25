@@ -1214,7 +1214,13 @@ their own, there are two such starts: one that shows what each version sets by i
 with the settings that will count. So the answer takes some seconds, and the game goes on
 meanwhile. If the server does not come up, the answer is `409` with the script
 and its error, and nothing is changed. What a script does later, as when a player joins, no
-trial can tell. Folders that you have opened with `write` can only be read in a trial.
+trial can tell.
+
+Your own `customScripts.lua` runs in the trial too. Without a network, and with the folders that
+you have opened with `write` only readable, it may fail there. That keeps nobody from choosing
+scripts as long as it fails in the same way with the scripts from before, which one more start
+shows. If it ends the server or never comes to an end, the answer says that the cause is this file
+and none of the chosen scripts.
 
 **The scripts count from the next start of the game,** as `waitForRestart` says. A change
 restarts nothing.
