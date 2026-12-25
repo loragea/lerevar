@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::instance_data::is_official_game_file;
 
 /// Room that is left on the disk whatever is copied, since worlds grow.
-pub(super) const ROOM_TO_LEAVE: u64 = 2 << 30;
+pub(crate) const ROOM_TO_LEAVE: u64 = 2 << 30;
 
 /// Files take up whole blocks on the disk.
 const BLOCK: u64 = 4096;
@@ -324,7 +324,7 @@ fn link(_: &Path, _: &Path) -> std::io::Result<()> {
 
 /// How much this user may still write on the disk of `folder`.
 #[cfg(unix)]
-fn free_bytes(folder: &Path) -> std::io::Result<u64> {
+pub(crate) fn free_bytes(folder: &Path) -> std::io::Result<u64> {
     use std::os::unix::ffi::OsStrExt as _;
     let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
     // SAFETY: all zeroes is a valid `statvfs`, which is plain numbers.
@@ -339,7 +339,7 @@ fn free_bytes(folder: &Path) -> std::io::Result<u64> {
 }
 
 #[cfg(not(unix))]
-fn free_bytes(_: &Path) -> std::io::Result<u64> {
+pub(crate) fn free_bytes(_: &Path) -> std::io::Result<u64> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 

@@ -30,6 +30,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::Router;
 
+pub(crate) use copying::{free_bytes, ROOM_TO_LEAVE};
 pub use deletion::KEPT_DAYS;
 pub(crate) use deletion::{delete, MakingFolder};
 pub use list::{
