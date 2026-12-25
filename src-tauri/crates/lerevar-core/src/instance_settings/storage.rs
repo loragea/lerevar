@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use super::types::InstanceSettings;
+use crate::instance_data::replace_file;
 
 pub const INSTANCE_SETTINGS_FILE: &str = "instance-settings.json";
 
@@ -32,7 +33,8 @@ pub fn save_instance_settings(data_dir: &Path, settings: &InstanceSettings) -> R
     let normalized =
         crate::instance_settings::defaults::normalize_instance_settings(settings.clone());
     let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| format!("Failed to write instance settings: {e}"))?;
+    replace_file(&path, json.as_bytes())
+        .map_err(|e| format!("Failed to write instance settings: {e}"))?;
     Ok(())
 }
 
@@ -55,7 +57,7 @@ pub fn write_launch_settings_overlay(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create launch settings directory: {e}"))?;
     }
-    std::fs::write(&path, contents)
+    replace_file(&path, contents.as_bytes())
         .map_err(|e| format!("Failed to write launch settings overlay: {e}"))?;
     Ok(())
 }
