@@ -806,6 +806,45 @@ async fn scripts_and_a_restart_are_waited_for_as_long_as_the_host_may_take() {
     }
 }
 
+/// It answers two questions about its sources at a time.
+#[tokio::test(start_paused = true)]
+async fn a_question_that_a_busy_host_puts_off_is_asked_again() {
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    // Busy twice, then not, and then for good.
+    let host = move || {
+        let mut asked = count.lock().unwrap();
+        *asked += 1;
+        let is_free = *asked == 3;
+        async move {
+            match is_free {
+                true => (axum::http::StatusCode::OK, [("retry-after", "10")], "[]"),
+                false => (
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    [("retry-after", "10")],
+                    r#"{"error": "The host is busy."}"#,
+                ),
+            }
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = client(&format!("http://{}", listener.local_addr().unwrap()));
+    let router = axum::Router::new().fallback(host);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    // As above.
+    tokio::spawn(async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
+
+    let source = "https://example.org/a";
+    assert_eq!(read_versions(&client, source, "").await.unwrap(), []);
+    let problem = read_versions(&client, source, "").await.unwrap_err();
+    assert_eq!(problem.message, "The host is busy.");
+    assert_eq!(*asked.lock().unwrap(), 7);
+}
+
 #[tokio::test]
 async fn a_change_of_settings_has_only_what_changes() {
     let change = AdminServerSettingsChange {

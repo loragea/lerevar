@@ -63,6 +63,11 @@ impl Takes {
     }
 }
 
+/// How often a question is asked again that a busy host has put off.
+const MOST_TRIES_AGAIN: usize = 3;
+/// A host says how long to wait. It does not say that for ever.
+const LONGEST_PAUSE: Duration = Duration::from_secs(20);
+
 /// A host's `/admin` routes, and the token to reach them with.
 pub struct AdminClient {
     base: String,
@@ -77,6 +82,8 @@ pub struct Response {
     pub status: StatusCode,
     /// The body verbatim, which is what `--json` prints.
     pub body: String,
+    /// When a busy host wants to be asked again.
+    pub ask_again_after: Option<Duration>,
 }
 
 impl Response {
@@ -183,7 +190,8 @@ impl AdminClient {
     }
 
     /// A GET with a question about script sources after its path, each value
-    /// percent-encoded.
+    /// percent-encoded. The host answers few of them at a time, so one that it puts off is
+    /// asked again.
     pub async fn get_asking(
         &self,
         path: &str,
@@ -194,8 +202,16 @@ impl AdminClient {
             .map(|(name, value)| format!("{name}={}", urlencoding::encode(value)))
             .collect();
         let url = format!("{}?{}", self.url(path), asked.join("&"));
-        let request = self.http.get(url);
-        self.send(self.limited(request, Takes::Reading)).await
+        let mut tries = 0;
+        loop {
+            let request = self.limited(self.http.get(&url), Takes::Reading);
+            let reply = self.send(request).await?;
+            let Some(pause) = reply.ask_again_after.filter(|_| tries < MOST_TRIES_AGAIN) else {
+                return Ok(reply);
+            };
+            tries += 1;
+            tokio::time::sleep(pause.min(LONGEST_PAUSE)).await;
+        }
     }
 
     /// See [`AdminClient::post`] for `revision`.
@@ -310,6 +326,12 @@ impl AdminClient {
             return Err(self.redirected(&reply));
         }
 
+        let after = reply.headers().get(reqwest::header::RETRY_AFTER);
+        let after = after.filter(|_| status == StatusCode::SERVICE_UNAVAILABLE);
+        let ask_again_after = after
+            .and_then(|seconds| seconds.to_str().ok()?.parse().ok())
+            .map(Duration::from_secs);
+
         let mut body = Vec::new();
         while let Some(piece) = reply
             .chunk()
@@ -330,6 +352,7 @@ impl AdminClient {
         Ok(Response {
             status,
             body: String::from_utf8_lossy(&body).into_owned(),
+            ask_again_after,
         })
     }
 
@@ -429,6 +452,7 @@ mod tests {
         let response = Response {
             status: reqwest::StatusCode::CONFLICT,
             body: r#"{"error":"Another admin change is in progress"}"#.to_string(),
+            ask_again_after: None,
         };
         assert_eq!(
             response.into_success().unwrap_err().message,
@@ -442,6 +466,7 @@ mod tests {
         let response = Response {
             status: reqwest::StatusCode::OK,
             body: r#"{"state": "\u001b[2J\u202e"}"#.to_string(),
+            ask_again_after: None,
         };
         #[derive(Debug, serde::Deserialize)]
         struct Answer {
@@ -458,6 +483,7 @@ mod tests {
         let response = Response {
             status: reqwest::StatusCode::BAD_GATEWAY,
             body: "<html>proxy</html>".to_string(),
+            ask_again_after: None,
         };
         let error = response.into_success().unwrap_err().message;
         assert!(error.contains("502"), "{error}");
