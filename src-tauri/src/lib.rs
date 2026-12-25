@@ -61,6 +61,7 @@ use crate::reporter::{EventSink, TauriEventSink};
 use crate::sync_client::SyncCoordinator;
 use crate::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 use lerevar_core::admin_client::{AdminUploads, SavedHosts};
+use lerevar_core::config::UnreadableConfig;
 use lerevar_core::morrowind_locate::MorrowindCandidate;
 use lerevar_core::runtime::{
     resolve_runtime_hint, select_release_asset, RuntimeHint, RuntimeHintResolution,
@@ -108,6 +109,34 @@ fn load_or_create_lerevar_config(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<LerevarConfig, String> {
     config::load_or_create_lerevar_config(state.inner())
+}
+
+/// Set while the app runs without the config it had; see [`UnreadableConfig`].
+#[tauri::command]
+fn get_unreadable_config(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<Option<UnreadableConfig>, String> {
+    let guard = state
+        .lock()
+        .map_err(|_| "App state lock poisoned".to_string())?;
+    Ok(guard.unreadable_config.clone())
+}
+
+/// Ends the app before it has a window, with the reason in a dialog. Without a config it
+/// can neither read nor save anything.
+fn cannot_start(config_path: &std::path::Path, reason: &str) -> ! {
+    log::error!("Cannot start without {}: {reason}", config_path.display());
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Lerevar cannot start")
+        .set_description(format!(
+            "Lerevar cannot open its settings file:\n{}\n\n{reason}\n\nNothing in it was \
+             changed. Check that you may write in its folder and that the disk has room, then \
+             start Lerevar again.",
+            config_path.display()
+        ))
+        .show();
+    std::process::exit(1)
 }
 
 #[tauri::command]
@@ -326,23 +355,16 @@ pub fn run() {
         .setup(|app| {
             app.manage(Mutex::new(AppState::default()));
 
-            // Set the config path
-            app.state::<Mutex<AppState>>()
-                .lock()
-                .unwrap()
-                .lerevar_config_path = config::lerevar_config_file_path()
-                .to_string_lossy()
-                .to_string();
-
-            let config =
-                config::load_or_create_lerevar_config(app.state::<Mutex<AppState>>().inner())
-                    .unwrap();
-
-            // Set the config
-            app.state::<Mutex<AppState>>()
-                .lock()
-                .unwrap()
-                .lerevar_config = config;
+            let config_path = config::lerevar_config_file_path();
+            let (config, unreadable_config) = config::open_lerevar_config_at(&config_path)
+                .unwrap_or_else(|reason| cannot_start(&config_path, &reason));
+            {
+                let state = app.state::<Mutex<AppState>>();
+                let mut state = state.lock().unwrap();
+                state.lerevar_config_path = config_path.to_string_lossy().to_string();
+                state.lerevar_config = config;
+                state.unreadable_config = unreadable_config;
+            }
 
             // Build the sink once and reuse it everywhere below (AppState,
             // the startup port probe, and the server supervisor) instead of
@@ -439,6 +461,7 @@ pub fn run() {
             check_for_app_update,
             download_and_run_lerevar_update,
             load_or_create_lerevar_config,
+            get_unreadable_config,
             complete_onboarding,
             open_directory_picker,
             open_csv_file_picker,

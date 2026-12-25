@@ -1,9 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use netstat2::{get_sockets_info, AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
 use serde::{Deserialize, Serialize};
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use sysinfo::{Pid, Process, ProcessesToUpdate, System};
 use ts_rs::TS;
 
 use crate::data::LerevarConfig;
@@ -32,6 +32,9 @@ pub struct PortConflict {
     pub instance_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_name: Option<String>,
+    /// A game server of one of this app's own instances that no Lerevar runs any more. The
+    /// app ends no other program.
+    pub left_by_lerevar: bool,
 }
 
 pub fn is_addr_in_use_error(message: &str) -> bool {
@@ -78,21 +81,54 @@ fn holder_of(port: u16, role: PortRole, ours: impl Fn(u32) -> bool) -> Result<Op
 
 /// Whether `pid` is this process or was started by it, also by way of a wrapper script.
 fn is_this_or_below(pid: u32) -> bool {
+    let this = Pid::from_u32(std::process::id());
+    let system = all_processes();
+    let found = line_of_parents(&system, pid).any(|pid| pid == this);
+    found
+}
+
+fn all_processes() -> System {
     let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
+    system
+}
+
+/// `pid`, what started it, what started that, and so on.
+fn line_of_parents(system: &System, pid: u32) -> impl Iterator<Item = Pid> + '_ {
     let parent = |pid: &Pid| system.process(*pid)?.parent();
-    let this = Pid::from_u32(std::process::id());
     // Windows gives numbers out again, so a line of parents may be a circle.
-    std::iter::successors(Some(Pid::from_u32(pid)), parent)
-        .take(16)
-        .any(|pid| pid == this)
+    std::iter::successors(Some(Pid::from_u32(pid)), parent).take(16)
+}
+
+/// Whether `pid` is a game server from one of `tes3mp_folders` that no Lerevar runs.
+fn is_left_by_lerevar(pid: u32, tes3mp_folders: &[PathBuf]) -> bool {
+    let system = all_processes();
+    let program = system.process(Pid::from_u32(pid)).and_then(Process::exe);
+    let parents: Vec<_> = line_of_parents(&system, pid)
+        .skip(1)
+        .filter_map(|pid| Some(system.process(pid)?.name().to_string_lossy().into_owned()))
+        .collect();
+    program.is_some_and(|program| is_leftover(program, &parents, tes3mp_folders))
+}
+
+fn is_leftover(program: &Path, parents: &[String], tes3mp_folders: &[PathBuf]) -> bool {
+    // Links on the way to an instance do not show in the path of a running program.
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let program = real(program);
+    let is_game_server = program
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with("tes3mp-server"));
+    // The app or a headless host, which may run beside this app with the same instances.
+    let is_run = parents.iter().any(|name| {
+        let name = name.to_ascii_lowercase();
+        ["lerevar", "lerevar-host"].contains(&name.trim_end_matches(".exe"))
+    });
+    let ours = |folder: &PathBuf| program.starts_with(real(folder));
+    is_game_server && !is_run && tes3mp_folders.iter().any(ours)
 }
 
 fn process_details(pid: u32) -> (String, Option<String>) {
-    let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::All, true);
-
-    match system.process(Pid::from_u32(pid)) {
+    match all_processes().process(Pid::from_u32(pid)) {
         Some(process) => (
             process.name().to_string_lossy().into_owned(),
             process
@@ -128,6 +164,7 @@ pub fn conflict_for_port(
         executable_path,
         instance_id,
         instance_name,
+        left_by_lerevar: false,
     }))
 }
 
@@ -143,6 +180,10 @@ pub fn check_startup_conflicts(config: &LerevarConfig) -> Result<Vec<PortConflic
     }
 
     if let Some(owned) = &config.owned_instances {
+        let tes3mp_folders: Vec<_> = owned
+            .iter()
+            .map(|instance| instance_tes3mp_dir(Path::new(&instance.path)))
+            .collect();
         for instance in owned {
             let tes3mp_dir = instance_tes3mp_dir(Path::new(&instance.path));
             let settings = match read_tes3mp_server_settings(&tes3mp_dir) {
@@ -150,7 +191,7 @@ pub fn check_startup_conflicts(config: &LerevarConfig) -> Result<Vec<PortConflic
                 Err(_) => continue,
             };
 
-            let Some(conflict) = conflict_for_port(
+            let Some(mut conflict) = conflict_for_port(
                 settings.port,
                 PortRole::Tes3mpServer,
                 Some(instance.id.clone()),
@@ -167,6 +208,7 @@ pub fn check_startup_conflicts(config: &LerevarConfig) -> Result<Vec<PortConflic
                 continue;
             }
 
+            conflict.left_by_lerevar = is_left_by_lerevar(conflict.pid, &tes3mp_folders);
             conflicts.push(conflict);
         }
     }
@@ -277,5 +319,35 @@ mod tests {
         system.refresh_processes(ProcessesToUpdate::All, true);
         let this = system.process(Pid::from_u32(std::process::id())).unwrap();
         assert!(!is_this_or_below(this.parent().unwrap().as_u32()));
+    }
+
+    #[test]
+    fn only_a_game_server_of_ours_that_nobody_runs_is_a_leftover() {
+        let root = std::env::temp_dir().join(format!("lerevar-leftover-{}", uuid::Uuid::new_v4()));
+        let ours = root.join("friday/tes3mp");
+        let program = ours.join("TES3MP/tes3mp-server.x86_64");
+        let elsewhere = root.join("own-server/tes3mp-server.x86_64");
+        for path in [&program, &elsewhere] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let leftover = |program: &Path, parents: &[&str]| {
+            let parents: Vec<_> = parents.iter().map(|name| name.to_string()).collect();
+            is_leftover(
+                program,
+                &parents,
+                &[root.join("monday/tes3mp"), ours.clone()],
+            )
+        };
+        let found = [
+            leftover(&program, &["systemd"]),
+            leftover(&program, &[]),
+            leftover(&elsewhere, &["systemd"]),
+            leftover(&ours.join("TES3MP/tes3mp"), &["systemd"]),
+            leftover(&program, &["bash", "lerevar-host", "systemd"]),
+            leftover(&program, &["Lerevar.exe", "explorer.exe"]),
+        ];
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(found, [true, true, false, false, false, false]);
     }
 }

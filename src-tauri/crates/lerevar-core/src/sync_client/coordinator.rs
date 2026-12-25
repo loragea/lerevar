@@ -41,11 +41,13 @@ impl SyncCoordinator {
         Ok(cancel)
     }
 
-    pub fn finish(&self, instance_id: &str) {
+    /// Ends what [`Self::begin`] gave `cancel` for. A sync that another one of the same
+    /// instance has replaced leaves that one alone, so that it can still be cancelled.
+    pub fn finish(&self, cancel: &Arc<AtomicBool>) {
         if let Ok(mut guard) = self.active.lock() {
             if guard
                 .as_ref()
-                .is_some_and(|active| active.instance_id == instance_id)
+                .is_some_and(|active| Arc::ptr_eq(&active.cancel, cancel))
             {
                 *guard = None;
             }
@@ -64,5 +66,24 @@ impl SyncCoordinator {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sync_that_took_the_place_of_another_can_be_cancelled() {
+        let coordinator = SyncCoordinator::new();
+        let first = coordinator.begin("a").unwrap();
+        let second = coordinator.begin("a").unwrap();
+        assert!(first.load(Ordering::Relaxed));
+        coordinator.finish(&first);
+
+        assert!(coordinator.cancel("a"));
+        assert!(second.load(Ordering::Relaxed));
+        coordinator.finish(&second);
+        assert!(!coordinator.cancel("a"));
     }
 }

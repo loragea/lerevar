@@ -90,3 +90,4 @@ export * from "./AdminServerSettingsChange";
 export * from "./HostServer";
 export * from "./HostServers";
 export * from "./JoinedServer";
+export * from "./UnreadableConfig";

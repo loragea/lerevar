@@ -4,9 +4,7 @@ const MAX_LENGTH: usize = 32;
 
 /// What the host itself answers to. A new route beside these could take a server
 /// its address, so new ones go under `/admin`.
-const ROUTES: [&str; 6] = [
-    "admin", "health", "ping", "manifest", "download", "packages",
-];
+const ROUTES: [&str; 5] = ["admin", "health", "ping", "manifest", "packages"];
 
 /// Whether `word` is one of the host's own routes and so never a server.
 pub fn is_route(word: &str) -> bool {
@@ -52,9 +50,7 @@ mod tests {
             let refused = check_server_name(name).unwrap_err();
             assert!(refused.contains("a-z"), "{refused}");
         }
-        for name in [
-            "admin", "health", "ping", "manifest", "download", "packages",
-        ] {
+        for name in ["admin", "health", "ping", "manifest", "packages"] {
             assert!(check_server_name(name).is_err(), "{name}");
         }
     }

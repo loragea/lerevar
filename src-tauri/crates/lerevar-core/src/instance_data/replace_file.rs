@@ -13,10 +13,16 @@ use std::path::{Path, PathBuf};
 ///
 /// A process that is killed meanwhile leaves the file beside ([`left_beside`]).
 pub(crate) fn replace_file(path: &Path, contents: &[u8]) -> Result<(), String> {
-    replace(path, contents).map_err(|error| error.to_string())
+    replace(path, contents, false).map_err(|error| error.to_string())
 }
 
-fn replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+/// [`replace_file`] for a file that only its owner may read, whoever could before. On
+/// Windows, which has no file modes, it gets the access rules of its folder.
+pub(crate) fn replace_private_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    replace(path, contents, true).map_err(|error| error.to_string())
+}
+
+fn replace(path: &Path, contents: &[u8], private: bool) -> std::io::Result<()> {
     let path = behind_links(path)?;
     let before = match OpenOptions::new().write(true).open(&path) {
         Ok(file) => Some(file.metadata()?),
@@ -26,9 +32,9 @@ fn replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     // Two writers at once each have a file of their own.
     let beside = path.with_file_name(format!("{name}.{}.tmp", uuid::Uuid::new_v4()));
-    let written = create(&beside, before.is_some())
+    let written = create(&beside, private || before.is_some())
         .and_then(|file| write_through(file, contents))
-        .and_then(|()| before.map_or(Ok(()), |before| make_alike(&beside, &before)))
+        .and_then(|()| before.map_or(Ok(()), |before| make_alike(&beside, &before, private)))
         .and_then(|()| std::fs::rename(&beside, &path));
     if written.is_err() {
         let _ = std::fs::remove_file(&beside);
@@ -73,14 +79,16 @@ fn behind_links(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// Gives the file at `path` the permissions of the one it replaces, and its
-/// owner and group as far as this user may.
-fn make_alike(path: &Path, before: &Metadata) -> std::io::Result<()> {
+/// owner and group as far as this user may. A `private` one keeps its own permissions.
+fn make_alike(path: &Path, before: &Metadata, private: bool) -> std::io::Result<()> {
     #[cfg(unix)]
     use std::os::unix::fs::{chown, MetadataExt as _};
 
     #[cfg(unix)]
     let _ = chown(path, None, Some(before.gid()));
-    std::fs::set_permissions(path, before.permissions())?;
+    if !private {
+        std::fs::set_permissions(path, before.permissions())?;
+    }
     // Last, since only its owner may change the permissions.
     #[cfg(unix)]
     let _ = chown(path, Some(before.uid()), None);
@@ -261,6 +269,22 @@ mod tests {
         std::fs::write(folder.0.join("any"), "").unwrap();
         replace_file(&folder.0.join("first"), b"new").unwrap();
         assert_eq!(mode("first"), mode("any"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_is_for_its_owner_alone_whatever_it_was() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = Folder::new();
+        let path = folder.0.join("config.json");
+        let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        replace_private_file(&path, b"new").unwrap();
+        assert_eq!(mode(), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+        replace_private_file(&path, b"newer").unwrap();
+        assert_eq!(mode(), 0o600);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "newer");
     }
 
     /// The group is another one only where this user is in more than one.

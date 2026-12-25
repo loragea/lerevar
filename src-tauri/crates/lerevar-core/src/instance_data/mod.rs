@@ -5,6 +5,7 @@ mod manifest;
 mod manifest_compare;
 mod mo2_modlist;
 mod official_files;
+mod one_spelling;
 mod openmw_cfg;
 mod paths;
 mod progress;
@@ -28,6 +29,7 @@ pub use official_files::{
     find_official_game_files, is_official_game_file, official_game_file_message,
     strip_official_game_files, OFFICIAL_GAME_FILES,
 };
+pub use one_spelling::strip_other_spellings;
 pub use openmw_cfg::{
     resolve_instance_openmw_config, write_ephemeral_openmw_cfg, write_instance_launch_cfg,
 };
@@ -47,7 +49,7 @@ pub use scan::{scan_data_directory, scan_package_dir, should_skip_package_dir};
 #[cfg(any(test, feature = "test-util"))]
 pub use checksum::file_checksum;
 pub use remove::delete_package;
-pub(crate) use replace_file::{left_beside, replace_file};
+pub(crate) use replace_file::{left_beside, replace_file, replace_private_file};
 pub use resolver::{resolve_load_order, resolve_synced_load_order};
 pub use types::*;
 

@@ -218,7 +218,7 @@ pub async fn sync_instance_from_remote(
     let (mut instance, trusted, other_servers) = resolve_instance_for_sync(&state, &instance_id)?;
 
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
-    refresh_stored_host(&state, &*sink, &mut instance).await?;
+    refresh_stored_host(&state, &coordinator, &*sink, &mut instance).await?;
     let outcome = run_instance_sync(
         sink.clone(),
         coordinator.inner().clone(),
@@ -243,10 +243,11 @@ pub async fn sync_instance_from_remote(
 /// changed, so a bare host that moved behind an HTTPS proxy keeps syncing.
 async fn refresh_stored_host(
     state: &State<'_, Mutex<AppState>>,
+    coordinator: &SyncCoordinator,
     sink: &dyn EventSink,
     instance: &mut crate::data::InstanceConfig,
 ) -> Result<(), String> {
-    if refresh_instance_host(instance).await? {
+    if refresh_instance_host(coordinator, instance).await? {
         let config = update_synced_instance(state.inner(), instance.clone())?;
         emit_event(sink, "on_config_change", &config);
     }
@@ -370,7 +371,7 @@ pub async fn launch_instance_client(
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
 
     if instance.remote_host.is_some() {
-        refresh_stored_host(&state, &*sink, &mut instance).await?;
+        refresh_stored_host(&state, &coordinator, &*sink, &mut instance).await?;
         let outcome = sync_if_needed(
             sink.clone(),
             coordinator.inner().clone(),

@@ -406,12 +406,14 @@ async fn download_with_pauses(
         let sink_for_adopt = sink.clone();
         let instance_for_adopt = instance_id.to_string();
         let throttler_for_adopt = progress_throttler.clone();
+        let cancel_for_adopt = cancel.clone();
         tokio::task::spawn_blocking(move || {
             adopt_existing_files_into_state(
                 &data_dir_owned,
                 &manifest_owned,
                 &state_for_adopt,
                 package_abs_path,
+                &cancel_for_adopt,
                 Some(Box::new(
                     move |bytes_done, bytes_total, files_done, files_total, current| {
                         maybe_emit_progress(
@@ -433,6 +435,13 @@ async fn download_with_pauses(
         })
         .await
         .map_err(|e| format!("Verify task failed: {e}"))??;
+        if cancel.load(Ordering::Relaxed) {
+            let (bytes_done, _) = count_verified_in_manifest(manifest, &state.completed_snapshot());
+            return Ok(DownloadOutcome::Cancelled {
+                bytes_done,
+                bytes_total,
+            });
+        }
     }
 
     let completed = state.completed_snapshot();

@@ -4,15 +4,17 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
-use axum::response::Response;
-use axum::routing::{get, post};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use axum::{Json, Router};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde::Serialize;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
-use crate::instance_data::{load_manifest, manifest_path, LerevarManifest};
+use crate::instance_data::{load_manifest, LerevarManifest};
 use crate::instance_settings::enforces_data_files;
 use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings};
 use crate::lerevar_server::state::ServerContext;
@@ -28,6 +30,9 @@ use crate::sync_paths::normalize_manifest_file_path;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ManifestSummary {
+    /// That of the manifest, so that an app that is too old for it learns so before
+    /// anything else.
+    pub version: u32,
     pub instance_id: String,
     pub instance_name: String,
     pub total_download_bytes: u64,
@@ -72,6 +77,7 @@ impl ManifestSummary {
             .collect();
 
         Self {
+            version: manifest.version,
             instance_id: manifest.instance_id.clone(),
             instance_name: manifest.instance_name.clone(),
             total_download_bytes: manifest.total_download_bytes,
@@ -100,7 +106,6 @@ pub fn router() -> Router<Arc<ServerContext>> {
     Router::new()
         .route("/", get(root_manifest_summary))
         .route("/manifest", get(get_full_manifest))
-        .route("/download", post(acknowledge_download))
         .route(
             "/packages/{package_id}/files/{*file_path}",
             get(serve_package_file),
@@ -154,9 +159,13 @@ impl InForce {
         let settings = read_tes3mp_server_settings(&instance_tes3mp_dir(&instance_root));
         let password = settings
             .map_err(|error| {
+                // Anybody can ask, and the error names folders of the host.
+                log::error!("Players are turned away: {error}");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("Failed to read TES3MP server password: {error}"),
+                    "The settings of the TES3MP server cannot be read. The log of Lerevar on \
+                     the host says why."
+                        .to_string(),
                 )
             })?
             .password;
@@ -255,14 +264,23 @@ async fn root_manifest_summary(
     )))
 }
 
+/// Where the host keeps its files is nobody else's business, and on Windows it names the
+/// owner. Players have folders of their own.
+fn leave_out_own_paths(manifest: &mut LerevarManifest) {
+    manifest.base_game_data = None;
+    // Older apps want the field.
+    manifest.resolved.data_paths.clear();
+}
+
 async fn get_full_manifest(
     State(state): State<Arc<ServerContext>>,
     headers: HeaderMap,
-) -> Result<Json<LerevarManifest>, (StatusCode, String)> {
+) -> Result<Response, (StatusCode, String)> {
     let in_force = verify_sync_password(&state, &headers)?;
     let data_dir = hosting_data_dir(&state).await?;
     let mut manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
     in_force.put_into(&mut manifest);
+    leave_out_own_paths(&mut manifest);
 
     // Clients stop a player whose files the server would refuse. A server that
     // compares nothing refuses no edition, and an empty checksum list is how
@@ -284,28 +302,45 @@ async fn get_full_manifest(
             entry.checksums.clear();
         }
     }
-    Ok(Json(manifest))
+    if !takes_gzip(&headers) {
+        return Ok(Json(manifest).into_response());
+    }
+    let packed = tokio::task::spawn_blocking(move || packed_json(&manifest)).await;
+    let packed = packed
+        .map_err(std::io::Error::other)
+        .flatten()
+        .map_err(|e| {
+            log::error!("Cannot compress the manifest: {e}");
+            let said = "The host cannot send its list of mods. Its log says why.";
+            (StatusCode::INTERNAL_SERVER_ERROR, said.to_string())
+        })?;
+    let headers = [
+        (header::CONTENT_TYPE, "application/json"),
+        (header::CONTENT_ENCODING, "gzip"),
+        (header::VARY, "accept-encoding"),
+    ];
+    Ok((headers, packed).into_response())
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DownloadAck {
-    message: String,
-    manifest_path: String,
+/// Whether the client can unpack gzip. Older apps cannot, and do not ask for it.
+fn takes_gzip(headers: &HeaderMap) -> bool {
+    let named = headers.get_all(header::ACCEPT_ENCODING).iter();
+    let mut named = named
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','));
+    // `gzip;q=0` says that it cannot.
+    named.any(|encoding| {
+        let (name, weight) = encoding.split_once(';').unwrap_or((encoding, ""));
+        let weight = weight.trim().strip_prefix("q=").unwrap_or("1");
+        name.trim().eq_ignore_ascii_case("gzip") && weight.parse() != Ok(0.0)
+    })
 }
 
-async fn acknowledge_download(
-    State(state): State<Arc<ServerContext>>,
-    headers: HeaderMap,
-) -> Result<Json<DownloadAck>, (StatusCode, String)> {
-    verify_sync_password(&state, &headers)?;
-    let data_dir = hosting_data_dir(&state).await?;
-    let path = manifest_path(&data_dir);
-    Ok(Json(DownloadAck {
-        message: "Download acknowledged. Fetch files per package from /packages/{id}/files/..."
-            .to_string(),
-        manifest_path: path.to_string_lossy().into_owned(),
-    }))
+/// A list of 60,000 files is 9 MB of much the same text.
+fn packed_json(manifest: &LerevarManifest) -> std::io::Result<Vec<u8>> {
+    let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+    serde_json::to_writer(std::io::BufWriter::new(&mut packed), manifest)?;
+    packed.finish()
 }
 
 /// How much of a file is read at once.

@@ -202,7 +202,6 @@ fn routes() -> Vec<(Method, &'static str, Vec<u8>)> {
         (Method::GET, "/", vec![]),
         (Method::GET, "/manifest", vec![]),
         (Method::GET, "/manifest?and=more", vec![]),
-        (Method::POST, "/download", vec![]),
         (Method::GET, "/packages/{id}/files/friday.esp", vec![]),
         (Method::GET, "/packages/{id}/files/nothing.esp", vec![]),
         (Method::GET, "/admin/status", vec![]),

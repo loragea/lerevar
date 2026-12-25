@@ -1,0 +1,24 @@
+{
+  "instanceId": "6d1d2c1e-0000-4000-8000-000000000001",
+  "instanceName": "Seyda Neen",
+  "totalDownloadBytes": 17,
+  "packageCount": 1,
+  "tes3mpServerPort": 25599,
+  "passwordRequired": false,
+  "packages": [
+    {
+      "id": "3eb50305-818f-4bbf-8397-40e4c66ad03a",
+      "name": "Armor",
+      "relativeDir": "Armor",
+      "totalSizeBytes": 17,
+      "fileCount": 2
+    }
+  ],
+  "runtimeHint": {
+    "kind": "githubRelease",
+    "repo": "TES3MP/TES3MP",
+    "releaseId": "65767406",
+    "tag": "tes3mp-0.8.1",
+    "assetName": ""
+  }
+}
