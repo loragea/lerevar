@@ -190,7 +190,9 @@ fn command(
             if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
-            // The one descriptor that `bwrap` gets, besides input and output.
+            // The one descriptor that `bwrap` gets, besides input and output. Whoever
+            // started the daemon may have left it others, and it hands on what it gets.
+            close_the_rest_on_exec();
             if libc::fcntl(filter.as_raw_fd(), libc::F_SETFD, 0) == -1 {
                 return Err(std::io::Error::last_os_error());
             }
@@ -207,6 +209,22 @@ fn command(
         });
     }
     Ok(command)
+}
+
+/// Everything but input and output. Called between fork and exec.
+fn close_the_rest_on_exec() {
+    // By number, as glibc has had a function for it only since 2.34.
+    // SAFETY: only system calls on numbers. One that is not open gives an error.
+    unsafe {
+        let flag = libc::CLOSE_RANGE_CLOEXEC;
+        if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, flag) == 0 {
+            return;
+        }
+        // Before Linux 5.11. What a daemon was started with has the lowest numbers.
+        for file in 3..1024 {
+            libc::fcntl(file, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+    }
 }
 
 #[cfg(target_arch = "x86_64")]

@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
+use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -226,6 +227,9 @@ fn a_program_in_the_fence_gets_its_world_and_udp_and_nothing_else() {
     let left = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let left_at = left.local_addr().unwrap();
     drop(left);
+    // As whoever starts the daemon may leave it a file that nobody closes.
+    // SAFETY: the number is that of an open socket.
+    assert_ne!(unsafe { libc::dup(tcp.as_raw_fd()) }, -1);
     host.tell("tcp", tcp.local_addr().unwrap().port());
     host.tell("udp", udp.local_addr().unwrap().port());
     host.tell("left", left_at.port());
