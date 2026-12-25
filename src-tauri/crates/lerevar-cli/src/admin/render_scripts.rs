@@ -206,8 +206,8 @@ fn one(script: &AdminServerScript, out: Out) -> Result<(), String> {
     match script.newer {
         _ if !script.source_approved => say!(
             out,
-            "    The owner no longer allows its source. It can stay or be taken out, and not be \
-             changed."
+            "    The owner no longer allows its source. It can stay with this version, also with \
+             other settings. Once it is taken out, it cannot be added again."
         ),
         0 => {}
         1 => say!(out, "    There is a newer version."),

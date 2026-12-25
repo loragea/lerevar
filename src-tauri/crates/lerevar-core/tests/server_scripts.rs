@@ -798,6 +798,14 @@ async fn a_constant_in_a_script_is_changed_in_what_runs_and_kept_for_the_next_ve
         "{shown}"
     );
     assert_eq!(server.ask(None, "/other/settings").await.0, 404);
+
+    // Also when the owner takes the approval of its source back. Its version stays then.
+    server.copies.withdraw();
+    let (status, shown) = server.set(3, "shop", 2, json!({"price": 6})).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(server.values_of("shop").await, json!([["price", 6, 2]]));
+    let (status, shown) = server.set(4, "shop", 1, json!({})).await;
+    assert_eq!(status, 404, "{shown}");
 }
 
 /// A comment and a constant to Lua. The shell prints the line of the constant.

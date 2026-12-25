@@ -407,27 +407,27 @@ function ScriptRow({
             </Button>
           ) : (
             <>
+              {canChange ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled}
+                  aria-label={`Settings of ${name}`}
+                  onClick={() => onOpen({ kind: "settings", name })}
+                >
+                  Settings
+                </Button>
+              ) : null}
               {canChange && sourceApproved ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={disabled}
-                    aria-label={`Settings of ${name}`}
-                    onClick={() => onOpen({ kind: "settings", name })}
-                  >
-                    Settings
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={newer > 0 && !other ? "default" : "outline"}
-                    disabled={disabled}
-                    aria-label={`Versions of ${name}`}
-                    onClick={() => onOpen({ kind: "version", name })}
-                  >
-                    {newer > 0 && !other ? "Newer version" : "Versions"}
-                  </Button>
-                </>
+                <Button
+                  size="sm"
+                  variant={newer > 0 && !other ? "default" : "outline"}
+                  disabled={disabled}
+                  aria-label={`Versions of ${name}`}
+                  onClick={() => onOpen({ kind: "version", name })}
+                >
+                  {newer > 0 && !other ? "Newer version" : "Versions"}
+                </Button>
               ) : null}
               {canChange && forAdded.length === 0 ? (
                 <Button
@@ -458,7 +458,8 @@ function ScriptRow({
       {sourceApproved ? null : (
         <p className={`break-words ${QUIET_TEXT_CLASS}`}>
           The owner of the host no longer allows scripts from where this one
-          comes from. It goes on working, but you can only remove it.
+          comes from. It goes on working and you can change its settings, but
+          not its version. Once you remove it, you cannot add it again.
         </p>
       )}
       {forAdded.length > 0 && !goes ? (
