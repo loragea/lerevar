@@ -154,7 +154,8 @@ token, and does the rest in the app. It takes no Morrowind on their computer:
 On a Linux host whose owner allows it, co-admins also choose **scripts** for the
 server there, such as a bank, houses to buy or loot that comes back. The host tries a
 choice apart from the server that people play on, and uses it from the next restart if it
-works.
+works. Besides the scripts that Lerevar knows, the host finds others in the places that
+its owner allows, and asks the co-admin what it cannot find out about one.
 
 Several co-admins can work at the same time. The page also sets the link to where
 the server's TES3MP can be downloaded, the server's name, player limit and

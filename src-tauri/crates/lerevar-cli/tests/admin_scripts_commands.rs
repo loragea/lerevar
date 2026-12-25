@@ -88,6 +88,52 @@ fn take(shared: &Shared, route: &'static str, body: Value) -> Answer {
     (StatusCode::OK, Json(host.has.clone()))
 }
 
+fn recipe(name: &str, needs: &[&str]) -> Value {
+    json!({"name": name, "source": SOURCE, "path": format!("{name}.lua"),
+        "place": format!("{name}.lua"), "module": format!("custom.{name}"),
+        "needs": needs, "data": [], "config": {}, "about": format!("What {name} does.")})
+}
+
+async fn found(Query(asked): Query<Vec<(String, String)>>) -> Answer {
+    let asked: Vec<_> = asked
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let script = |name: &str, recipe: Value, question: Value| {
+        json!({"name": name, "file": format!("{name}.lua"), "forVersion": null, "recipe": recipe,
+            "question": question, "onlyForOthers": false, "notes": []})
+    };
+    let shop = |needs: &[&str]| script("shop", recipe("shop", needs), Value::Null);
+    let menus = script("menus", recipe("menus", &["bank"]), Value::Null);
+    let which = json!({"kind": "whichLine"});
+    let what = json!({"kind": "whatItNeeds", "maybe": ["menus"], "lacks": ["json2"]});
+    let newest = commit("e");
+    assert_eq!(
+        asked[..2],
+        [("source", SOURCE), ("commit", newest.as_str())]
+    );
+    let scripts = match &asked[2..] {
+        [] => json!([
+            script("bank", recipe("bank", &[]), Value::Null),
+            script("shop", Value::Null, what),
+            menus,
+            script("tolls", Value::Null, which.clone()),
+            script("bad; touch gone", Value::Null, which),
+            script("fair", recipe("fair", &["tolls"]), Value::Null)
+        ]),
+        [("file", "shop.lua"), ("needs", "menus")] => json!([shop(&["menus"]), menus]),
+        [("file", "shop.lua"), ("needs", "")] => json!([shop(&[])]),
+        [("file", "old.lua")] => json!([script("old", recipe("old", &[]), Value::Null)]),
+        _ => {
+            let error = json!({"error": format!("Not understood: {asked:?}")});
+            return (StatusCode::CONFLICT, Json(error));
+        }
+    };
+    let left_out = json!([{"file": "old.lua", "why": "It is an example."}]);
+    let found = json!({"scripts": scripts, "leftOut": left_out, "cut": false});
+    (StatusCode::OK, Json(found))
+}
+
 /// A server at the host's own address, and the same as `friday`.
 fn routes(shared: Shared) -> Router {
     let server = || {
@@ -138,9 +184,12 @@ fn routes(shared: Shared) -> Router {
                         json!({"commit": commit(letter), "date": "2020-01-01T00:00:00Z", "tag": tag,
                         "message": "Older", "tried": false})
                     };
-                    Json(json!([version("a", None), version("b", Some("1.2"))]))
+                    // The newest version of a script is not that of the whole source.
+                    let newest = if asked[1].1.is_empty() { "e" } else { "a" };
+                    Json(json!([version(newest, None), version("b", Some("1.2"))]))
                 }),
-            );
+            )
+            .route("/admin/script-sources/found", get(found));
     host.route("/ping", get(|| async {}))
         .merge(server())
         .nest("/friday", server())
@@ -228,6 +277,65 @@ async fn adding_a_script_sends_the_whole_choice_and_says_what_came_along() {
 }
 
 #[tokio::test]
+async fn a_script_that_lerevar_does_not_know_is_sent_with_its_recipe() {
+    let stand = Stand::with(host(json!([]))).await;
+    let from = ["--source", SOURCE];
+    let text = stand.scripts(&["available", from[0], from[1]]).await;
+    let text = text.unwrap();
+    for says in [
+        "It may need menus. It uses json2",
+        "scripts add tolls --source https://example.org/scripts --line",
+        "old.lua  It is an example.",
+        "Nobody at Lerevar has tried",
+    ] {
+        assert!(text.contains(says), "{says}: {text}");
+    }
+    // This one is on Lerevar's list.
+    assert!(!text.contains("What bank does"), "{text}");
+
+    let new = |name: &str, needs: &[&str]| {
+        json!({"name": name, "source": SOURCE, "commit": commit("a"),
+            "recipe": recipe(name, needs)})
+    };
+    let add = |line: &[&'static str]| {
+        let line: Vec<_> = ["add"].iter().chain(line).chain(&from).copied().collect();
+        let stand = &stand;
+        async move {
+            let said = stand.scripts(&line).await;
+            (said, stand.sent())
+        }
+    };
+    // The host adds the bank itself, as Lerevar knows it.
+    let (said, sent) = add(&["shop", "--needs", "menus"]).await;
+    said.unwrap();
+    let scripts = json!([new("shop", &["menus"]), new("menus", &["bank"])]);
+    assert_eq!(sent[0].1["scripts"], scripts);
+
+    stand.host.lock().unwrap().has["scripts"] = json!([]);
+    let (said, sent) = add(&["shop", "--needs", ""]).await;
+    said.unwrap();
+    assert_eq!(sent[0].1["scripts"], json!([new("shop", &[])]));
+
+    stand.host.lock().unwrap().has["scripts"] = json!([]);
+    let (said, sent) = add(&["old", "--file", "old.lua", "--version", "1.2"]).await;
+    said.unwrap();
+    assert_eq!(sent[0].1["scripts"][0]["commit"], commit("b"));
+
+    for (line, says) in [
+        (&["shop"][..], "--needs"),
+        (&["tolls"], "--line"),
+        (&["fair"], "scripts add tolls"),
+        (&["nothing"], "finds no script"),
+        (&["shop", "--file", "old.lua"], "calls this script old"),
+    ] {
+        let (said, sent) = add(line).await;
+        let error = said.unwrap_err();
+        assert!(error.contains(says), "{line:?}: {error}");
+        assert_eq!(sent, []);
+    }
+}
+
+#[tokio::test]
 async fn what_cannot_be_added_is_not_sent() {
     let stand = Stand::with(host(json!([]))).await;
     for (line, says) in [
@@ -237,7 +345,7 @@ async fn what_cannot_be_added_is_not_sent() {
         (&["add", "bank", "--version", "2.0"], "no version \"2.0\""),
         (
             &["add", "bank", "--source", "https://example.org"],
-            "no script",
+            "has not allowed",
         ),
         (&["remove", "bank"], "no script \"bank\""),
         (&["settings", "bank", "set", "days=1"], "no script \"bank\""),
@@ -396,6 +504,11 @@ async fn no_command_has_a_name_in_it_that_a_shell_would_run() {
         assert!(!command.contains(';'), "{command}");
     }
     assert!(text.contains("scripts back\n"), "{text}");
+    let line = ["available", "--source", SOURCE];
+    let text = stand.scripts(&line).await.unwrap();
+    assert!(text.contains("bad; touch gone"), "{text}");
+    let mut commands = text.lines().filter(|line| line.contains("scripts add "));
+    assert!(commands.all(|line| !line.contains(';')), "{text}");
 }
 
 /// A server with scripts does not start on a host that has lost its fence.

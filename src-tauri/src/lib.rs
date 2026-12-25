@@ -557,6 +557,7 @@ pub fn run() {
             co_admin_scripts::get_co_admin_script_sources,
             co_admin_scripts::list_co_admin_script_versions,
             co_admin_scripts::get_co_admin_script_changes,
+            co_admin_scripts::find_co_admin_scripts,
             co_admin_scripts::fetch_co_admin_script_sources,
         ])
         .build(tauri::generate_context!())

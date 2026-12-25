@@ -23,7 +23,7 @@ use std::io::Write;
 use lerevar_core::admin::{AdminStatus, StagedPackage};
 use lerevar_core::admin_client::server::stage_edit;
 use lerevar_core::admin_client::{
-    load_order, package_name_from_archive, AdminClient, AdminProblem,
+    load_order, package_name_from_archive, AdminClient, AdminProblem, Takes,
 };
 use lerevar_core::hosted_servers::check_server_name;
 use lerevar_core::instance_data::LoadOrder;
@@ -151,7 +151,7 @@ pub async fn run(
 
         AdminAction::Apply => {
             let response = client
-                .post_long("/admin/apply", None)
+                .post_long("/admin/apply", None, Takes::Copying)
                 .await?
                 .into_success()?;
             if options.json {
@@ -209,7 +209,7 @@ pub async fn run(
                 return Ok(());
             }
             let response = client
-                .post_long("/admin/restart", None)
+                .post_long("/admin/restart", None, Takes::AStart)
                 .await?
                 .into_success()?;
             if options.json {

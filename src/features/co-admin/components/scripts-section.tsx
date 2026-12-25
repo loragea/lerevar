@@ -250,10 +250,12 @@ function Scripts({
 
       {open?.kind === "add" ? (
         <AddScriptDialog
+          place={place}
           scripts={now.scripts}
           draft={draft}
           sources={sources}
           onDraft={setDraft}
+          onAdd={scripts.add}
           onClose={close}
         />
       ) : null}
@@ -405,27 +407,27 @@ function ScriptRow({
             </Button>
           ) : (
             <>
+              {canChange ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled}
+                  aria-label={`Settings of ${name}`}
+                  onClick={() => onOpen({ kind: "settings", name })}
+                >
+                  Settings
+                </Button>
+              ) : null}
               {canChange && sourceApproved ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={disabled}
-                    aria-label={`Settings of ${name}`}
-                    onClick={() => onOpen({ kind: "settings", name })}
-                  >
-                    Settings
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={newer > 0 && !other ? "default" : "outline"}
-                    disabled={disabled}
-                    aria-label={`Versions of ${name}`}
-                    onClick={() => onOpen({ kind: "version", name })}
-                  >
-                    {newer > 0 && !other ? "Newer version" : "Versions"}
-                  </Button>
-                </>
+                <Button
+                  size="sm"
+                  variant={newer > 0 && !other ? "default" : "outline"}
+                  disabled={disabled}
+                  aria-label={`Versions of ${name}`}
+                  onClick={() => onOpen({ kind: "version", name })}
+                >
+                  {newer > 0 && !other ? "Newer version" : "Versions"}
+                </Button>
               ) : null}
               {canChange && forAdded.length === 0 ? (
                 <Button
@@ -456,7 +458,8 @@ function ScriptRow({
       {sourceApproved ? null : (
         <p className={`break-words ${QUIET_TEXT_CLASS}`}>
           The owner of the host no longer allows scripts from where this one
-          comes from. It goes on working, but you can only remove it.
+          comes from. It goes on working and you can change its settings, but
+          not its version. Once you remove it, you cannot add it again.
         </p>
       )}
       {forAdded.length > 0 && !goes ? (
@@ -585,7 +588,7 @@ function DraftBox({
         <Notice>
           <p>
             {refused.kind === "noAnswer"
-              ? "The host's answer did not get here."
+              ? "The host's answer did not get here, and it may still be trying these scripts. Refresh the page in a few minutes. If the server has not got them by then, send them again."
               : "The host did not take these scripts. The server goes on as it was, and nobody who is playing has noticed. Your changes are still here."}
           </p>
           <ProgramText>{refused.message}</ProgramText>
@@ -626,7 +629,7 @@ function DraftBox({
 
 /** Somebody else was faster. The draft is on top of what they chose. */
 function WhatOthersDid({
-  meanwhile: { added, removed, otherVersion, lost },
+  meanwhile: { by, at, added, removed, otherVersion, lost },
   draft,
   onSeen,
 }: {
@@ -636,9 +639,10 @@ function WhatOthersDid({
 }) {
   return (
     <Notice>
-      <p>
-        Somebody else has changed the scripts of this server while you were
-        choosing yours. The list shows what the server has now
+      <p className="break-words">
+        {by ?? "Somebody else"} changed the scripts of this server
+        {at ? ` on ${timeOf(at)}` : ""}, while you were choosing yours. The list
+        shows what the server has now
         {isEmpty(draft)
           ? "."
           : ", with your changes on top. They are not sent yet. Look at them again, and send them if they are still what you want."}
@@ -690,7 +694,14 @@ function EarlierScripts({
   }, [scripts.action]);
   if (now.earlier.length === 0) return null;
 
-  const row = ({ set, at, by, scripts: names }: AdminScriptSet) => (
+  const row = ({
+    set,
+    at,
+    by,
+    scripts: names,
+    stoppedTheGame,
+    cannotGoBackBecause,
+  }: AdminScriptSet) => (
     <li
       key={set}
       className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/30 pb-3 last:border-b-0"
@@ -702,32 +713,48 @@ function EarlierScripts({
         <p className={`break-words ${QUIET_TEXT_CLASS}`}>
           Chosen by {by} on {timeOf(at)}
         </p>
+        {stoppedTheGame ? (
+          <p className="font-serif text-sm text-destructive">
+            A script stopped the game with these.
+          </p>
+        ) : null}
+        {cannotGoBackBecause ? (
+          <p className={`break-words ${QUIET_TEXT_CLASS}`}>
+            {cannotGoBackBecause}
+          </p>
+        ) : null}
       </div>
-      <ConfirmButton
-        title="Use these scripts again?"
-        description={`From the next restart on, the server has ${
-          listed(names) || "no scripts"
-        } again, in the versions and with the settings of that time. What was changed since then can be found in this list as well. The world stays as it is.${
-          isEmpty(scripts.draft)
-            ? ""
-            : " Your changes that you have not sent are forgotten."
-        }`}
-        confirm="Use these again"
-        onConfirm={() => {
-          setAsked(set);
-          void scripts.back(set);
-        }}
-        trigger={
-          <Button size="sm" variant="outline" disabled={disabled}>
-            {asked === set && scripts.action === "back" ? (
-              <Loader2 className="animate-spin" data-icon="inline-start" />
-            ) : (
-              <Undo2 data-icon="inline-start" />
-            )}
-            Use these again
-          </Button>
-        }
-      />
+      {cannotGoBackBecause ? null : (
+        <ConfirmButton
+          title="Use these scripts again?"
+          description={`From the next restart on, the server has ${
+            listed(names) || "no scripts"
+          } again, in the versions and with the settings of that time.${
+            stoppedTheGame
+              ? " A script stopped the game with these before, and it can do so again."
+              : ""
+          } What was changed since then can be found in this list as well. The world stays as it is.${
+            isEmpty(scripts.draft)
+              ? ""
+              : " Your changes that you have not sent are forgotten."
+          }`}
+          confirm="Use these again"
+          onConfirm={() => {
+            setAsked(set);
+            void scripts.back(set);
+          }}
+          trigger={
+            <Button size="sm" variant="outline" disabled={disabled}>
+              {asked === set && scripts.action === "back" ? (
+                <Loader2 className="animate-spin" data-icon="inline-start" />
+              ) : (
+                <Undo2 data-icon="inline-start" />
+              )}
+              Use these again
+            </Button>
+          }
+        />
+      )}
     </li>
   );
 

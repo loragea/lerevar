@@ -3,12 +3,13 @@
 //! what the owner has approved is asked for at the address of the server's host.
 
 use lerevar_core::admin::{
-    AdminScriptChanges, AdminScriptSettings, AdminScriptSources, AdminScriptVersion,
-    AdminScriptsBack, AdminScriptsChange, AdminServerScripts,
+    AdminFoundScripts, AdminScriptChanges, AdminScriptSettings, AdminScriptSources,
+    AdminScriptVersion, AdminScriptsBack, AdminScriptsChange, AdminServerScripts,
 };
 use lerevar_core::admin_client::{
     scripts, AdminClient, AdminProblem, AdminProblemKind, SavedHosts,
 };
+use lerevar_core::server_scripts::work_out::Answers;
 use tauri::State;
 
 type Answer<T> = Result<T, AdminProblem>;
@@ -112,6 +113,25 @@ pub async fn get_co_admin_script_changes(
 ) -> Answer<AdminScriptChanges> {
     let host = host_of(&hosts, &host_id, &address)?;
     explained(scripts::read_changes(&host, &source, &path, &from, &to).await)
+}
+
+/// The scripts that the host finds in a source at `commit`. With a `file` it is that script by
+/// the co-admin's answers, and what it needs from there.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn find_co_admin_scripts(
+    hosts: State<'_, SavedHosts>,
+    host_id: String,
+    address: String,
+    source: String,
+    commit: String,
+    file: Option<String>,
+    line: Option<String>,
+    needs: Option<Vec<String>>,
+) -> Answer<AdminFoundScripts> {
+    let host = host_of(&hosts, &host_id, &address)?;
+    let answers = file.map(|file| Answers { file, line, needs });
+    explained(scripts::read_found(&host, &source, &commit, answers.as_ref()).await)
 }
 
 /// Has the host look for newer versions, in all sources. What it finds is there later.

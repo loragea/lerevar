@@ -256,7 +256,12 @@ pub enum SettingsAction {
 #[derive(Subcommand, Debug)]
 pub enum ScriptsAction {
     /// The scripts that can be added, what they do and what they bring along.
-    Available,
+    Available {
+        /// Have the host look at one address for scripts that Lerevar does not know. This
+        /// takes it some seconds.
+        #[arg(long, value_name = "ADDRESS")]
+        source: Option<String>,
+    },
 
     /// Add a script and what it needs, or change to another version of it.
     ///
@@ -270,9 +275,23 @@ pub enum ScriptsAction {
         #[arg(long, value_name = "TAG OR COMMIT")]
         version: Option<String>,
 
-        /// The address that it comes from, if two have a script of this name.
+        /// The address that it comes from, if two have a script of this name or Lerevar does
+        /// not know it.
         #[arg(long, value_name = "ADDRESS")]
         source: Option<String>,
+
+        /// The file that is the script, as `scripts available --source` shows it.
+        #[arg(long, value_name = "FILE", requires = "source")]
+        file: Option<String>,
+
+        /// The line with `require` from its description, if the host asks which one loads it.
+        #[arg(long, value_name = "LINE", requires = "source")]
+        line: Option<String>,
+
+        /// The other scripts that it needs, with commas between them, if the host asks for
+        /// them. "" is none.
+        #[arg(long, value_name = "NAMES", requires = "source")]
+        needs: Option<String>,
     },
 
     /// Take a script out, with all that does not work without it.

@@ -44,6 +44,10 @@ export function webAddress(text: string): string | null {
   return plain ? url.href : null;
 }
 
+/** The name of a file, without what would write it in another order than it has. */
+export const fileName = (file: string) =>
+  file.replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "");
+
 /** Where a script can be read at one version. */
 export function codeAddress(
   source: string,

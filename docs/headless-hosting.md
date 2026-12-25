@@ -932,14 +932,16 @@ The page says when a restart is due for a change to count.
 Under **Scripts** on the same page they choose what else the server has: scripts for
 TES3MP from the places that you allow. As long as you allow none, the page shows them the
 line to send to you, `lerevar-host scripts approve --suggested`, and it writes one for the
-address of any other collection that they ask you for. They add scripts, take them out,
-choose another version after reading what its author wrote about it, and change settings.
+address of any other collection that they ask you for. They add scripts that Lerevar knows,
+or have the host look for others in the same places. Nobody at Lerevar has tried those. If
+the host cannot find out how one is loaded or what it needs, the page asks them. They take
+scripts out, choose another version after reading what its author wrote about it, and change settings.
 All of this is collected on their page, and other co-admins do not see it. **Try and use
 these scripts** sends it, the host tries the scripts apart from the server that people play
 on, and what works counts from the next restart. If somebody else has changed the scripts
-meanwhile, the page shows what they did, and keeps the co-admin's own changes to send again.
+meanwhile, the page shows who it was and what they did, and keeps the co-admin's own changes to send again.
 When a script stops the game, the page says so on top, with the error and two ways out: to
-turn that script off, or to go back to the scripts from before.
+turn that script off, or to go back to the last scripts with which no script stopped it.
 
 On the list, or at the bottom of the one server's page, **New server**
 [makes another one](#making-a-server), if you have [opened ports for
@@ -1526,6 +1528,19 @@ the version that `scripts available` shows; `--version <tag or commit>` takes an
 of a script that is there already. `remove <name>` takes a script out, with all that does not
 work without it, and `remove --all` takes out all of them. A server that has scripts does not
 start on a host that has lost its fence. `remove --all` still works there, and lets it start.
+
+Lerevar does not know every script. This has the host look for others at one of the addresses
+that the owner allows, and adds one of them:
+
+```
+lerevar-cli admin --host $H scripts available --source https://github.com/…
+lerevar-cli admin --host $H scripts add arenaBets --source https://github.com/…
+```
+
+Where the host cannot find out how a script is loaded, the list says what to add to the second
+line: `--line` with the line from the script's description that has `require` in it, or
+`--needs` with the names of the other scripts that it needs. `--file` names a file that the host
+does not take for a script.
 
 A script can still fail later, with players in the game, and then the game stops and is started
 again. `scripts` then begins with the name of the script, its error and what to do:

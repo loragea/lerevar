@@ -11,7 +11,9 @@ import {
   isEmpty,
   NO_CHANGES,
   onTopOf,
+  withAdded,
   withRemoved,
+  type AddedScript,
   type ScriptDraft,
 } from "@/features/co-admin/lib/script-draft";
 import type {
@@ -28,6 +30,9 @@ export type ScriptAction = "try" | "back" | "turnOff" | "dismiss";
 
 /** What somebody else has done to the scripts while this co-admin was choosing. */
 export type Meanwhile = ReturnType<typeof differences> & {
+  /** Who was the last to do so. `null` from a host that does not say. */
+  by: string | null;
+  at: string | null;
   /** What of the own changes means nothing any more, in sentences. */
   lost: string[];
 };
@@ -87,6 +92,8 @@ function learn(key: string, next: AdminServerScripts | null, own: boolean) {
     if (!own) {
       change.meanwhile = {
         ...differences(before.scripts, next.scripts),
+        by: next.by ?? null,
+        at: next.at ?? null,
         lost: [...(meanwhile?.lost ?? []), ...rebased.lost],
       };
     }
@@ -165,6 +172,15 @@ export function useServerScripts(
   /** What others did needs no more telling. */
   const seen = useCallback(() => update(key, { meanwhile: null }), [key]);
 
+  /** Puts a script on top of the draft as it is by then. */
+  const add = useCallback(
+    (script: AddedScript) => {
+      const { scripts, draft } = knownOf(key);
+      if (scripts) setDraft(withAdded(scripts.scripts, draft, script));
+    },
+    [key, setDraft],
+  );
+
   /** Has the host try the draft and use it. Resolves to whether it does. */
   const send = useCallback(async () => {
     const { scripts, draft } = knownOf(key);
@@ -240,6 +256,7 @@ export function useServerScripts(
     ...state,
     read,
     setDraft,
+    add,
     forget,
     seen,
     send,

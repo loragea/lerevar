@@ -8,12 +8,15 @@ import {
   leaving,
   NO_CHANGES,
   onTopOf,
+  presenceOf,
   withAdded,
   withKept,
   withRemoved,
   withSettings,
   withVersion,
   type AddedScript,
+  type ScriptDraft,
+  type WorkedOutScript,
 } from "./script-draft.ts";
 
 const SOURCE = "https://example.org/scripts";
@@ -46,6 +49,25 @@ const added = (name: string, brings: string[] = []): AddedScript => ({
   about: "",
   version: version("9"),
   brings,
+  recipe: null,
+  along: [],
+});
+
+const workedOut = (name: string, needs: string[] = []): WorkedOutScript => ({
+  name,
+  source: SOURCE,
+  version: version("7"),
+  recipe: {
+    name,
+    source: SOURCE,
+    path: `${name}.lua`,
+    place: `${name}.lua`,
+    module: `custom.${name}`,
+    needs,
+    data: [],
+    config: {},
+    about: "",
+  },
 });
 
 const HOUSES = [
@@ -105,6 +127,50 @@ test("the host is sent the whole choice", () => {
       { name: "revive", source: SOURCE, commit: "9", settings: {} },
     ]),
   );
+});
+
+test("what comes along is sent once, with the recipe of each", () => {
+  const helper = workedOut("shared");
+  const castle = workedOut("castle", ["shared", "bank"]);
+  const tower = workedOut("tower", ["shared"]);
+  const along = [helper, workedOut("bank")];
+  const add = (draft: ScriptDraft, script: WorkedOutScript) =>
+    withAdded(HOUSES, draft, {
+      ...added(script.name, script.recipe.needs),
+      ...script,
+      along,
+    });
+  const both = add(add(NO_CHANGES, castle), tower);
+  const sent = (draft: ScriptDraft) =>
+    choicesOf(HOUSES, draft)
+      .slice(HOUSES.length)
+      .map(({ name, commit, recipe }) => [name, commit, recipe]);
+  assert.deepEqual(sent(both), [
+    ["castle", "7", castle.recipe],
+    ["tower", "7", tower.recipe],
+    ["shared", "7", helper.recipe],
+  ]);
+  // One that somebody asks for is sent as they chose it.
+  const other = { ...helper, version: version("8") };
+  assert.deepEqual(sent(add(both, other))[2], ["shared", "8", helper.recipe]);
+});
+
+test("a script is told from another one of its name", () => {
+  const find = (draft: ScriptDraft, name: string, path: string) =>
+    presenceOf(HOUSES, draft, { name, source: SOURCE, path });
+  const draft = withAdded(HOUSES, NO_CHANGES, {
+    ...added("castle"),
+    path: "0.8/castle",
+  });
+  assert.equal(find(draft, "castle", "0.8/castle/main.lua"), "chosen");
+  assert.equal(find(draft, "castle", "0.8/castle2/main.lua"), "another");
+  assert.equal(find(draft, "tower", "tower.lua"), "none");
+  assert.equal(find(draft, "bank", "bank.lua"), "there");
+  assert.equal(find(draft, "bank", "old/bank.lua"), "another");
+  const without = withRemoved(NO_CHANGES, "bank");
+  assert.equal(find(without, "bank", "bank.lua"), "leaving");
+  const elsewhere = { name: "bank", source: "https://x.org", path: "bank.lua" };
+  assert.equal(presenceOf(HOUSES, NO_CHANGES, elsewhere), "another");
 });
 
 test("a change that is undone by hand is no change", () => {

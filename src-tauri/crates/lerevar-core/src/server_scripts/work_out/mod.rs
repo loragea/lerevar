@@ -815,10 +815,15 @@ impl Work<'_> {
             _ => (lua.path.clone(), format!("{place}.lua")),
         };
         let unsure = shown.unsure.iter().map(|need| self.name_of(need));
-        told.maybe
-            .extend(unsure.filter(|name| !told.named.contains(name)));
-        let given = answers.and_then(|answers| answers.needs.clone());
-        let needs = shown.needs.iter().map(|need| self.name_of(need));
+        let unsure: BTreeSet<_> = unsure.filter(|name| !told.named.contains(name)).collect();
+        told.maybe.extend(unsure.iter().cloned());
+        let given = answers.and_then(|answers| answers.needs.as_ref());
+        let mut needs: BTreeSet<_> = shown.needs.iter().map(|need| self.name_of(need)).collect();
+        if let Some(given) = given {
+            // They were asked about what is not sure, and of the rest nothing was said.
+            needs.retain(|need| !unsure.contains(need));
+            needs.extend(given.iter().cloned());
+        }
         let recipe = Recipe {
             name: found.name.clone(),
             source: self.source.to_string(),
@@ -826,10 +831,7 @@ impl Work<'_> {
             place,
             module: format!("custom.{}", module.join(".")),
             global: script.global.clone().or_else(|| shown.global.clone()),
-            needs: match &given {
-                Some(given) => given.clone(),
-                None => needs.collect::<BTreeSet<_>>().into_iter().collect(),
-            },
+            needs: needs.into_iter().collect(),
             data: told.data.iter().cloned().collect(),
             config: Default::default(),
             about: std::mem::take(&mut told.about),

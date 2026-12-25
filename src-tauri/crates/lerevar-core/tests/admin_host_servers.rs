@@ -9,7 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_admin_host::scratch;
-use lerevar_core::admin::{AdminNewServer, AdminServerSettings, AdminServerSettingsChange};
+use lerevar_core::admin::{
+    AdminNewServer, AdminScriptsBack, AdminScriptsChange, AdminServerSettings,
+    AdminServerSettingsChange,
+};
+use lerevar_core::admin_client::scripts::{
+    change_scripts, dismiss_problem, read_versions, take_back,
+};
+use lerevar_core::admin_client::server::restart_server;
 use lerevar_core::admin_client::servers::{
     make_server, purge_server, read_servers, remove_server, restore_server, HostServers,
 };
@@ -167,7 +174,7 @@ fn joined(servers: &[(&str, String)]) -> LerevarConfig {
 fn client(address: &str) -> AdminClient {
     AdminClient::new(address, 0, TOKEN.to_string())
         .unwrap()
-        .with_time_limit()
+        .with_time_limits()
 }
 
 #[tokio::test]
@@ -749,6 +756,93 @@ async fn a_server_may_take_an_hour_to_make_to_restore_and_to_delete() {
     // What is at hand is not waited for that long.
     let problem = read_servers(&client).await.unwrap_err();
     assert_eq!(problem.kind, AdminProblemKind::NoAnswer);
+}
+
+/// The host tries scripts for up to 170 seconds, and starts a game with a copy of the world
+/// before it.
+#[tokio::test(start_paused = true)]
+async fn scripts_and_a_restart_are_waited_for_as_long_as_the_host_may_take() {
+    let slow = |request: axum::extract::Request| async move {
+        let seconds = match (request.method().as_str(), request.uri().path()) {
+            ("POST", _) => 170,
+            (_, path) if path.contains("script-sources") => 80,
+            _ => 0,
+        };
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        axum::http::StatusCode::IM_A_TEAPOT
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = client(&format!("http://{}", listener.local_addr().unwrap()));
+    let router = axum::Router::new().fallback(slow);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    // The clock goes in steps, so that an answer is read before it jumps to the next limit.
+    tokio::spawn(async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
+
+    let none = AdminScriptsChange {
+        set: 1,
+        scripts: Vec::new(),
+    };
+    let back = AdminScriptsBack { set: 1, to: 0 };
+    let problems = [
+        change_scripts(&client, &none).await.unwrap_err(),
+        take_back(&client, &back).await.unwrap_err(),
+        dismiss_problem(&client).await.unwrap_err(),
+        restart_server(&client).await.unwrap_err(),
+        read_versions(&client, "https://example.org/a", "")
+            .await
+            .unwrap_err(),
+    ];
+    for (number, problem) in problems.iter().enumerate() {
+        assert_eq!(
+            problem.kind,
+            AdminProblemKind::Refused,
+            "{number}: {problem}"
+        );
+    }
+}
+
+/// It answers two questions about its sources at a time.
+#[tokio::test(start_paused = true)]
+async fn a_question_that_a_busy_host_puts_off_is_asked_again() {
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    // Busy twice, then not, and then for good.
+    let host = move || {
+        let mut asked = count.lock().unwrap();
+        *asked += 1;
+        let is_free = *asked == 3;
+        async move {
+            match is_free {
+                true => (axum::http::StatusCode::OK, [("retry-after", "10")], "[]"),
+                false => (
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    [("retry-after", "10")],
+                    r#"{"error": "The host is busy."}"#,
+                ),
+            }
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = client(&format!("http://{}", listener.local_addr().unwrap()));
+    let router = axum::Router::new().fallback(host);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    // As above.
+    tokio::spawn(async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
+
+    let source = "https://example.org/a";
+    assert_eq!(read_versions(&client, source, "").await.unwrap(), []);
+    let problem = read_versions(&client, source, "").await.unwrap_err();
+    assert_eq!(problem.message, "The host is busy.");
+    assert_eq!(*asked.lock().unwrap(), 7);
 }
 
 #[tokio::test]

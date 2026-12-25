@@ -27,7 +27,7 @@ use lerevar_core::reporter::{CollectingEventSink, EventSink, NullEventSink};
 fn client(address: &str, token: &str) -> AdminClient {
     AdminClient::new(address, 0, token.to_string())
         .unwrap()
-        .with_time_limit()
+        .with_time_limits()
 }
 
 fn turn(package: &str, enabled: bool) -> LoadOrderEdit {

@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use std::io::Write;
 
 use lerevar_core::admin::{
-    AdminScriptSettings, AdminScriptSettingsKind, AdminScriptSourceState, AdminScriptSources,
-    AdminScriptVersion, AdminServerScript, AdminServerScripts,
+    AdminFoundScript, AdminFoundScripts, AdminScriptQuestion, AdminScriptSettings,
+    AdminScriptSettingsKind, AdminScriptSourceState, AdminScriptSources, AdminScriptVersion,
+    AdminServerScript, AdminServerScripts,
 };
 use lerevar_core::admin_client::host_words;
 use lerevar_core::server_scripts::recipe::is_script_name;
@@ -205,14 +206,126 @@ fn one(script: &AdminServerScript, out: Out) -> Result<(), String> {
     match script.newer {
         _ if !script.source_approved => say!(
             out,
-            "    The owner no longer allows its source. It can stay or be taken out, and not be \
-             changed."
+            "    The owner no longer allows its source. It can stay with this version, also with \
+             other settings. Once it is taken out, it cannot be added again."
         ),
         0 => {}
         1 => say!(out, "    There is a newer version."),
         newer => say!(out, "    There are {newer} newer versions."),
     }
     Ok(())
+}
+
+/// The scripts that a host finds in a source, beside those that Lerevar knows.
+pub fn found(found: &AdminFoundScripts, source: &str, out: Out) -> Result<(), String> {
+    let source = host_words(source);
+    if found.scripts.is_empty() {
+        say!(
+            out,
+            "The host finds no scripts in {source} that Lerevar does not know."
+        );
+    } else {
+        say!(
+            out,
+            "Nobody at Lerevar has tried these scripts. The host has only read them. It tries what \
+             you add before it counts.\n"
+        );
+    }
+    for script in &found.scripts {
+        say!(
+            out,
+            "{}  {}",
+            host_words(&script.name),
+            host_words(&script.file)
+        );
+        if let Some(recipe) = &script.recipe {
+            if !recipe.about.is_empty() {
+                say!(out, "    {}", host_words(&recipe.about));
+            }
+            if !recipe.needs.is_empty() {
+                let needs = names(recipe.needs.iter().map(String::as_str));
+                say!(out, "    needs {needs}");
+            }
+        } else {
+            say!(
+                out,
+                "    {}",
+                question(script, &source).replace('\n', "\n    ")
+            );
+        }
+        if script.only_for_others {
+            say!(
+                out,
+                "    Does nothing by itself. It comes along with a script that needs it."
+            );
+        }
+        for note in &script.notes {
+            say!(out, "    {}", host_words(note));
+        }
+    }
+    if !found.left_out.is_empty() {
+        say!(
+            out,
+            "\nFiles that the host does not take for scripts. If one of them is one all the same, \
+             name it with --file:"
+        );
+    }
+    for file in &found.left_out {
+        say!(
+            out,
+            "    {}  {}",
+            host_words(&file.file),
+            host_words(&file.why)
+        );
+    }
+    if found.cut {
+        say!(
+            out,
+            "\nThere is more than the host reads, so some may be missing here."
+        );
+    }
+    if !found.scripts.is_empty() {
+        say!(out, "\nTo add one: scripts add <name> --source {source}");
+    }
+    Ok(())
+}
+
+/// What the host cannot find out about a script, and how to tell it.
+pub fn question(script: &AdminFoundScript, source: &str) -> String {
+    let (name, source) = (host_words(&script.name), host_words(source));
+    // This is copied into a shell, and a hijacked host sends any name.
+    let add = |rest: &str| match is_script_name(&name) {
+        true => format!("\nscripts add {name} --source {source} {rest}"),
+        false => String::new(),
+    };
+    match &script.question {
+        Some(AdminScriptQuestion::WhichLine) => format!(
+            "The host cannot find out how {name} is loaded. Its description may have a line with \
+             `require`:{}",
+            add("--line 'kanaBank = require(\"custom.kanaBank\")'")
+        ),
+        Some(AdminScriptQuestion::WhatItNeeds { maybe, lacks }) => {
+            let maybe = names(maybe.iter().map(String::as_str));
+            let lacks = names(lacks.iter().map(String::as_str));
+            let maybe = match maybe.is_empty() {
+                true => String::new(),
+                false => format!(" It may need {maybe}."),
+            };
+            let lacks = match lacks.is_empty() {
+                true => String::new(),
+                false => format!(" It uses {lacks}, and the host does not know what that is."),
+            };
+            format!(
+                "The host cannot find out which other scripts {name} needs.{maybe}{lacks} Say it \
+                 with commas between the names, or \"\" for none:{}",
+                add("--needs \"\"")
+            )
+        }
+        Some(AdminScriptQuestion::CannotBeLoaded { why }) => {
+            format!("{name} cannot be added. {}", host_words(why))
+        }
+        None => format!("The host does not say how {name} is loaded."),
+    }
 }
 
 fn restart_is_due(address: &str, out: Out) -> Result<(), String> {
