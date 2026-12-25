@@ -5,6 +5,7 @@
 //! by strangers. They run only in the fence round the game server
 //! ([`crate::process_manager::Fence`]), and nothing here runs one outside it.
 
+pub mod problem;
 pub mod recipe;
 pub mod worlds;
 
