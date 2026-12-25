@@ -745,10 +745,7 @@ function WorldCopies({ now }: { now: AdminServerScripts }) {
     <>
       {problem ? (
         <Notice>
-          <p className="break-words">
-            There is no copy of the world from before the last change of
-            scripts. {problem}
-          </p>
+          <p className="break-words">{problem}</p>
         </Notice>
       ) : null}
       {copies.length > 0 ? (
