@@ -117,12 +117,16 @@ impl GameOutput {
 
     /// `text` on one line, cut to a length, and without a password.
     fn for_co_admins(&self, text: &str) -> String {
-        let mut text: String = text
-            .chars()
-            .map(|c| if c.is_whitespace() { ' ' } else { c })
-            .filter(|c| !c.is_control())
-            .collect();
+        let on_one_line = |text: &str| -> String {
+            text.chars()
+                .map(|c| if c.is_whitespace() { ' ' } else { c })
+                .filter(|c| !c.is_control())
+                .collect()
+        };
+        let mut text = on_one_line(text);
         for password in &self.passwords {
+            // Its blanks are changed like those in the text, or it would not be found there.
+            let password = &on_one_line(password);
             text = text.replace(password, "(not shown)");
             // Of one at the end of a line that was cut there is only a part.
             let mut begins = password.char_indices().rev().map(|(at, _)| at);
@@ -431,6 +435,8 @@ stack traceback:
         let error = |text: &str, password| stopped("", &thrown(text), password).unwrap().1;
         assert_eq!(error("a b, a b", "a b"), "(not shown), (not shown)");
         assert_eq!(error("\u{1b}[31mred\tone", ""), "[31mred one");
+        // With blanks that a line does not keep as they are.
+        assert_eq!(error("a\u{a0}b", "a\u{a0}b"), "(not shown)");
         // The name of the script is one, too.
         assert_eq!(error("event.lua", "event"), "(not shown).lua");
         let long = error(&"é".repeat(9_000), "");
