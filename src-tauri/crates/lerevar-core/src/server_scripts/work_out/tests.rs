@@ -522,7 +522,8 @@ fn an_answer_is_no_way_to_write_lua() {
     let expected = ("start.lua", "start.lua", "custom.start", Some("start"));
     assert_eq!(loaded(recipe(&found, "start")), expected);
     assert!(ask(answers("other.lua", None, None)).is_err());
-    assert!(ask(answers("start.lua", None, Some(&["../a"]))).is_err());
+    let refused = ask(answers("start.lua", None, Some(&["../a"]))).unwrap_err();
+    assert!(refused.contains("not the name of a script"), "{refused}");
 }
 
 #[test]
