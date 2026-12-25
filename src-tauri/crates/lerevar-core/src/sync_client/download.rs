@@ -525,7 +525,7 @@ async fn download_with_pauses(
         }
     }
 
-    let _ = run.state.flush();
+    let _ = run.state.settle();
 
     if let Some(err) = first_error {
         return Err(err);

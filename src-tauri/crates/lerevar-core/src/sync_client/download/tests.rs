@@ -572,3 +572,73 @@ async fn a_file_that_takes_the_place_of_a_part_does_not_count_for_the_other() {
     );
     assert!(outcome.is_err());
 }
+
+/// The power goes during a sync: a file it had downloaded and noted has its size and its
+/// time, and zeros in it. The one of an earlier sync is not hashed again, which shows in
+/// that nobody notices what is done to it here.
+#[tokio::test]
+async fn what_a_sync_downloaded_that_was_cut_off_is_hashed_again() {
+    let (first, second) = (mod_file(1, 5000), mod_file(2, 5000));
+    let mut manifest = lists(&first);
+    let mut entry = lists(&second).packages[0].files[0].clone();
+    entry.path = "Textures/sea.dds".to_string();
+    manifest.packages[0].files.push(entry.clone());
+    let player = Player::new();
+    let place = |name: &str| player.folder.join("Sky/Textures").join(name);
+    let lose_the_end = |name: &str| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(place(name))
+            .unwrap();
+        let time = file.metadata().unwrap().modified().unwrap();
+        file.write_all(&[0; 5000]).unwrap();
+        file.set_modified(time).unwrap();
+    };
+
+    let sent = first.clone();
+    let host = Host::new(move |_, from| asked_for(&sent, from, ALL));
+    assert_eq!(transferred(player.sync(&host, &first, &[]).await), 5000);
+    let cut_off = SharedSyncState::load(&player.folder, &manifest).unwrap();
+    fs::write(place("sea.dds"), &second).unwrap();
+    let look = FileLook::at(&place("sea.dds")).unwrap();
+    cut_off.mark_downloaded("pkg", &entry, look).unwrap();
+    cut_off.flush().unwrap();
+    drop(cut_off);
+    lose_the_end("sky.dds");
+    lose_the_end("sea.dds");
+
+    // The player is told how much is there, and that a sync has something to do.
+    let status = instance_sync_status(&player.folder, &manifest).unwrap();
+    assert_eq!((status.files_verified, status.is_complete), (2, false));
+    assert!(status.can_resume);
+    let counted = load_sync_state(&player.folder, &manifest)
+        .unwrap()
+        .completed;
+    assert!(is_verified_in(
+        &counted,
+        "pkg",
+        &manifest.packages[0].files[0]
+    ));
+    assert!(!is_verified_in(&counted, "pkg", &entry));
+
+    let sent = second.clone();
+    let host = Host::new(move |_, from| asked_for(&sent, from, ALL));
+    let run = download_with_pauses(
+        player.sink.clone(),
+        "test",
+        "127.0.0.1",
+        host.port,
+        None,
+        &player.folder,
+        &manifest,
+        false,
+        Arc::new(AtomicBool::new(false)),
+        &[],
+    );
+    let limit = Duration::from_secs(60);
+    let outcome = tokio::time::timeout(limit, run).await.expect("it ends");
+    assert_eq!(transferred(outcome), 5000);
+    assert_eq!(fs::read(place("sea.dds")).unwrap(), second);
+    let status = instance_sync_status(&player.folder, &manifest).unwrap();
+    assert!(status.is_complete);
+}
