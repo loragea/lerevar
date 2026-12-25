@@ -269,6 +269,11 @@ function JoinMorrowindStep({
                 ? "Lerevar could not find Morrowind on its own. Point it at your Morrowind.esm file."
                 : "Point Lerevar at the Morrowind.esm file you want to use."}
             </p>
+            <p className="font-serif text-sm text-foreground/60">
+              It lies in the game&apos;s Data Files folder. In Steam,
+              right-click the game, then Manage and Browse local files, to see
+              where that is.
+            </p>
             <div className="space-y-2">
               <Label
                 htmlFor="join-morrowind-path"
