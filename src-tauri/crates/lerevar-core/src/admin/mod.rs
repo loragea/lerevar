@@ -70,4 +70,4 @@ pub use store::{
     ADMIN_TOKEN_BYTES,
 };
 pub(crate) use store::{read_admins, write_private};
-pub use upload::stage_uploaded_archive;
+pub use upload::{stage_uploaded_archive, NotStaged, UploadLimits};

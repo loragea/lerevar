@@ -162,6 +162,62 @@ async fn an_upload_on_its_way_keeps_nobody_else_from_changing_things() {
     assert!(unfinished_uploads(&host).is_empty());
 }
 
+/// What each announces counts from its first byte on.
+#[cfg(unix)]
+#[tokio::test]
+async fn uploads_at_the_same_time_share_one_limit() {
+    use lerevar_core::admin::UploadLimits;
+
+    let limits = UploadLimits {
+        not_applied: 10 << 20,
+        ..UploadLimits::default()
+    };
+    let host = CoAdminHost::start_with(&[], limits).await;
+    let mut first = open_request(&host, "PUT /admin/packages/First", 6 << 20).await;
+    first.write_all(b"PK").await.unwrap();
+    wait_until("the first upload has begun", || {
+        let files = unfinished_uploads(&host);
+        let mut sizes = files.iter().filter_map(|file| std::fs::metadata(file).ok());
+        sizes.any(|file| file.len() == 6 << 20)
+    })
+    .await;
+
+    let mut second = open_request(&host, "PUT /admin/packages/Second", 6 << 20).await;
+    let mut answer = [0; 12];
+    let read = tokio::io::AsyncReadExt::read_exact(&mut second, &mut answer);
+    let read = tokio::time::timeout(Duration::from_secs(60), read).await;
+    read.expect("it is let in").unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 413");
+    assert_eq!(unfinished_uploads(&host).len(), 1);
+}
+
+/// It has the size that was announced, and nobody could take it back.
+#[tokio::test]
+async fn what_a_stopped_host_left_of_an_upload_does_not_count() {
+    use lerevar_core::admin::UploadLimits;
+
+    let limits = UploadLimits {
+        not_applied: 10 << 20,
+        stays_free: 0,
+    };
+    let host = CoAdminHost::start_with(&[], limits).await;
+    let uploads = host.data_dir.join(".lerevar/uploads");
+    std::fs::create_dir_all(&uploads).unwrap();
+    let left = std::fs::File::create(uploads.join("left.part")).unwrap();
+    left.set_len(10 << 20).unwrap();
+    drop(left);
+
+    let answer = reqwest::Client::new()
+        .put(format!("{}/admin/packages/New", host.address))
+        .bearer_auth(&host.token)
+        .body(zip(&["New/new.esp"]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), 200, "{}", answer.text().await.unwrap());
+    assert!(unfinished_uploads(&host).is_empty());
+}
+
 #[tokio::test]
 async fn an_upload_that_is_broken_off_leaves_nothing_on_the_host() {
     let host = CoAdminHost::start(&[]).await;

@@ -615,8 +615,9 @@ A normal run does this, in order:
 4. Launch the TES3MP dedicated server in [its fence](#the-fence-round-the-game-server),
    piping its output into the log.
 5. Wait, and [start the game server again](#when-the-game-server-goes-down) if it
-   goes down. On SIGTERM/SIGINT: [end the game server](#how-a-game-server-ends),
-   deactivate hosting, exit 0.
+   goes down. On SIGTERM, Ctrl+C, or SIGHUP when its terminal is closed:
+   [end the game server](#how-a-game-server-ends), deactivate hosting, exit 0. Started
+   with `nohup`, it goes on when the terminal is closed.
 
 Rebuilding costs a checksum pass over the whole data directory at every start
 (seconds for a small list, longer for a big one). `--no-manifest-rebuild` skips
@@ -658,6 +659,10 @@ co-admin applies.
 A start does not look for changed mods. The game server requires the plugins of the
 manifest that players are served, until a restart of the daemon or an apply builds a new
 one.
+
+TES3MP also begins a log file of its own at every start,
+`<instance>/profile/config/openmw/tes3mp-server-<time>.log`. The daemon keeps the ten newest
+of each server. What they say is in the daemon's log too, for as long as that goes back.
 
 A game server that you stop by hand comes back too. Stop the daemon instead, or run it
 with `--sync-only`.
@@ -981,12 +986,28 @@ its contents become the package; anything else is taken as-is, and only one
 level is ever removed. A name that already exists in `data/` means *replace at
 apply*, which `status` reports. A name is one plain path segment: no `/`, no
 `..`, no `.`-leading or reserved names (`data`, `tes3mp`, `.lerevar`), at most
-128 characters. An archive with a symbolic link in it is refused. The body limit
-on this route only is **4 GiB**; if you front the daemon with a reverse proxy,
-raise its limit for `PUT /admin/packages/*` too, and for `PUT
-/<name>/admin/packages/*` with [more servers](#more-than-one-server). Others can
+128 characters. An archive with a symbolic link in it is refused. If you front the
+daemon with a reverse proxy, raise its body limit for `PUT /admin/packages/*`, and for
+`PUT /<name>/admin/packages/*` with [more servers](#more-than-one-server). Others can
 go on changing and applying things while an upload is on its way. One that is
-broken off before all of it has arrived leaves nothing behind.
+broken off before all of it has arrived leaves nothing behind, and so does one that is
+refused. One of which nothing arrives for ten minutes is broken off.
+
+**How much of the disk uploads can take.** An archive can have 4 GiB and 200,000 files. All
+that is uploaded to one server and not applied yet can take 20 GiB together: what is staged,
+as it is unpacked, and the archives that are on their way. More than that is a `413`. To
+change it, say how many GiB in [the config](#4-the-lerevar-config-file) and restart the
+daemon:
+
+```json
+"uploadLimitGib": 40
+```
+
+2 GiB of the disk stay free besides, so that the world can still be saved. An upload that
+would take of those is a `507`, before its first byte where that can be known: the archive
+and what is in it are both there while it is unpacked. The answer says how much is free and
+how much it takes. An apply moves what is staged and needs next to no room. It is refused,
+with nothing changed, if less than 256 MiB are free and it deletes nothing that makes room.
 
 **Set the load order.** The body is exactly the `load-order.json` document the
 desktop app writes, so the rules are that file's rules; on top of them an entry

@@ -524,13 +524,12 @@ async fn announce_upload(port: u16, token: &str, length: u64) -> String {
     );
     stream.write_all(request.as_bytes()).await.unwrap();
 
-    let mut answer = String::new();
-    let _ = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        stream.read_to_string(&mut answer),
-    )
-    .await;
-    answer
+    // The host does not close the connection at once, so that the sender gets to read this.
+    let mut answer = vec![0; 1000];
+    let read = stream.read(&mut answer);
+    let read = tokio::time::timeout(std::time::Duration::from_secs(60), read).await;
+    answer.truncate(read.expect("no answer").unwrap());
+    String::from_utf8(answer).unwrap()
 }
 
 async fn get_status(client: &reqwest::Client, base: &str, token: &str) -> serde_json::Value {

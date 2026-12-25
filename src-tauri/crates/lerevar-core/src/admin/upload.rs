@@ -13,10 +13,15 @@
 //! is dropped; in every other case the archive root is the package as-is.
 //! Only a single level is ever stripped, so a deliberately nested layout
 //! (`Optional/` next to `Core/`) survives untouched.
+//!
+//! **What co-admins send is held to [`UploadLimits`],** since a token can be stolen and a
+//! small archive can unpack to more than any disk has. What is unpacked is counted while
+//! it is written.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::disk_room::{size_text, Allowance, NoRoom, RoomOnDisk, ROOM_TO_LEAVE};
 use crate::instance_data::{
     find_official_game_files, official_game_file_message, scan_package_dir, ProgressEmitter,
 };
@@ -24,8 +29,107 @@ use crate::reporter::NullEventSink;
 use crate::runtime::acquire::{detect_archive_format, extract_tar_gz, extract_zip, ArchiveFormat};
 
 use super::staging::{
-    now_rfc3339, staged_archive_path, staged_package_dir, tree_size_bytes, StagedPackage,
+    load_pending, now_rfc3339, staged_archive_path, staged_package_dir, tree_size_bytes,
+    uploads_dir, StagedPackage,
 };
+
+/// More than ten times what the largest mods have.
+const MOST_FILES: u64 = 200_000;
+
+/// How much of a host's disk co-admins can fill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UploadLimits {
+    /// What one server holds at most in uploads that are not applied yet, together with
+    /// those that are on their way.
+    pub not_applied: u64,
+    /// What stays free on the disk.
+    pub stays_free: u64,
+}
+
+impl Default for UploadLimits {
+    fn default() -> Self {
+        Self {
+            not_applied: 20 << 30,
+            stays_free: ROOM_TO_LEAVE,
+        }
+    }
+}
+
+impl UploadLimits {
+    /// What the owner's config says (`uploadLimitGib`).
+    pub fn with_not_applied_gib(gib: Option<u32>) -> Self {
+        let default = Self::default();
+        Self {
+            not_applied: gib.map_or(default.not_applied, |gib| u64::from(gib) << 30),
+            ..default
+        }
+    }
+
+    pub(crate) fn room_on_disk(&self, folder: &Path) -> RoomOnDisk {
+        RoomOnDisk::of(folder, self.stays_free)
+    }
+
+    /// Refuses an upload of which `bytes` are known, beside others that take up `others`
+    /// ([`not_applied_bytes`]).
+    pub(crate) fn refuse_over(&self, others: u64, bytes: u64) -> Result<(), NoRoom> {
+        match others.saturating_add(bytes) > self.not_applied {
+            true => Err(NoRoom {
+                why: self.over(others),
+                disk_is_full: false,
+            }),
+            false => Ok(()),
+        }
+    }
+
+    fn over(&self, others: u64) -> String {
+        format!(
+            "This upload takes more room than co-admins have on this host. It keeps at most {} \
+             of what is uploaded and not applied yet, unpacked, and {} of that are taken. Apply \
+             or take back what is staged, or ask the host's owner for more.",
+            size_text(self.not_applied),
+            match others {
+                0 => "0 MiB".to_string(),
+                _ => size_text(others),
+            }
+        )
+    }
+
+    fn allowance_in(&self, folder: &Path, others: u64) -> Allowance {
+        Allowance::new(
+            self.room_on_disk(folder),
+            self.not_applied.saturating_sub(others),
+            MOST_FILES,
+            self.over(others),
+        )
+    }
+}
+
+/// What uploads take up that are staged or on their way, but for the one that arrives as
+/// `except`.
+pub(crate) fn not_applied_bytes(data_dir: &Path, except: Option<&Path>) -> Result<u64, String> {
+    let staged = load_pending(data_dir)?.staged;
+    let staged = staged.iter().map(|package| package.extracted_bytes);
+    let on_their_way = std::fs::read_dir(uploads_dir(data_dir));
+    let on_their_way = on_their_way.into_iter().flatten().flatten();
+    let on_their_way = on_their_way
+        .filter(|file| Some(&*file.path()) != except)
+        .filter_map(|file| Some(file.metadata().ok()?.len()));
+    Ok(staged.chain(on_their_way).fold(0, u64::saturating_add))
+}
+
+/// Why an upload was not staged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotStaged {
+    NoRoom(NoRoom),
+    /// There is something wrong with the archive.
+    Refused(String),
+}
+
+impl From<String> for NotStaged {
+    fn from(reason: String) -> Self {
+        Self::Refused(reason)
+    }
+}
 
 /// Extracts `staging/<name>.part` into `staging/<name>/` and describes what
 /// landed.
@@ -45,14 +149,15 @@ pub fn stage_uploaded_archive(
     archive_bytes: u64,
     replaces_existing: bool,
     staged_by: &str,
-) -> Result<StagedPackage, String> {
+    limits: &UploadLimits,
+) -> Result<StagedPackage, NotStaged> {
     let archive = staged_archive_path(data_dir, name);
     let destination = staged_package_dir(data_dir, name);
     let scratch = extraction_scratch(data_dir, name);
 
-    let outcome = extract(&archive, &scratch).and_then(|root| {
+    let outcome = extract(&archive, &scratch, data_dir, limits).and_then(|root| {
         refuse_official_game_files(&root)?;
-        replace_staged(&root, &destination)
+        Ok(replace_staged(&root, &destination)?)
     });
     let _ = std::fs::remove_file(&archive);
     let _ = std::fs::remove_dir_all(&scratch);
@@ -97,9 +202,14 @@ fn extraction_scratch(data_dir: &Path, name: &str) -> PathBuf {
 }
 
 /// Unpacks `archive` into `scratch`, and returns the package in it.
-fn extract(archive: &Path, scratch: &Path) -> Result<PathBuf, String> {
+fn extract(
+    archive: &Path,
+    scratch: &Path,
+    data_dir: &Path,
+    limits: &UploadLimits,
+) -> Result<PathBuf, NotStaged> {
     if !archive.is_file() {
-        return Err(format!("No uploaded archive at {}", archive.display()));
+        return Err(format!("No uploaded archive at {}", archive.display()).into());
     }
 
     let format = detect_archive_format(archive).map_err(|_| {
@@ -112,7 +222,10 @@ fn extract(archive: &Path, scratch: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(scratch)
         .map_err(|error| format!("Failed to create {}: {error}", scratch.display()))?;
 
-    match format {
+    // The archive itself goes once it is unpacked.
+    let others = not_applied_bytes(data_dir, None)?;
+    let allowance = limits.allowance_in(scratch, others);
+    let unpacked = match format {
         // `extract_zip` reports progress to a sink; a staged upload has no UI
         // listening, so it goes to the null sink rather than growing a second
         // extractor that differs in its permission handling.
@@ -124,12 +237,22 @@ fn extract(archive: &Path, scratch: &Path) -> Result<PathBuf, String> {
                 "admin-staging".to_string(),
                 "admin-upload".to_string(),
             ),
+            &allowance,
         ),
-        ArchiveFormat::TarGz => extract_tar_gz(archive, scratch),
-    }?;
+        ArchiveFormat::TarGz => extract_tar_gz(archive, scratch, &allowance),
+    };
+    unpacked.map_err(|error| match allowance.refused() {
+        Some(refused) => NotStaged::NoRoom(refused),
+        None => error.into(),
+    })?;
 
     refuse_links(scratch)?;
-    package_root(scratch)
+    // One file can be there under many names, and players get each of them.
+    let unpacked = tree_size_bytes(scratch);
+    limits
+        .refuse_over(others, unpacked)
+        .map_err(NotStaged::NoRoom)?;
+    Ok(package_root(scratch)?)
 }
 
 /// Refuses an archive with a link in it. Players would be served whatever it leads
@@ -271,7 +394,18 @@ mod tests {
     }
 
     fn stage(data_dir: &Path, name: &str) -> Result<StagedPackage, String> {
-        stage_uploaded_archive(data_dir, name, 1234, false, "ada")
+        stage_within(data_dir, name, &UploadLimits::default()).map_err(|error| match error {
+            NotStaged::Refused(reason) => reason,
+            NotStaged::NoRoom(refused) => panic!("{}", refused.why),
+        })
+    }
+
+    fn stage_within(
+        data_dir: &Path,
+        name: &str,
+        limits: &UploadLimits,
+    ) -> Result<StagedPackage, NotStaged> {
+        stage_uploaded_archive(data_dir, name, 1234, false, "ada", limits)
     }
 
     #[test]
@@ -484,6 +618,132 @@ mod tests {
         let error = stage(&scratch.0, "Nothing").unwrap_err();
         assert!(error.contains(".zip"), "{error}");
         assert!(!staged_package_dir(&scratch.0, "Nothing").exists());
+    }
+
+    fn within(mib: u64) -> UploadLimits {
+        UploadLimits {
+            not_applied: mib << 20,
+            stays_free: 0,
+        }
+    }
+
+    /// A small archive of this many MiB of nothing.
+    fn write_bomb(path: &Path, tar: bool, mib: usize) {
+        let nothing = vec![0; mib << 20];
+        let files: [(&str, &[u8]); 2] = [("Bomb/a.esp", b"TES3"), ("Bomb/b.bsa", &nothing)];
+        match tar {
+            true => write_tar_gz(path, &files),
+            false => write_zip(path, &files),
+        }
+    }
+
+    fn refused(outcome: Result<StagedPackage, NotStaged>) -> NoRoom {
+        match outcome {
+            Err(NotStaged::NoRoom(refused)) => refused,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn is_empty(folder: &Path) -> bool {
+        std::fs::read_dir(folder).unwrap().next().is_none()
+    }
+
+    #[test]
+    fn an_archive_that_unpacks_to_too_much_is_refused_and_leaves_nothing() {
+        for tar in [false, true] {
+            let scratch = scratch("bomb");
+            let archive = staged_archive_path(&scratch.0, "Bomb");
+            write_bomb(&archive, tar, 30);
+            assert!(std::fs::metadata(&archive).unwrap().len() < 1 << 20);
+            let why = refused(stage_within(&scratch.0, "Bomb", &within(20))).why;
+            assert!(why.contains("at most 20 MiB"), "{why}");
+            assert!(is_empty(&staging_dir(&scratch.0)));
+
+            write_bomb(&archive, tar, 30);
+            stage_within(&scratch.0, "Bomb", &within(40)).unwrap();
+        }
+    }
+
+    /// A zip says how large its files are, and nothing makes it tell the truth.
+    #[test]
+    fn a_zip_that_says_it_is_small_is_stopped_all_the_same() {
+        let scratch = scratch("lying-zip");
+        let archive = staged_archive_path(&scratch.0, "Bomb");
+        write_bomb(&archive, false, 30);
+        let mut bytes = std::fs::read(&archive).unwrap();
+        let (says, lie) = ((30u32 << 20).to_le_bytes(), 1000u32.to_le_bytes());
+        let mut changed = 0;
+        for at in 0..bytes.len() - 4 {
+            if bytes[at..at + 4] == says {
+                bytes[at..at + 4].copy_from_slice(&lie);
+                changed += 1;
+            }
+        }
+        assert!(changed > 0);
+        std::fs::write(&archive, bytes).unwrap();
+        stage_within(&scratch.0, "Bomb", &within(20)).unwrap_err();
+        assert!(is_empty(&staging_dir(&scratch.0)));
+    }
+
+    #[test]
+    fn what_is_staged_already_counts() {
+        let scratch = scratch("staged-counts");
+        let mut pending = crate::admin::PendingChanges::default();
+        for name in ["First", "Second"] {
+            write_bomb(&staged_archive_path(&scratch.0, name), true, 12);
+            let staged = stage_within(&scratch.0, name, &within(20));
+            if name == "First" {
+                pending.upsert_staged(staged.unwrap());
+                crate::admin::save_pending(&scratch.0, &pending).unwrap();
+            } else {
+                let why = refused(staged).why;
+                assert!(why.contains("and 13 MiB of that are taken"), "{why}");
+            }
+        }
+        assert!(!staged_package_dir(&scratch.0, "Second").exists());
+    }
+
+    #[test]
+    fn unpacking_leaves_room_on_the_disk() {
+        for tar in [false, true] {
+            let scratch = scratch("full-disk");
+            write_bomb(&staged_archive_path(&scratch.0, "Mod"), tar, 1);
+            let limits = UploadLimits {
+                stays_free: u64::MAX / 2,
+                ..UploadLimits::default()
+            };
+            let refused = refused(stage_within(&scratch.0, "Mod", &limits));
+            assert!(refused.disk_is_full);
+            assert!(is_empty(&staging_dir(&scratch.0)));
+        }
+    }
+
+    /// Each name is a file that players download, and that an apply reads.
+    #[test]
+    fn a_file_under_many_names_counts_for_each() {
+        let scratch = scratch("hard-links");
+        let archive = staged_archive_path(&scratch.0, "Mod");
+        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&archive).unwrap();
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(5 << 20);
+        header.set_mode(0o644);
+        let contents = vec![0; 5 << 20];
+        builder
+            .append_data(&mut header, "Mod/0.bsa", &contents[..])
+            .unwrap();
+        for index in 1..5 {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Link);
+            header.set_size(0);
+            let name = format!("Mod/{index}.bsa");
+            builder.append_link(&mut header, name, "Mod/0.bsa").unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap();
+        refused(stage_within(&scratch.0, "Mod", &within(20)));
+        assert!(is_empty(&staging_dir(&scratch.0)));
     }
 
     #[test]

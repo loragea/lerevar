@@ -30,6 +30,11 @@ rustls-pemfile = "2"
 # lands on restart, so an expiry a fortnight out is worth saying out loud.
 x509-parser = "0.18"
 
+# Whether SIGHUP is ignored, which tokio does not say. In the lock file already, under
+# lerevar-core.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 # Generates the self-signed certificate the TLS tests serve; nothing in the
 # workspace could produce one.

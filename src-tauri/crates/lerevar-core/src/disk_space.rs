@@ -2,9 +2,8 @@
 
 use std::path::Path;
 
-/// How much this user may still write on the disk of `folder`, which must exist.
 #[cfg(unix)]
-pub fn free_bytes(folder: &Path) -> std::io::Result<u64> {
+fn about_disk(folder: &Path) -> std::io::Result<libc::statvfs> {
     use std::os::unix::ffi::OsStrExt as _;
     let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
     // SAFETY: all zeroes is a valid `statvfs`, which is plain numbers.
@@ -14,6 +13,13 @@ pub fn free_bytes(folder: &Path) -> std::io::Result<u64> {
     if unsafe { libc::statvfs(path.as_ptr(), &mut about) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
+    Ok(about)
+}
+
+/// How much this user may still write on the disk of `folder`, which must exist.
+#[cfg(unix)]
+pub fn free_bytes(folder: &Path) -> std::io::Result<u64> {
+    let about = about_disk(folder)?;
     // Some network and user file systems do not say how large they are, and that is no
     // full disk.
     if about.f_blocks == 0 {
@@ -44,6 +50,19 @@ pub fn free_bytes(folder: &Path) -> std::io::Result<u64> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(free)
+}
+
+/// How many more files the disk of `folder` can hold, where there is a limit to that.
+#[cfg(unix)]
+pub(crate) fn free_files(folder: &Path) -> Option<u64> {
+    let about = about_disk(folder).ok()?;
+    #[allow(clippy::unnecessary_cast)] // Not 64 bits wide everywhere.
+    (about.f_files > 0).then_some(about.f_favail as u64)
+}
+
+#[cfg(windows)]
+pub(crate) fn free_files(_: &Path) -> Option<u64> {
+    None
 }
 
 /// Which disk a folder is on. Folders with the same one share its room.

@@ -17,7 +17,7 @@ use clap::Parser;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
-use lerevar_core::admin::admins_file_path;
+use lerevar_core::admin::{admins_file_path, UploadLimits};
 use lerevar_core::hosted_servers::parse_game_ports;
 use lerevar_core::instance_data::resolve_package_data_dir;
 use lerevar_core::instance_setup::{clear_beside_server_cfg, instance_tes3mp_dir};
@@ -169,6 +169,9 @@ async fn run(cli: Cli) -> Result<i32, String> {
         .with_sink(sink.clone())
         .with_process_manager(process_manager.clone())
         .with_open_servers_allowed(resolved.config.allow_servers_without_password)
+        .with_upload_limits(UploadLimits::with_not_applied_gib(
+            resolved.config.upload_limit_gib,
+        ))
         .with_admins_file(admins_file_path(&data_dir))
         .shared();
 
