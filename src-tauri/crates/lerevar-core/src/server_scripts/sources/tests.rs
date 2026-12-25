@@ -432,6 +432,24 @@ fn a_git_that_was_killed_keeps_no_later_one_out() {
     assert!(!left.iter().any(|left| repository.join(left).exists()));
 }
 
+/// It would be read whole for each list of versions.
+#[test]
+fn a_mailmap_of_the_author_is_not_read() {
+    let Some(host) = host("mailmap") else { return };
+    let author = host.author();
+    let map = "Eve <eve@example.org> <ada@example.org>\n";
+    let commit = author.publish(&[(".mailmap", map)], "day 1");
+    let sources = host.sources();
+    sources.approve(ADDRESS, None, None).unwrap();
+    let repository = sources.copy(ADDRESS).repository();
+    std::fs::write(repository.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let git = Git::of_the_host().unwrap();
+    let shown = git
+        .ask(Call::reading(&repository, ["log", &commit]))
+        .unwrap();
+    assert!(shown.contains("Author: Ada"), "{shown}");
+}
+
 /// Small to fetch, and without an end when it is listed.
 #[test]
 fn folders_in_folders_without_an_end_are_not_followed() {

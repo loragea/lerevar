@@ -33,6 +33,8 @@ const SETTINGS: &[&str] = &[
     "transfer.fsckObjects=true",
     // One file for each fetch, however little it brings, so that one limit holds it.
     "fetch.unpackLimit=1",
+    // In a bare repository that is a file of the author's, however large.
+    "log.mailmap=false",
     "gc.auto=0",
     "maintenance.auto=false",
     "pack.threads=1",
