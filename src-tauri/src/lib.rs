@@ -7,6 +7,7 @@ mod file_actions;
 mod instance_data;
 mod instance_settings;
 mod mo2_plugin;
+mod only_start;
 mod port_conflict;
 mod reporter;
 mod sync_client;
@@ -316,6 +317,8 @@ const LONGEST_LOG: u128 = 5 * 1024 * 1024;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // The first of all, so that a second start touches nothing before it ends.
+        .plugin(only_start::plugin())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -533,17 +536,13 @@ pub fn run() {
             };
             match event {
                 RunEvent::WindowEvent {
-                    label,
                     event: WindowEvent::CloseRequested { api, .. },
                     ..
                 } if manager.has_openmw_session() => {
                     // The game writes its settings when it quits, and someone has to
                     // take the server's out of the player's after that.
                     api.prevent_close();
-                    if let Some(window) = app_handle.get_webview_window(&label) {
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
-                    }
+                    only_start::bring_to_front(app_handle);
                     let _ = app_handle.emit("close-held", ());
                 }
                 RunEvent::ExitRequested { .. } => manager.restore_openmw_session_if_any(),
