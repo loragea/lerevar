@@ -7,6 +7,7 @@
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::git::{Call, Trouble};
@@ -652,10 +653,22 @@ fn git_sees_one_repository_and_nothing_else_of_the_host() {
         let command = git.command(&call).unwrap();
         let has_none = command.get_args().any(|word| word == "--unshare-net");
         assert_eq!(has_none, !network);
-        // Nobody answers there.
-        call.time = Duration::from_secs(2);
-        assert!(git.run(call).is_err());
-        assert_eq!(listener.accept().is_ok(), network);
+        call.time = Duration::from_secs(60);
+        let (seen, is_over) = (AtomicBool::new(false), AtomicBool::new(false));
+        let answer = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(Ordering::SeqCst) {
+                    // It hangs up at once, and git gives up.
+                    seen.fetch_or(listener.accept().is_ok(), Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+            let answer = git.run(call);
+            is_over.store(true, Ordering::SeqCst);
+            answer
+        });
+        assert!(matches!(answer, Err(Trouble::Failed(_))), "{answer:?}");
+        assert_eq!(seen.into_inner(), network);
     }
 }
 
