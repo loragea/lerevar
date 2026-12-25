@@ -486,6 +486,7 @@ pub fn run() {
             connection::instance_edit::set_instance_download_page,
             connection::commands::update_instance_runtime,
             connection::commands::choose_instance_runtime,
+            connection::commands::check_instance_runtime,
             connection::instance_delete::delete_instance,
             port_conflict::check_port_conflicts,
             port_conflict::kill_port_process,
