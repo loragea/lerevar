@@ -13,7 +13,7 @@ use std::process::Command;
 use daemon::{co_admin, days_ago, edit_config, entry, free_udp_port, free_udp_ports, instance};
 use daemon::{new_server, server, signal, until, write_list, Daemon};
 use lerevar_core::admin_client::AdminClient;
-use lerevar_core::instance_data::{load_order_path, scan_and_merge_load_order};
+use lerevar_core::instance_data::{load_order_path, manifest_path, scan_and_merge_load_order};
 use lerevar_core::instance_settings::instance_settings_path;
 use serde_json::{json, Value};
 
@@ -566,7 +566,12 @@ async fn a_made_server_shares_no_file_with_the_one_it_is_made_from() {
     assert_eq!(having(&friday, "the world"), [""; 0]);
     let (_, manifest) = daemon.get("/friday/manifest", "friday").await;
     let manifest: Value = serde_json::from_str(&manifest).unwrap();
-    assert_eq!(manifest["baseGameData"], order["baseGameData"]);
+    // Players are not told where the host has the game, so this is in the file alone.
+    let game_of = |server: &std::path::Path| {
+        let manifest = std::fs::read(manifest_path(&server.join("data"))).unwrap();
+        serde_json::from_slice::<Value>(&manifest).unwrap()["baseGameData"].take()
+    };
+    assert_eq!(game_of(&friday), order["baseGameData"]);
     assert_eq!(manifest["requiredDataFiles"][0]["file"], "Morrowind.esm");
     assert_eq!(manifest["packages"].as_array().unwrap().len(), 2);
 
@@ -585,8 +590,8 @@ async fn a_made_server_shares_no_file_with_the_one_it_is_made_from() {
     let (_, manifest) = daemon.get("/bare/manifest", "bare").await;
     let manifest: Value = serde_json::from_str(&manifest).unwrap();
     assert_eq!(manifest["packages"], json!([]));
-    assert_eq!(manifest["baseGameData"], order["baseGameData"]);
     let bare = daemon.root.join("bare");
+    assert_eq!(game_of(&bare), order["baseGameData"]);
     assert!(bare.join("tes3mp/server/scripts/own.lua").is_file());
     assert!(!bare.join("data/ModB").exists());
     let cfg = std::fs::read_to_string(bare.join("tes3mp/tes3mp-server-default.cfg")).unwrap();
