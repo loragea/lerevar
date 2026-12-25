@@ -64,6 +64,23 @@ export function useInstanceSync(instanceId: string) {
     };
   }, [instanceId]);
 
+  // Before the first sync there is no event to wait for: whoever has just
+  // joined reads it here, ahead of the download.
+  useEffect(() => {
+    if (!instanceId) return;
+    let gone = false;
+    invoke<RuntimeMismatch | null>("runtime_mismatch_before_first_sync", {
+      instanceId,
+    })
+      .then((mismatch) => {
+        if (!gone && mismatch) setRuntimeMismatch(mismatch);
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [instanceId]);
+
   useEffect(() => {
     const unlisten = listen<GameFilesProblemEvent>(
       "game-files-problem",

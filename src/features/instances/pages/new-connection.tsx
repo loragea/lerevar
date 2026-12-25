@@ -28,6 +28,7 @@ import type {
   NewConnectionConfig,
   RemoteManifestSummary,
   ResolvedAddress,
+  RuntimeMismatch,
 } from "@/types";
 import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
 import { invoke } from "@tauri-apps/api/core";
@@ -200,6 +201,18 @@ export function NewConnectionPage() {
             operationId,
           }),
       });
+      const mismatch = await invoke<RuntimeMismatch | null>(
+        "runtime_mismatch_before_first_sync",
+        { instanceId },
+      ).catch(() => null);
+      if (mismatch) {
+        // The server's page says how, and what to do about it.
+        toast.warning(
+          "Connection created. Your TES3MP is not the one this server runs, so its mods are not downloaded yet.",
+        );
+        navigate(`/instances/${encodeURIComponent(instanceId)}`);
+        return;
+      }
       setSyncInstanceId(instanceId);
       toast.success("Connection created — starting initial sync");
       await sync.startSync(instanceId);

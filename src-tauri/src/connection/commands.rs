@@ -18,10 +18,10 @@ use crate::process_manager::{
 };
 use crate::reporter::{emit_event, EventSink, TauriEventSink};
 use crate::sync_client::{
-    check_game_files_for_host, game_host, other_joined_servers, player_game_folder, record_sync,
-    refresh_instance_host, resolve_reachable_address, run_instance_sync, sync_if_needed,
-    write_synced_client_connection, GameFilesProblem, ResolvedAddress, SyncCoordinator,
-    SyncOutcome,
+    check_game_files_for_host, game_host, mismatch_before_first_sync, other_joined_servers,
+    player_game_folder, record_sync, refresh_instance_host, resolve_reachable_address,
+    run_instance_sync, sync_if_needed, write_synced_client_connection, GameFilesProblem,
+    ResolvedAddress, SyncCoordinator, SyncOutcome,
 };
 use crate::sync_host::commands::password_to_host;
 use crate::sync_host::{set_hosting_sync_password, SharedSyncHost};
@@ -194,6 +194,17 @@ pub async fn add_synced_connection(
     emit_event(&*sink, "on_config_change", &config);
 
     Ok(instance_id)
+}
+
+/// How the host's TES3MP differs from the one a player has just joined with, for the page
+/// to say before the mods are downloaded. See `mismatch_before_first_sync`.
+#[tauri::command]
+pub async fn runtime_mismatch_before_first_sync(
+    state: State<'_, Mutex<AppState>>,
+    instance_id: String,
+) -> Result<Option<RuntimeMismatch>, String> {
+    let (instance, trusted, _) = resolve_instance_for_sync(&state, &instance_id)?;
+    Ok(mismatch_before_first_sync(&instance, &trusted).await)
 }
 
 #[tauri::command]

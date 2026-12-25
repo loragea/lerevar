@@ -452,6 +452,31 @@ pub async fn check_instance_runtime(
     instance: &InstanceConfig,
     trusted: &TrustedRuntimeRepos,
 ) -> Option<RuntimeMismatch> {
+    let mismatch = ask_for_mismatch(instance, trusted).await?;
+    log::warn!("{}", mismatch.message);
+    emit_event(sink, "runtime-mismatch", &mismatch);
+    Some(mismatch)
+}
+
+/// What a player who has just joined is told before the server's mods, which can be
+/// gigabytes, are downloaded: that its TES3MP would turn theirs away. It keeps nobody from
+/// downloading them. Where one of the builds is not known there is nothing to tell yet, and
+/// nor is there once the mods are here, since every sync and every launch looks at this too.
+pub async fn mismatch_before_first_sync(
+    instance: &InstanceConfig,
+    trusted: &TrustedRuntimeRepos,
+) -> Option<RuntimeMismatch> {
+    if instance.last_synced_at.is_some() {
+        return None;
+    }
+    let mismatch = ask_for_mismatch(instance, trusted).await?;
+    mismatch.enforced.then_some(mismatch)
+}
+
+async fn ask_for_mismatch(
+    instance: &InstanceConfig,
+    trusted: &TrustedRuntimeRepos,
+) -> Option<RuntimeMismatch> {
     let host = instance.remote_host.as_deref()?;
     let port = instance.remote_sync_port?;
     let summary = match fetch_manifest_summary(host, port, instance.sync_password.as_deref()).await
@@ -468,16 +493,13 @@ pub async fn check_instance_runtime(
         installed: client_build(&instance_tes3mp_dir(Path::new(&instance.path))),
         download_page: summary.tes3mp_download_page,
     };
-    let mismatch = runtime_mismatch(
+    runtime_mismatch(
         &instance.id,
         summary.runtime_hint.as_ref().map(|hint| &hint.source),
         instance.runtime.as_ref(),
         &builds,
         trusted,
-    )?;
-    log::warn!("{}", mismatch.message);
-    emit_event(sink, "runtime-mismatch", &mismatch);
-    Some(mismatch)
+    )
 }
 
 fn finalize_after_sync(
