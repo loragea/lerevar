@@ -1,4 +1,5 @@
-import { ArrowLeft, Scroll } from "lucide-react";
+import mark from "@/assets/icon/lerevar.svg";
+import { ArrowLeft } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useLocation } from "wouter";
 import { Button } from "../ui/button";
@@ -33,9 +34,12 @@ export function LerevarHeader({
           Home
         </Button>
       )}
-      <div className="mb-4 flex size-14 items-center justify-center rounded-xl bg-gradient-to-br from-accent/80 to-accent/40 glow-gold">
-        <Scroll className="size-7 text-accent-foreground" strokeWidth={1.5} />
-      </div>
+      <img
+        src={mark}
+        alt=""
+        draggable={false}
+        className="mark-glow mb-4 size-14"
+      />
       <h1 className="font-display text-3xl font-bold tracking-[0.12em] text-gradient-gold md:text-4xl">
         {title}
       </h1>
