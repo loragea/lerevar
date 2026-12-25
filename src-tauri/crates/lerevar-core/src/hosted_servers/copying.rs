@@ -14,13 +14,8 @@ use std::ffi::OsString;
 use std::fs::{self, Metadata};
 use std::path::{Component, Path, PathBuf};
 
+use crate::disk_room::{free_bytes, is_full, size_text, BLOCK, ROOM_TO_LEAVE};
 use crate::instance_data::is_official_game_file;
-
-/// Room that is left on the disk whatever is copied, since worlds grow.
-pub(super) const ROOM_TO_LEAVE: u64 = 2 << 30;
-
-/// Files take up whole blocks on the disk.
-const BLOCK: u64 = 4096;
 
 /// Why something is not copied: for the co-admin, and with its path for the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,10 +36,7 @@ impl NotCopied {
 
     fn failed(what: &str, path: &Path, error: &std::io::Error) -> Self {
         Self {
-            disk_is_full: matches!(
-                error.kind(),
-                std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded
-            ),
+            disk_is_full: is_full(error),
             ..Self::at(
                 path,
                 &format!("The host cannot {what} a file: {error}."),
@@ -194,9 +186,9 @@ impl Copy {
         let why = format!(
             "The host's disk has no room for another server. It takes {}, {} are to stay free, and \
              {} are free now.",
-            gib(self.bytes),
-            gib(ROOM_TO_LEAVE),
-            gib(free)
+            size_text(self.bytes),
+            size_text(ROOM_TO_LEAVE),
+            size_text(free)
         );
         Err(NotCopied {
             log: why.clone(),
@@ -320,31 +312,6 @@ fn link(leads_to: &Path, at: &Path) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn link(_: &Path, _: &Path) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
-}
-
-/// How much this user may still write on the disk of `folder`.
-#[cfg(unix)]
-fn free_bytes(folder: &Path) -> std::io::Result<u64> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
-    // SAFETY: all zeroes is a valid `statvfs`, which is plain numbers.
-    let mut about: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` ends in a NUL and `about` is of the type that is written to, and
-    // both outlive the call.
-    if unsafe { libc::statvfs(path.as_ptr(), &mut about) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    #[allow(clippy::unnecessary_cast)] // Not 64 bits wide everywhere.
-    Ok((about.f_bavail as u64).saturating_mul(about.f_frsize as u64))
-}
-
-#[cfg(not(unix))]
-fn free_bytes(_: &Path) -> std::io::Result<u64> {
-    Err(std::io::ErrorKind::Unsupported.into())
-}
-
-fn gib(bytes: u64) -> String {
-    format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
 }
 
 #[cfg(all(test, unix))]

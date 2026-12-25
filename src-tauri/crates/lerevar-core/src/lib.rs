@@ -21,6 +21,7 @@ pub mod app_state;
 pub mod config;
 pub mod connection;
 pub mod data;
+mod disk_room;
 pub mod game_server;
 pub mod github_getters;
 pub mod hosted_servers;

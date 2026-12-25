@@ -28,6 +28,8 @@ Tauri 2 application, three parts:
     `list_file.rs` writes it, `manage.rs`, `making.rs` and `settings.rs` are what co-admins do
     to the servers, `copying.rs` copies one and `deletion.rs` is the only code that
     deletes one),
+    how much of a disk uploads and copies may take (`disk_room.rs`; `admin/upload.rs` has
+    the limits of co-admins),
     process management (`process_manager/`; `orderly_end.rs` asks a game server to
     end by itself before it is killed, and `fence/` is what a headless Linux host starts it
     in: `view.rs` says what it sees, `filter.rs` which system calls it may make, and
