@@ -8,6 +8,7 @@
 //! not enough, since a script can put something else there right after it.
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io::{Error, Read as _, Result, Write as _};
 use std::path::Path;
 
@@ -17,10 +18,12 @@ use chrono::{DateTime, Utc};
 /// place. Nothing that is opened in it is behind a link.
 pub(crate) struct OpenFolder(system::Folder);
 
-/// What there is in a folder. A link is neither followed nor a folder.
+/// What there is in a folder. A link is neither followed nor a file nor a folder.
 pub(crate) struct Entry {
     pub name: std::ffi::OsString,
     pub is_dir: bool,
+    pub is_file: bool,
+    pub bytes: u64,
     pub modified: Option<DateTime<Utc>>,
 }
 
@@ -45,20 +48,32 @@ impl OpenFolder {
 
     /// What there is in it, each with the time when it was last written.
     pub fn entries(&self) -> Result<impl Iterator<Item = Entry> + '_> {
+        Ok(self.0.entries()?.flatten())
+    }
+
+    /// The same, for those who have to know when there is something that cannot be looked
+    /// at.
+    pub fn every_entry(&self) -> Result<impl Iterator<Item = Result<Entry>> + '_> {
         self.0.entries()
+    }
+
+    /// The file `name`, to read from. Refuses what is no file.
+    pub fn open_file(&self, name: &OsStr) -> Result<File> {
+        let file = self.0.open_to_read(name)?;
+        match file.metadata()?.is_file() {
+            true => Ok(file),
+            false => Err(Error::other("it is no file")),
+        }
     }
 
     /// What the file `name` holds, or `None` if there is nothing of that name. Refuses
     /// one that holds more than `limit` bytes, and what is no file at all.
     pub fn read(&self, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {
-        let file = match self.0.open_to_read(name) {
+        let file = match self.open_file(name.as_ref()) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        if !file.metadata()?.is_file() {
-            return Err(Error::other("it is no file"));
-        }
         let mut contents = Vec::new();
         // It can grow while it is read.
         file.take(limit + 1).read_to_end(&mut contents)?;
@@ -122,25 +137,30 @@ mod system {
             }
         }
 
-        pub fn entries(&self) -> Result<impl Iterator<Item = Entry> + '_> {
-            let entries = Dir::read_from(&self.0)?.flatten();
-            let entries =
-                entries.filter(|entry| !matches!(entry.file_name().to_bytes(), b"." | b".."));
-            Ok(entries.filter_map(|entry| {
+        pub fn entries(&self) -> Result<impl Iterator<Item = Result<Entry>> + '_> {
+            let entries = Dir::read_from(&self.0)?.filter(|entry| {
+                let name = entry.as_ref().map(|entry| entry.file_name().to_bytes());
+                !matches!(name, Ok(b"." | b".."))
+            });
+            Ok(entries.map(|entry| {
+                let entry = entry?;
                 let name = entry.file_name();
-                let about = fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
+                let about = fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?;
+                let kind = FileType::from_raw_mode(about.st_mode);
                 // Not of the same width everywhere.
                 #[allow(clippy::unnecessary_cast)]
                 let modified = (about.st_mtime as i64, about.st_mtime_nsec as u32);
-                Some(Entry {
+                Ok(Entry {
                     name: OsStr::from_bytes(name.to_bytes()).to_os_string(),
-                    is_dir: FileType::from_raw_mode(about.st_mode) == FileType::Directory,
+                    is_dir: kind == FileType::Directory,
+                    is_file: kind == FileType::RegularFile,
+                    bytes: u64::try_from(about.st_size).unwrap_or(0),
                     modified: DateTime::from_timestamp(modified.0, modified.1),
                 })
             }))
         }
 
-        pub fn open_to_read(&self, name: &str) -> Result<File> {
+        pub fn open_to_read(&self, name: &OsStr) -> Result<File> {
             // Without waiting, or a pipe would hold this up until somebody writes to it.
             let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
             Ok(fs::openat(&self.0, name, flags, Mode::empty())?.into())
@@ -198,20 +218,22 @@ mod system {
             }
         }
 
-        pub fn entries(&self) -> Result<impl Iterator<Item = Entry> + '_> {
-            let entries = fs::read_dir(&self.0)?.flatten();
-            Ok(entries.filter_map(|entry| {
+        pub fn entries(&self) -> Result<impl Iterator<Item = Result<Entry>> + '_> {
+            Ok(fs::read_dir(&self.0)?.map(|entry| {
+                let entry = entry?;
                 // Of a link this is the link's own.
-                let about = entry.metadata().ok()?;
-                Some(Entry {
+                let about = entry.metadata()?;
+                Ok(Entry {
                     name: entry.file_name(),
                     is_dir: about.is_dir(),
+                    is_file: about.is_file(),
+                    bytes: about.len(),
                     modified: about.modified().ok().map(Into::into),
                 })
             }))
         }
 
-        pub fn open_to_read(&self, name: &str) -> Result<File> {
+        pub fn open_to_read(&self, name: &OsStr) -> Result<File> {
             let path = self.0.join(name);
             match fs::symlink_metadata(&path)?.is_file() {
                 true => File::open(path),
