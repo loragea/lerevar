@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 
+use crate::config::UnreadableConfig;
 use crate::data::LerevarConfig;
 use crate::reporter::EventSink;
 
@@ -25,6 +26,8 @@ pub struct AppState {
     pub event_sink: Option<Arc<dyn EventSink>>,
     pub lerevar_config_path: String,
     pub lerevar_config: LerevarConfig,
+    /// Set when the app started without the config it had.
+    pub unreadable_config: Option<UnreadableConfig>,
     pub server_port_tx: Option<watch::Sender<i32>>,
     pub server_retry_tx: Option<watch::Sender<u64>>,
     pub server_enabled_tx: Option<watch::Sender<bool>>,

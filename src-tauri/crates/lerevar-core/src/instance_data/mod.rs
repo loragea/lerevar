@@ -49,7 +49,7 @@ pub use scan::{scan_data_directory, scan_package_dir, should_skip_package_dir};
 #[cfg(any(test, feature = "test-util"))]
 pub use checksum::file_checksum;
 pub use remove::delete_package;
-pub(crate) use replace_file::{left_beside, replace_file};
+pub(crate) use replace_file::{left_beside, replace_file, replace_private_file};
 pub use resolver::{resolve_load_order, resolve_synced_load_order};
 pub use types::*;
 

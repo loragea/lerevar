@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use crate::config::lerevar_config::save_config_of;
 use crate::data::{InstanceConfig, LerevarConfig};
 use crate::instance_data::{find_instance_by_id, resolve_package_data_dir};
 use crate::process_manager::{ProcessManager, ProcessRole};
@@ -149,11 +150,7 @@ pub fn delete_instance(
             .lock()
             .map_err(|_| "App state lock poisoned".to_string())?;
         remove_instance_from_config(&mut guard, &instance_id)?;
-        std::fs::write(
-            Path::new(&guard.lerevar_config_path),
-            serde_json::to_string_pretty(&guard.lerevar_config).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        save_config_of(&guard)?;
         guard.update_sync_server();
         guard.lerevar_config.clone()
     };

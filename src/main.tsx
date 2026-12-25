@@ -10,6 +10,7 @@ import { initParticlesEngine } from "./lib/particles-init";
 import { initTheme } from "./lib/theme";
 import { Toaster } from "@/components/ui/sonner";
 import { ConfigContextProvider } from "@/features/config/context/config-context-provider";
+import { UnreadableConfigDialog } from "@/features/config/components/unreadable-config-dialog";
 import { UpdateContextProvider } from "@/features/updates/context/update-context-provider";
 import { PortConflictProvider } from "@/features/port-conflicts/port-conflict-provider";
 import { OnboardingManager } from "./features/onboarding/components/manager";
@@ -26,6 +27,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
         <AppShell>
         <ParticlesProvider init={initParticlesEngine}>
           <Toaster richColors position="top-center" />
+          <UnreadableConfigDialog />
           <OnboardingManager
             onComplete={() => {
               invoke("complete_onboarding");

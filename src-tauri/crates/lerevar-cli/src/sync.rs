@@ -67,7 +67,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lerevar_core::config::{generate_default_global_openmw_config, load_lerevar_config_at};
+use lerevar_core::config::{
+    generate_default_global_openmw_config, load_lerevar_config_at, save_lerevar_config_at,
+};
 use lerevar_core::data::{InstanceConfig, LerevarConfig};
 use lerevar_core::instance_data::{load_manifest, resolve_package_data_dir};
 use lerevar_core::instance_setup::instance_tes3mp_dir;
@@ -152,11 +154,7 @@ fn persist_synced_instance(
         .find(|i| i.id == updated.id)
         .ok_or_else(|| format!("Synced instance not found: {}", updated.id))?;
     *entry = updated;
-    std::fs::write(
-        config_path,
-        serde_json::to_string_pretty(config).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| format!("Failed to write {}: {e}", config_path.display()))
+    save_lerevar_config_at(config_path, config)
 }
 
 /// Installs the instance's configured TES3MP runtime into `<instance>/tes3mp/`
