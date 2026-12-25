@@ -98,7 +98,7 @@ fn prepare(
     let custom = OpenFolder::open(&own.data.join("custom"))?;
     if let Some(real) = real {
         let mut left = (MOST_BYTES, MOST_ENTRIES);
-        copy_plain_files(&real, &custom, MOST_LEVELS, &mut left)?;
+        copy_plain_files(&real, &own.data.join("custom"), MOST_LEVELS, &mut left)?;
     }
     bring_data(&custom, scripts.iter().map(|(_, files)| files))?;
 
@@ -135,10 +135,12 @@ pub(super) fn bring_data<'a>(
 }
 
 /// Links, and whatever else is neither file nor folder, stay behind, as does what is over the
-/// limits: a script that finds no file of its own makes one.
+/// limits: a script that finds no file of its own makes one. Nobody else writes in `to`, and it
+/// is gone after the trial, so no file is brought to the disk by itself: scripts can have
+/// thousands.
 pub(super) fn copy_plain_files(
     from: &OpenFolder,
-    to: &OpenFolder,
+    to: &Path,
     levels: u32,
     left: &mut (u64, usize),
 ) -> std::io::Result<()> {
@@ -149,7 +151,8 @@ pub(super) fn copy_plain_files(
         left.1 -= 1;
         if entry.is_dir {
             if let Some(from) = from.folder(&entry.name).ok().filter(|_| levels > 0) {
-                let to = to.make_folder(&entry.name)?;
+                let to = to.join(&entry.name);
+                std::fs::create_dir(&to)?;
                 copy_plain_files(&from, &to, levels - 1, left)?;
             }
             continue;
@@ -159,7 +162,7 @@ pub(super) fn copy_plain_files(
         };
         if let Ok(Some(contents)) = from.read(name, left.0) {
             left.0 -= contents.len() as u64;
-            to.replace(name, &contents)?;
+            std::fs::write(to.join(name), contents)?;
         }
     }
     Ok(())

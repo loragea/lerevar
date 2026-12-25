@@ -452,12 +452,14 @@ mod tests {
         }
         std::os::unix::fs::symlink(&secret, real.join("linked")).unwrap();
         std::os::unix::fs::symlink(&secret, real.join("hello.json")).unwrap();
-        std::fs::write(real.join("plain"), "of a script").unwrap();
+        // As long as a name can be.
+        let plain = "p".repeat(255);
+        std::fs::write(real.join(&plain), "of a script").unwrap();
         let opened = |path: &Path| OpenFolder::open(path).unwrap();
-        trial::copy_plain_files(&opened(&real), &opened(&copy), 1, &mut (1000, 10)).unwrap();
+        trial::copy_plain_files(&opened(&real), &copy, 1, &mut (1000, 10)).unwrap();
         let copied = std::fs::read_dir(&copy).unwrap();
         let copied: Vec<_> = copied.map(|entry| entry.unwrap().file_name()).collect();
-        assert_eq!(copied, ["plain"]);
+        assert_eq!(copied, [plain.as_str()]);
 
         trial::bring_data(&opened(&real), [script().1].iter()).unwrap();
         assert_eq!(std::fs::read(&secret).unwrap(), b"of the host");
