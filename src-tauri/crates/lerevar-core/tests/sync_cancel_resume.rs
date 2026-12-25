@@ -896,3 +896,58 @@ async fn sync_if_needed_reports_already_up_to_date_on_the_second_call() {
 
     harness.teardown();
 }
+
+/// DECIDES: the host sends the rest of a file to a player who has its beginning, and the
+/// whole file to one who knows it by another checksum or, like an older client, asks for
+/// no range.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_host_sends_the_rest_of_the_file_a_player_knows() {
+    use reqwest::header::{CONTENT_LENGTH, CONTENT_RANGE, ETAG, IF_RANGE, RANGE};
+
+    let harness = Harness::start("ranges").await;
+    let package = &harness.manifest.packages[0];
+    let file = package.files.iter().find(|file| file.size > 1000).unwrap();
+    let whole = std::fs::read(harness.host_source(package, file)).unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/packages/{}/files/{}",
+        harness.port, package.id, file.path
+    );
+    let client = reqwest::Client::new();
+    let get = |headers: Vec<(reqwest::header::HeaderName, String)>| {
+        let mut request = client
+            .get(&url)
+            .header("X-Lerevar-Sync-Password", SYNC_PASSWORD);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        async move { request.send().await.unwrap() }
+    };
+    let etag = format!("\"{}\"", file.checksum);
+
+    let answer = get(vec![]).await;
+    assert_eq!(answer.status(), 200);
+    assert_eq!(answer.headers()[ETAG], etag.as_str());
+    assert_eq!(answer.headers()[CONTENT_LENGTH], file.size.to_string());
+    assert_eq!(answer.bytes().await.unwrap(), whole);
+
+    let rest = (RANGE, "bytes=1000-".to_string());
+    for known in [vec![], vec![(IF_RANGE, etag)]] {
+        let answer = get([vec![rest.clone()], known].concat()).await;
+        assert_eq!(answer.status(), 206);
+        assert_eq!(
+            answer.headers()[CONTENT_RANGE],
+            format!("bytes 1000-{}/{}", file.size - 1, file.size)
+        );
+        assert_eq!(answer.bytes().await.unwrap(), whole[1000..]);
+    }
+
+    let other = (IF_RANGE, "\"sha256:another\"".to_string());
+    let answer = get(vec![rest, other]).await;
+    assert_eq!(answer.status(), 200);
+    assert_eq!(answer.bytes().await.unwrap(), whole);
+
+    let answer = get(vec![(RANGE, format!("bytes={}-", file.size))]).await;
+    assert_eq!(answer.status(), 416);
+
+    harness.teardown();
+}

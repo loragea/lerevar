@@ -1,14 +1,15 @@
-use std::path::Path;
+use std::io::SeekFrom;
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::http::{header, HeaderMap, HeaderName, StatusCode};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 use tokio::fs::File;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
 use crate::instance_data::{load_manifest, manifest_path, LerevarManifest};
@@ -307,11 +308,19 @@ async fn acknowledge_download(
     }))
 }
 
+/// How much of a file is read at once.
+const PIECE_BYTES: usize = 64 * 1024;
+
+/// Sends a file, or the rest of it to a player who has its beginning.
+///
+/// The checksum in the manifest is the file's `ETag`. A player who asks for the rest
+/// sends the one they know as `If-Range`, and gets the whole file if it is another by
+/// now.
 async fn serve_package_file(
     State(state): State<Arc<ServerContext>>,
     headers: HeaderMap,
     AxumPath((package_id, file_path)): AxumPath<(String, String)>,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
+) -> Result<Response, (StatusCode, String)> {
     verify_sync_password(&state, &headers)?;
     let data_dir = hosting_data_dir(&state).await?;
 
@@ -322,18 +331,104 @@ async fn serve_package_file(
         )
     })?;
 
-    let resolved = get_package_file_path(&state.manifest_cache, &data_dir, &package_id, &relative)
-        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    let hosted = get_package_file_path(&state.manifest_cache, &data_dir, &package_id, &relative)
+        .map_err(|e| (StatusCode::NOT_FOUND, e))?
+        .ok_or((StatusCode::NOT_FOUND, "File not in manifest".to_string()))?;
 
-    let Some((data_root, relative_path)) = resolved else {
-        return Err((StatusCode::NOT_FOUND, "File not in manifest".to_string()));
+    let unreadable =
+        |e: std::io::Error| (StatusCode::NOT_FOUND, format!("Failed to read file: {e}"));
+    let mut file = File::open(&hosted.path).await.map_err(unreadable)?;
+    let length = file.metadata().await.map_err(unreadable)?.len();
+    let etag = format!("\"{}\"", hosted.checksum);
+
+    let asked = |name: HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
+    let same_file = asked(header::IF_RANGE).is_none_or(|known| known == etag);
+    let range = asked(header::RANGE).filter(|_| same_file);
+    let part = range.map_or(Part::Whole, |range| part_asked_for(range, length));
+
+    let mut response = Response::builder()
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ETAG, etag);
+    let (start, bytes) = match part {
+        Part::Whole => (0, length),
+        Part::Bytes { first, last } => {
+            response = response.status(StatusCode::PARTIAL_CONTENT).header(
+                header::CONTENT_RANGE,
+                format!("bytes {first}-{last}/{length}"),
+            );
+            (first, last - first + 1)
+        }
+        Part::BeyondTheEnd => {
+            response = response
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{length}"));
+            (0, 0)
+        }
     };
-
-    let full_path = Path::new(&data_root).join(relative_path);
-    let file = File::open(&full_path)
+    file.seek(SeekFrom::Start(start))
         .await
-        .map_err(|e| (StatusCode::NOT_FOUND, format!("Failed to read file: {e}")))?;
+        .map_err(unreadable)?;
+    // Never more than was announced, also from a file that has grown since.
+    let stream = ReaderStream::with_capacity(file.take(bytes), PIECE_BYTES);
+    response
+        .header(header::CONTENT_LENGTH, bytes)
+        .body(Body::from_stream(stream))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
 
-    let stream = ReaderStream::new(file);
-    Ok(Body::from_stream(stream))
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    Whole,
+    /// Both are sent too.
+    Bytes {
+        first: u64,
+        last: u64,
+    },
+    BeyondTheEnd,
+}
+
+/// What a `Range` header asks for of a file with `length` bytes. Only `bytes=N-` and
+/// `bytes=N-M` are answered. Whoever asks for anything else gets the whole file, which a
+/// server may always send.
+fn part_asked_for(range: &str, length: u64) -> Part {
+    let Some((first, last)) = range
+        .trim()
+        .strip_prefix("bytes=")
+        .and_then(|asked| asked.split_once('-'))
+    else {
+        return Part::Whole;
+    };
+    let last = match last {
+        "" => Ok(u64::MAX),
+        last => last.parse(),
+    };
+    match (first.parse::<u64>(), last) {
+        (Ok(first), Ok(last)) if first <= last => {
+            if first >= length {
+                return Part::BeyondTheEnd;
+            }
+            let last = last.min(length - 1);
+            Part::Bytes { first, last }
+        }
+        _ => Part::Whole,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_plain_range_is_answered_with_a_part() {
+        let part = |range| part_asked_for(range, 1000);
+        let bytes = |first, last| Part::Bytes { first, last };
+        assert_eq!(part("bytes=100-"), bytes(100, 999));
+        assert_eq!(part("bytes=0-9"), bytes(0, 9));
+        assert_eq!(part("bytes=999-5000"), bytes(999, 999));
+        assert_eq!(part("bytes=1000-"), Part::BeyondTheEnd);
+        assert_eq!(part_asked_for("bytes=0-", 0), Part::BeyondTheEnd);
+        for other in ["bytes=-500", "bytes=0-1,5-9", "bytes=9-1", "items=0-9"] {
+            assert_eq!(part(other), Part::Whole, "{other}");
+        }
+    }
 }
