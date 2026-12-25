@@ -188,7 +188,7 @@ It can be a name or an IP address (`mw.example.org`), one with a port (`mw.examp
 
 Lerevar says what is wrong and what you can do. If that does not help, send its message to whoever invited you. If Lerevar itself is at fault, [report it](https://github.com/loragea/lerevar/issues/new): what you did, what you saw, Windows or which Linux, and these files if you can. Look through them for addresses and names that you do not want to be public.
 
-- **Lerevar's log,** `Lerevar.log`, in `~/.local/share/io.github.loragea.lerevar/logs` on Linux and in `%LOCALAPPDATA%\io.github.loragea.lerevar\logs` on Windows.
+- **Lerevar's log,** `Lerevar.log`, in `~/.local/share/io.github.loragea.lerevar/logs` on Linux and in `%LOCALAPPDATA%\io.github.loragea.lerevar\logs` on Windows. If there is a `Lerevar_….log` beside it, that is the part before it.
 - **The game's log,** the newest `tes3mp-client-….log`. Press **Instance folder** on the server's page and look in `profile`, `config`, `openmw`. For official TES3MP 0.8.1 on Windows it is in `Documents\My Games\OpenMW`.
 
 ### Trusted runtime sources
