@@ -189,6 +189,7 @@ lerevar-host --check
             "WARNING",
             "manifest",
             "fence",
+            "scripts",
             "result"
         ],
         "{said}"
