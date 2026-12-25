@@ -1197,8 +1197,10 @@ and goes again with the last that needs it.
 **A choice is tried before it counts.** The host starts the server once more beside the real
 one, with the new scripts: in the [fence](#the-fence-round-the-game-server) and without any
 network, with an empty world, another password and copies of the files in `server/data/custom`.
-It has 20 seconds to start and then has to stay up for three. So the answer takes some seconds, and
-the game goes on meanwhile. If the server does not come up, the answer is `409` with the script
+It has 20 seconds to start and then has to stay up for three. If scripts keep settings in files of
+their own, there are two such starts: one that shows what each version sets by itself, and one
+with the settings that will count. So the answer takes some seconds, and the game goes on
+meanwhile. If the server does not come up, the answer is `409` with the script
 and its error, and nothing is changed. What a script does later, as when a player joins, no
 trial can tell. Folders that you have opened with `write` can only be read in a trial.
 
@@ -1216,7 +1218,33 @@ curl -X POST -H "$A" -H 'Content-Type: application/json' \
 A choice with a script that stopped the game has `stoppedTheGame` in that list.
 
 The world does not go back with them. Neither do the files that scripts keep in
-`server/data/custom`.
+`server/data/custom`, but for their settings.
+
+**A script's settings.** This lists what can be set in one script, each with a `key`, its `value`
+and the version's own as `default`:
+
+```
+curl -H "$A" "$H/friday/admin/scripts/welcome/settings"
+```
+
+To change some, add them to the script in `scripts.json`, by their keys. A value keeps its type,
+and `null` takes the version's own again. What is not named stays:
+
+```json
+"settings": {"config.price": 20, "config.greeting": null}
+```
+
+There are two kinds. Most scripts have constants at the top of their Lua. Lerevar offers those
+that are one number, one text, `true` or `false`, and that have a comment or lie in a table
+that is called a configuration. It leaves out the numbers of menus. Other scripts have a file
+`server/data/custom/__config_….json`, made by the script DataManager. There a key is the way to the
+value, as `/progression/threshold`, and a list is changed as a whole. For the rest, the settings
+are only in the script's code.
+
+Settings stay when a script gets another version. The file becomes that version's own with what
+differs in yours, whether a co-admin, you or the game set it. What the new version has no
+place for is listed as `dropped`. Lerevar writes the file once, at the first start with a choice.
+After that you may change it by hand as before, while the server is down.
 
 **If a script stops the game later,** `problem` names it with its error, until another choice
 counts or somebody has seen it:

@@ -9,6 +9,7 @@
 //!
 //! - `loading <name>`, and after the last script `all scripts loaded`
 //! - `running <name> in OnServerInit` or `OnServerPostInit`, for each handler of these
+//! - `settings of <name>: <file>`, for a script that keeps its settings through DataManager
 //! - `all scripts started`, from the last `OnServerPostInit` handler
 //! - `script <name> failed: <error>`, with a traceback on the lines after it. The error that
 //!   then ends TES3MP is the same text
@@ -16,6 +17,7 @@
 
 use serde_json::Value;
 
+use crate::server_scripts::settings::FILE_NAME_LUA;
 use crate::server_scripts::Recipe;
 
 /// Where a game server sees its set, in the fence.
@@ -54,7 +56,7 @@ pub(super) fn loader<'a>(recipes: impl Iterator<Item = &'a Recipe> + Clone) -> S
         };
         lua += &format!("    [{}] = {value},\n", quoted(name));
     }
-    lua + "}\n" + include_str!("loader.lua")
+    lua + "}\n" + FILE_NAME_LUA + include_str!("loader.lua")
 }
 
 /// `text` as Lua reads it again, whatever is in it.
@@ -112,7 +114,7 @@ mod tests {
         }))
         .unwrap();
         let lua = loader(std::iter::once(&recipe));
-        let own = lua.strip_suffix(include_str!("loader.lua")).unwrap();
+        let (own, _) = lua.split_once(FILE_NAME_LUA).unwrap();
         for line in own.lines().filter(|line| line.starts_with("    ")) {
             // Outside of quotes there is only what is the same for each.
             let outside: String = line.split('"').step_by(2).collect();

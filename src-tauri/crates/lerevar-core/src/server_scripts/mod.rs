@@ -8,6 +8,7 @@
 pub mod problem;
 pub mod recipe;
 pub(crate) mod sets;
+pub mod settings;
 pub mod sources;
 pub mod worlds;
 

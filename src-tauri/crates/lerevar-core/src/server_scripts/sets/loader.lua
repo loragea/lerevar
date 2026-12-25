@@ -69,6 +69,8 @@ for name, value in pairs(switches) do
     config[name] = value
 end
 
+local note_settings_names = settings_names(function() return running end, say)
+
 for _, script in ipairs(scripts) do
     say("loading " .. script.name)
     local loaded = run_as(script.name, require, script.module)
@@ -78,6 +80,7 @@ for _, script in ipairs(scripts) do
     if script.global then
         _G[script.global] = loaded
     end
+    note_settings_names()
 end
 say("all scripts loaded")
 

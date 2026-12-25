@@ -3,17 +3,16 @@
 //! It is the server's own program with its own scripts and the new ones, in the fence. It has
 //! no network, a password that nobody knows, an empty world and copies of the files in
 //! `server/data/custom`. So it cannot do anything to the players' server, which may run
-//! meanwhile. All that it writes goes with the set's [`Unfinished`].
+//! meanwhile. It runs twice if there are settings files: first without any, which gives the
+//! defaults of each version, and then with those that will count. All that it writes goes with the set's [`Unfinished`].
 
-use std::ffi::OsStr;
 use std::path::Path;
 
 use super::change::{NotChanged, Reason};
 use super::loader::{MARK, STARTED};
+use super::settings::{custom_folder, is_settings_file, SettingsFile};
 use super::{Files, SetScript, Unfinished};
-use crate::instance_setup::{
-    find_server_defaults_cfg, instance_tes3mp_dir, server_home, OpenFolder, ServerCfg,
-};
+use crate::instance_setup::{find_server_defaults_cfg, instance_tes3mp_dir, OpenFolder, ServerCfg};
 use crate::process_manager::{try_server, End, Ended, Fence, Limits, TrialFolders};
 
 /// What TES3MP needs below `server/data`, and does not make itself.
@@ -29,6 +28,25 @@ const LONGEST_ERROR: usize = 600;
 
 const LINES_FOR_THE_LOG: usize = 40;
 
+/// Which settings files the scripts find.
+#[derive(Clone, Copy)]
+pub(super) enum Run<'a> {
+    /// None, so that each makes its own.
+    WithoutSettings,
+    /// The server's, and these in the place of those of the same name.
+    With(&'a [SettingsFile]),
+}
+
+/// A trial start that went well.
+pub(super) struct Passed {
+    /// The scripts' own files, as they have left them.
+    pub custom: OpenFolder,
+    /// The lines of the loader, or of whoever writes such lines.
+    pub said: Vec<String>,
+    /// Whether the server has settings files that the scripts did not find.
+    pub left_out_settings: bool,
+}
+
 /// Starts the server in `instance_root` with the set in `made`. An error is a sentence for the
 /// co-admin that names the script.
 pub(super) fn try_out(
@@ -36,18 +54,20 @@ pub(super) fn try_out(
     instance_root: &Path,
     made: &Unfinished,
     scripts: &[(SetScript, Files)],
+    run: Run,
     limits: Limits,
-) -> Result<(), NotChanged> {
+) -> Result<Passed, NotChanged> {
     let failed = |error: String| {
         NotChanged::new(
             Reason::Failed,
             format!("The host cannot try the scripts: {error}"),
         )
     };
-    let own = prepare(instance_root, made, scripts).map_err(|error| match error.kind() {
-        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => error.into(),
-        _ => failed(error.to_string()),
-    })?;
+    let (own, left_out_settings) =
+        prepare(instance_root, made, scripts, run).map_err(|error| match error.kind() {
+            std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => error.into(),
+            _ => failed(error.to_string()),
+        })?;
     let lua = made.set().join("lua");
     let ended =
         try_server(fence, instance_root, &lua, &own, (MARK, STARTED), limits).map_err(failed)?;
@@ -58,7 +78,12 @@ pub(super) fn try_out(
         )
     })?;
     let Some(why) = what_went_wrong(&ended) else {
-        return Ok(());
+        let custom = OpenFolder::open(&own.data).and_then(|data| data.folder("custom".as_ref()));
+        return Ok(Passed {
+            custom: custom.map_err(|error| failed(error.to_string()))?,
+            said: ended.marked,
+            left_out_settings,
+        });
     };
     // For the owner of the host, as nobody else sees how a script failed.
     log::warn!("A trial start with other scripts failed. The last lines of it:");
@@ -73,10 +98,14 @@ fn prepare(
     instance_root: &Path,
     made: &Unfinished,
     scripts: &[(SetScript, Files)],
-) -> std::io::Result<TrialFolders> {
+    run: Run,
+) -> std::io::Result<(TrialFolders, bool)> {
     let other = std::io::Error::other;
     let tes3mp = instance_tes3mp_dir(instance_root);
-    let folder = made.trial();
+    let folder = made.trial(match run {
+        Run::WithoutSettings => "trial",
+        Run::With(_) => "second trial",
+    });
     let own = TrialFolders {
         data: folder.join("data"),
         profile: folder.join("profile"),
@@ -92,13 +121,27 @@ fn prepare(
     )?;
     std::fs::write(own.data.join("requiredDataFiles.json"), "[]")?;
 
-    let home = server_home(&tes3mp);
-    let real = home.map(|home| OpenFolder::open(&home.join("data")));
-    let real = real.and_then(|data| data.ok()?.folder(OsStr::new("custom")).ok());
     let custom = OpenFolder::open(&own.data.join("custom"))?;
-    if let Some(real) = real {
+    if let Some(real) = custom_folder(instance_root) {
         let mut left = (MOST_BYTES, MOST_ENTRIES);
         copy_plain_files(&real, &own.data.join("custom"), MOST_LEVELS, &mut left)?;
+    }
+    let mut left_out = false;
+    match run {
+        Run::WithoutSettings => {
+            for entry in std::fs::read_dir(own.data.join("custom"))? {
+                let entry = entry?;
+                if is_settings_file(&entry.file_name()) && entry.file_type()?.is_file() {
+                    std::fs::remove_file(entry.path())?;
+                    left_out = true;
+                }
+            }
+        }
+        Run::With(files) => {
+            for file in files {
+                custom.replace(&file.name, &file.chosen)?;
+            }
+        }
     }
     bring_data(&custom, scripts.iter().map(|(_, files)| files))?;
 
@@ -114,7 +157,7 @@ fn prepare(
         };
         cfg.write(folder).map_err(other)?;
     }
-    Ok(own)
+    Ok((own, left_out))
 }
 
 /// Puts the data files that come with scripts into `custom`, where there is nothing of their

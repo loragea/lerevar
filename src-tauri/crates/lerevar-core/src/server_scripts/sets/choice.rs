@@ -77,14 +77,7 @@ impl Given<'_> {
                 }
                 None => self.fetch(&pick.script)?,
             };
-            let mut script = pick.script;
-            let choice = asked
-                .iter()
-                .find(|choice| choice.name == script.recipe.name);
-            if let Some(choice) = choice {
-                change_settings(&mut script, &files, choice)?;
-            }
-            Ok((script, files))
+            Ok((pick.script, files))
         };
         picked.into_iter().map(with_files).collect()
     }
@@ -318,22 +311,6 @@ fn new_script(recipe: Recipe, version: AdminScriptVersion) -> SetScript {
         tag: version.tag,
         added_unasked: false,
         settings: Default::default(),
-    }
-}
-
-/// Where the settings of scripts come in. Without them nothing can be set, and nothing is
-/// taken in silence.
-fn change_settings(
-    script: &mut SetScript,
-    _files: &Files,
-    choice: &AdminScriptChoice,
-) -> Result<(), NotChanged> {
-    match choice.settings.is_empty() {
-        true => Ok(()),
-        false => Err(bad(format!(
-            "This host cannot change the settings of {}.",
-            script.recipe.name
-        ))),
     }
 }
 

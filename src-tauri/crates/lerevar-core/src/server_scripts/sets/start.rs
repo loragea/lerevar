@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::settings::bring_settings;
 use super::trial::bring_data;
 use super::{read_json, write_json, Set, Sets};
 use crate::instance_setup::{instance_tes3mp_dir, server_home, OpenFolder};
@@ -101,7 +102,7 @@ impl StartWith {
         self.lacks_files = brought.is_err();
         if let Err(error) = brought {
             log::error!(
-                "The files that come with server scripts are not in server/data. The next start \
+                "The files and settings of server scripts are not in server/data. The next start \
                  tries again: {error}"
             );
         }
@@ -114,14 +115,21 @@ impl StartWith {
         let files = set.scripts.iter();
         let files = files.map(|script| self.sets.files(set.number, &script.recipe.name));
         let files = files.collect::<Result<Vec<_>, _>>()?;
-        if files.iter().all(|files| files.data.is_empty()) {
+        let has_settings = set
+            .scripts
+            .iter()
+            .any(|script| script.settings.file.is_some());
+        if files.iter().all(|files| files.data.is_empty()) && !has_settings {
             return Ok(());
         }
         let home = server_home(tes3mp).ok_or("the server's cfg does not say where its home is")?;
         let custom = OpenFolder::open(&home.join("data"))
             .and_then(|data| data.make_folder(OsStr::new("custom")));
         custom
-            .and_then(|custom| bring_data(&custom, files.iter()))
+            .and_then(|custom| {
+                bring_data(&custom, files.iter())?;
+                bring_settings(&self.sets, set, &custom)
+            })
             .map_err(|error| error.to_string())
     }
 
