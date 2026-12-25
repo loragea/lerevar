@@ -7,16 +7,22 @@ import {
 } from "@/features/co-admin/components/co-admin-ui";
 import { useSavedHosts } from "@/features/co-admin/hooks/use-saved-hosts";
 import { hostHref } from "@/features/co-admin/lib/co-admin-hrefs";
+import { useConfig } from "@/features/config/context/config-context-provider";
 import { ChevronRight, Plus } from "lucide-react";
 import { Link } from "wouter";
 
 /** The hosts whose servers this player can change. */
 export function CoAdminHostsPage() {
+  const config = useConfig();
   const { hosts } = useSavedHosts();
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-1 pb-10">
-      <BackLink href="/synced-instances" label="Synced instances" />
+      {config?.onboardingComplete ? (
+        <BackLink href="/synced-instances" label="Synced instances" />
+      ) : (
+        <BackLink href="/" label="Setup" />
+      )}
       <Card className={CO_ADMIN_CARD_CLASS} disableHover disableTap>
         <CardContent className="flex flex-col gap-5 py-6 text-left">
           <div>

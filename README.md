@@ -137,10 +137,9 @@ rest of that guide covers the details, other distributions, HTTPS and co-admins.
 ### Co-admins
 
 The owner of such a server can let others change its mods. Each of them gets a
-token, and does the rest in the app. Where Lerevar is new on a computer, its
-first setup ends with [joining a server](#your-first-server), so do that first:
+token, and does the rest in the app. It takes no Morrowind on their computer:
 
-1. Open the server under **Synced instances** and follow **Change the server's mods** at the bottom of its page. Someone who has not joined finds **Change its mods from here** under the list of synced instances, then **Add a server**, and types the server's address.
+1. Open the server under **Synced instances** and follow **Change the server's mods** at the bottom of its page. Someone who has not joined finds **Change its mods from here** under the list of synced instances, and on the first page where Lerevar is new. Press **Add a server** there and type the server's address.
 2. Look at the address the token will be sent to, paste the token and press **Save and open**. Lerevar remembers it on this computer.
 3. Upload mod archives, turn packages and plugins on and off, move them, or remove them. All of this waits on the host, and players notice nothing yet. The page lists what would change.
 4. **Apply for all players**, or throw the changes away. Players get the new mods at their next sync.
