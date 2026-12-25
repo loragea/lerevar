@@ -127,14 +127,18 @@ async fn a_co_admin_reads_the_approved_sources_and_asks_for_news() {
     assert_eq!(changes.versions, versions[..1]);
 
     let found = read_found(&client, ADDRESS, new, None).await.unwrap();
-    assert_eq!(found.left_out[0].file, "main.lua");
+    // The recipe that Lerevar ships for it.
+    let shipped = found.scripts[0].recipe.as_ref();
+    assert_eq!(shipped, Some(&source.scripts[0].recipe));
     let mut answers = Answers {
         file: "main.lua".to_string(),
         line: Some("harvest = require(\"custom.harvest & more.main\")".to_string()),
         needs: Some(vec!["DataManager".to_string()]),
     };
     let refused = read_found(&client, ADDRESS, new, Some(&answers)).await;
-    assert_eq!(refused.unwrap_err().kind, AdminProblemKind::Refused);
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.kind, AdminProblemKind::Conflict);
+    assert!(refused.message.contains("With this line"), "{refused}");
     answers.line = Some("harvest = require(\"custom.harvest.main\")".to_string());
     let found = read_found(&client, ADDRESS, new, Some(&answers))
         .await
