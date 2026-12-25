@@ -1,5 +1,6 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod app_update;
+mod closing;
 mod co_admin;
 mod config;
 mod connection;
@@ -69,7 +70,7 @@ use lerevar_core::runtime::{
 };
 use std::sync::{Arc, Mutex};
 use tauri::State;
-use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent};
 use tauri_plugin_log::RotationStrategy;
 use tokio::sync::watch;
 
@@ -97,9 +98,13 @@ async fn check_for_app_update() -> Result<app_update::AppUpdateStatus, String> {
 #[tauri::command]
 async fn download_and_run_lerevar_update(
     app: tauri::AppHandle,
+    process_manager: State<'_, Arc<ProcessManager>>,
     release_id: u64,
+    may_stop_server: bool,
 ) -> Result<(), String> {
-    app_update::download_and_run_installer(release_id).await?;
+    let installer = app_update::download_installer(release_id).await?;
+    closing::before_an_update(process_manager.inner(), may_stop_server).await?;
+    app_update::run_installer(&installer)?;
     app.exit(0);
     Ok(())
 }
@@ -441,6 +446,7 @@ pub fn run() {
             get_app_version,
             check_for_app_update,
             download_and_run_lerevar_update,
+            closing::close_and_stop_server,
             load_or_create_lerevar_config,
             complete_onboarding,
             open_directory_picker,
@@ -535,15 +541,8 @@ pub fn run() {
                 return;
             };
             match event {
-                RunEvent::WindowEvent {
-                    event: WindowEvent::CloseRequested { api, .. },
-                    ..
-                } if manager.has_openmw_session() => {
-                    // The game writes its settings when it quits, and someone has to
-                    // take the server's out of the player's after that.
-                    api.prevent_close();
-                    only_start::bring_to_front(app_handle);
-                    let _ = app_handle.emit("close-held", ());
+                RunEvent::WindowEvent { event, .. } => {
+                    closing::on_window_event(app_handle, &manager, &event)
                 }
                 RunEvent::ExitRequested { .. } => manager.restore_openmw_session_if_any(),
                 RunEvent::Exit => {

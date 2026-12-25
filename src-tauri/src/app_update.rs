@@ -131,7 +131,8 @@ pub async fn check_for_update() -> Result<AppUpdateStatus, String> {
     })
 }
 
-pub async fn download_and_run_installer(release_id: u64) -> Result<(), String> {
+/// Puts the installer of a release on disk and says where it is.
+pub async fn download_installer(release_id: u64) -> Result<PathBuf, String> {
     // Refuse before spending a download: on Linux and macOS the packages own
     // the install and there is nothing here that could run an installer.
     if UpdatePlatform::host() != UpdatePlatform::Windows {
@@ -162,8 +163,12 @@ pub async fn download_and_run_installer(release_id: u64) -> Result<(), String> {
     std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
     let installer_path: PathBuf = temp_dir.join(&asset.name);
     std::fs::write(&installer_path, bytes).map_err(|e| e.to_string())?;
+    Ok(installer_path)
+}
 
-    spawn_installer_detached(&installer_path)?;
+/// Lerevar has to end right after this: the installer replaces it.
+pub fn run_installer(installer_path: &Path) -> Result<(), String> {
+    spawn_installer_detached(installer_path)?;
     info!(
         "Launched installer at {} and exiting Lerevar",
         installer_path.display()

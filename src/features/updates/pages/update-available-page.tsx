@@ -7,6 +7,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { StopServerDialog } from "@/features/instances/components/stop-server-dialog";
+import { useProcessStatus } from "@/features/instances/context/process-status-context";
 import { useAppUpdate } from "@/features/updates/context/update-context-provider";
 import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
@@ -60,6 +62,8 @@ function ReleaseNotes({ body }: { body: string }) {
 export function UpdateAvailablePage() {
   const { status, loading } = useAppUpdate();
   const [installing, setInstalling] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const { server } = useProcessStatus();
 
   if (!loading && status && !status.updateAvailable) {
     return <Redirect to="/" />;
@@ -73,11 +77,19 @@ export function UpdateAvailablePage() {
   // the AppImage) owns the install and we only point at the release page.
   const selfInstalls = release?.action === "runInstaller";
 
-  const handleInstall = async () => {
+  const handleInstall = async (mayStopServer = false) => {
     if (!release) return;
+    if (server.running && !mayStopServer) {
+      setAsking(true);
+      return;
+    }
+    setAsking(false);
     setInstalling(true);
     try {
-      await invoke("download_and_run_lerevar_update", { releaseId: release.id });
+      await invoke("download_and_run_lerevar_update", {
+        releaseId: release.id,
+        mayStopServer,
+      });
     } catch (error) {
       toast.error(String(error));
       setInstalling(false);
@@ -181,11 +193,7 @@ export function UpdateAvailablePage() {
 
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <Button variant="outline" asChild>
-                  <a
-                    href={release.htmlUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
+                  <a href={release.htmlUrl} target="_blank" rel="noreferrer">
                     <ExternalLink data-icon="inline-start" />
                     View on GitHub
                   </a>
@@ -226,8 +234,8 @@ export function UpdateAvailablePage() {
                 </p>
               ) : (
                 <p className="font-serif text-sm text-foreground/60">
-                  Installed from a distribution package? Update it there
-                  (<code>apt</code>, <code>dnf</code> or <code>pacman</code>)
+                  Installed from a distribution package? Update it there (
+                  <code>apt</code>, <code>dnf</code> or <code>pacman</code>)
                   rather than from the release page — see{" "}
                   <code>docs/installing.md</code>.
                 </p>
@@ -236,6 +244,15 @@ export function UpdateAvailablePage() {
           )}
         </CardContent>
       </Card>
+
+      <StopServerDialog
+        open={asking}
+        title="Install the update and stop the server?"
+        consequence="The server runs until the update is downloaded, and stays stopped until you launch it again."
+        confirmLabel="Install and stop the server"
+        onStay={() => setAsking(false)}
+        onConfirm={() => void handleInstall(true)}
+      />
     </div>
   );
 }
