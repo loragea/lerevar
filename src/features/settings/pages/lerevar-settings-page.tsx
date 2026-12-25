@@ -15,13 +15,7 @@ import { ServerPasswordSection } from "@/features/settings/components/server-pas
 import { TrustedRuntimeSourcesSection } from "@/features/settings/components/trusted-runtime-sources-section";
 import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  ArrowLeft,
-  Loader2,
-  Network,
-  Save,
-  Settings2,
-} from "lucide-react";
+import { ArrowLeft, Loader2, Network, Save, Settings2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
@@ -101,10 +95,15 @@ export function LerevarSettingsPage() {
               </h2>
               {status && config?.ownedInstances?.length ? (
                 <Badge
-                  variant={status.serverOnline ? "default" : "secondary"}
-                  className="font-mono text-[0.65rem]"
+                  variant="secondary"
+                  className={cn(
+                    "font-mono text-[0.65rem]",
+                    status.serverOnline &&
+                      "border-success/40 bg-success/15 text-foreground",
+                  )}
                 >
-                  {status.serverOnline ? "Online" : "Offline"} · :{status.syncPort}
+                  {status.serverOnline ? "Online" : "Offline"} · :
+                  {status.syncPort}
                 </Badge>
               ) : null}
             </div>

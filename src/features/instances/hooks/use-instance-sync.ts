@@ -64,6 +64,23 @@ export function useInstanceSync(instanceId: string) {
     };
   }, [instanceId]);
 
+  // Before the first sync there is no event to wait for: whoever has just
+  // joined reads it here, ahead of the download.
+  useEffect(() => {
+    if (!instanceId) return;
+    let gone = false;
+    invoke<RuntimeMismatch | null>("runtime_mismatch_before_first_sync", {
+      instanceId,
+    })
+      .then((mismatch) => {
+        if (!gone && mismatch) setRuntimeMismatch(mismatch);
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [instanceId]);
+
   useEffect(() => {
     const unlisten = listen<GameFilesProblemEvent>(
       "game-files-problem",
@@ -95,49 +112,52 @@ export function useInstanceSync(instanceId: string) {
     };
   }, [instanceId, refreshResumeStatus]);
 
-  const startSync = useCallback(async (overrideInstanceId?: string) => {
-    const targetId = overrideInstanceId ?? instanceId;
-    if (!targetId) {
-      throw new Error("No instance id");
-    }
-    setSyncing(true);
-    setLastOutcome(null);
-    setRuntimeMismatch(null);
-    setGameFilesProblem(null);
-    setProgress(null);
-    try {
-      const outcome = await invoke<SyncOutcome>("sync_instance_from_remote", {
-        instanceId: targetId,
-      });
-      setLastOutcome(outcome);
-      setRuntimeMismatch(outcome.runtimeMismatch ?? null);
-      setGameFilesProblem(outcome.gameFilesProblem ?? null);
-      if (outcome.gameFilesProblem) {
-        toast.error(
-          "Nothing was downloaded: a game file is missing or does not match",
-        );
-      } else if (!outcome.validation.valid) {
-        toast.error(
-          `Sync finished with ${outcome.validation.issues.length} validation issue(s)`,
-        );
-      } else if (outcome.runtimeMismatch) {
-        toast.warning(outcome.runtimeMismatch.message);
-      } else {
-        toast.success("Sync complete — files verified");
+  const startSync = useCallback(
+    async (overrideInstanceId?: string) => {
+      const targetId = overrideInstanceId ?? instanceId;
+      if (!targetId) {
+        throw new Error("No instance id");
       }
-      return outcome;
-    } catch (error) {
-      const message = String(error);
-      if (!message.toLowerCase().includes("cancelled")) {
-        toast.error(`Sync failed: ${error}`);
-      } else {
-        toast.info("Sync paused — run Sync again to resume");
+      setSyncing(true);
+      setLastOutcome(null);
+      setRuntimeMismatch(null);
+      setGameFilesProblem(null);
+      setProgress(null);
+      try {
+        const outcome = await invoke<SyncOutcome>("sync_instance_from_remote", {
+          instanceId: targetId,
+        });
+        setLastOutcome(outcome);
+        setRuntimeMismatch(outcome.runtimeMismatch ?? null);
+        setGameFilesProblem(outcome.gameFilesProblem ?? null);
+        if (outcome.gameFilesProblem) {
+          toast.error(
+            "Nothing was downloaded: a game file is missing or does not match",
+          );
+        } else if (!outcome.validation.valid) {
+          toast.error(
+            `Sync finished with ${outcome.validation.issues.length} validation issue(s)`,
+          );
+        } else if (outcome.runtimeMismatch) {
+          toast.warning(outcome.runtimeMismatch.message);
+        } else {
+          toast.success("Sync complete — files verified");
+        }
+        return outcome;
+      } catch (error) {
+        const message = String(error);
+        if (!message.toLowerCase().includes("cancelled")) {
+          toast.error(`Sync failed: ${error}`);
+        } else {
+          toast.info("Sync paused — run Sync again to resume");
+        }
+        setSyncing(false);
+        void refreshResumeStatus();
+        throw error;
       }
-      setSyncing(false);
-      void refreshResumeStatus();
-      throw error;
-    }
-  }, [instanceId, refreshResumeStatus]);
+    },
+    [instanceId, refreshResumeStatus],
+  );
 
   const cancelSync = useCallback(async () => {
     try {

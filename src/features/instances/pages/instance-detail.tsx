@@ -194,7 +194,7 @@ function DetailSection({
 function PathRow({ label, path }: { label: string; path: string }) {
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/30 px-3 py-2 text-left">
-      <span className="font-display text-[0.7rem] tracking-[0.15em] text-foreground/55 uppercase">
+      <span className="font-display text-[0.7rem] tracking-[0.15em] text-foreground/65 uppercase">
         {label}
       </span>
       <code className="truncate font-mono text-[0.8rem] text-foreground/80">
@@ -518,6 +518,11 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
           instanceName={instance.name}
           mismatch={sync.runtimeMismatch}
           disabled={syncBusy || client.running}
+          beforeFirstSync={
+            !instance.lastSyncedAt &&
+            !sync.syncing &&
+            !sync.resumeStatus?.canResume
+          }
           onUpdated={sync.setRuntimeMismatch}
         />
       ) : null}

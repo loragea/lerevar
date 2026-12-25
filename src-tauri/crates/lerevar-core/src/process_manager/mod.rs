@@ -1,6 +1,7 @@
 mod fence;
 mod orderly_end;
 mod profile;
+mod server_logs;
 pub mod spawn;
 pub mod state;
 pub mod types;

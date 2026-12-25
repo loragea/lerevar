@@ -9,6 +9,14 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectItemText,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,8 +29,11 @@ import type {
 } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
 import { Loader2, Save, ServerCog } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
+
+/** A setting of OpenMW that the host has not set. Nothing is sent for it. */
+const NOT_SET = "Not set, each player chooses";
 
 type InstanceServerSettingsManagerProps = {
   instanceId: string;
@@ -30,63 +41,40 @@ type InstanceServerSettingsManagerProps = {
   readOnly?: boolean;
 };
 
-function getTes3mpValue(
+/** What the host has for it, or `null` for a setting of OpenMW that is not set. */
+function getValue(
   settings: InstanceSettings,
-  name: string,
-  fallback: SettingValue,
-): SettingValue {
-  return (
-    settings.tes3mpGameSettings.find((entry) => entry.name === name)?.value ??
-    fallback
-  );
+  { section, key, defaultValue }: SettingDefinition,
+): SettingValue | null {
+  const value =
+    section === null
+      ? settings.tes3mpGameSettings.find((entry) => entry.name === key)?.value
+      : settings.openmwSettings[section]?.[key];
+  return value ?? defaultValue;
 }
 
-function setTes3mpValue(
+function setValue(
   settings: InstanceSettings,
-  name: string,
-  value: SettingValue,
+  { section, key }: SettingDefinition,
+  value: SettingValue | null,
 ): InstanceSettings {
+  if (section !== null) {
+    const { [key]: _, ...entries } = settings.openmwSettings[section] ?? {};
+    return {
+      ...settings,
+      openmwSettings: {
+        ...settings.openmwSettings,
+        [section]: value === null ? entries : { ...entries, [key]: value },
+      },
+    };
+  }
+
   const nextEntries = settings.tes3mpGameSettings.filter(
-    (entry) => entry.name !== name,
+    (entry) => entry.name !== key,
   );
-  nextEntries.push({ name, value });
+  if (value !== null) nextEntries.push({ name: key, value });
   nextEntries.sort((a, b) => a.name.localeCompare(b.name));
   return { ...settings, tes3mpGameSettings: nextEntries };
-}
-
-function openMwSection(definition: SettingDefinition): string {
-  if (definition.category === "openMwGraphics") return "Graphics";
-  if (definition.category === "openMwShaders") return "Shaders";
-  return "Game";
-}
-
-function getOpenMwValue(
-  settings: InstanceSettings,
-  definition: SettingDefinition,
-): SettingValue {
-  const section = openMwSection(definition);
-  return (
-    settings.openmwSettings[section]?.[definition.key] ??
-    definition.defaultValue
-  );
-}
-
-function setOpenMwValue(
-  settings: InstanceSettings,
-  definition: SettingDefinition,
-  value: SettingValue,
-): InstanceSettings {
-  const section = openMwSection(definition);
-  return {
-    ...settings,
-    openmwSettings: {
-      ...settings.openmwSettings,
-      [section]: {
-        ...(settings.openmwSettings[section] ?? {}),
-        [definition.key]: value,
-      },
-    },
-  };
 }
 
 function SettingField({
@@ -96,10 +84,57 @@ function SettingField({
   onChange,
 }: {
   definition: SettingDefinition;
-  value: SettingValue;
+  value: SettingValue | null;
   disabled?: boolean;
-  onChange: (value: SettingValue) => void;
+  onChange: (value: SettingValue | null) => void;
 }) {
+  const id = useId();
+  const canBeUnset = definition.defaultValue === null;
+
+  if (definition.valueType === "boolean" && canBeUnset) {
+    return (
+      <div className="flex flex-col gap-3 rounded-lg border border-border/50 bg-background/20 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="space-y-1">
+          <Label
+            htmlFor={id}
+            className="font-display text-sm tracking-[0.08em] text-foreground"
+          >
+            {definition.label}
+          </Label>
+          <p className="font-serif text-sm leading-relaxed text-foreground/65">
+            {definition.description}
+          </p>
+        </div>
+        <Select
+          value={value === null ? "unset" : String(displaySettingValue(value))}
+          disabled={disabled}
+          onValueChange={(next) =>
+            onChange(
+              next === "unset"
+                ? null
+                : makeSettingValue("boolean", next === "true"),
+            )
+          }
+        >
+          <SelectTrigger id={id} className="w-full shrink-0 sm:w-60">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper">
+            <SelectItem value="unset">
+              <SelectItemText>{NOT_SET}</SelectItemText>
+            </SelectItem>
+            <SelectItem value="true">
+              <SelectItemText>On for every player</SelectItemText>
+            </SelectItem>
+            <SelectItem value="false">
+              <SelectItemText>Off for every player</SelectItemText>
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  }
+
   if (definition.valueType === "boolean") {
     return (
       <div className="flex items-start justify-between gap-4 rounded-lg border border-border/50 bg-background/20 px-4 py-3">
@@ -112,7 +147,7 @@ function SettingField({
           </p>
         </div>
         <Switch
-          checked={displaySettingValue(value) === true}
+          checked={value !== null && displaySettingValue(value) === true}
           disabled={disabled}
           onCheckedChange={(checked) =>
             onChange(makeSettingValue("boolean", checked))
@@ -124,21 +159,30 @@ function SettingField({
 
   return (
     <div className="space-y-2 rounded-lg border border-border/50 bg-background/20 px-4 py-3">
-      <Label className="font-display text-sm tracking-[0.08em] text-foreground">
+      <Label
+        htmlFor={id}
+        className="font-display text-sm tracking-[0.08em] text-foreground"
+      >
         {definition.label}
       </Label>
       <p className="font-serif text-sm leading-relaxed text-foreground/65">
         {definition.description}
       </p>
       <Input
+        id={id}
         type={definition.valueType === "integer" ? "number" : "text"}
-        value={String(displaySettingValue(value))}
+        value={value === null ? "" : String(displaySettingValue(value))}
+        placeholder={canBeUnset ? NOT_SET : undefined}
         disabled={disabled}
         min={definition.minInteger ?? undefined}
         max={definition.maxInteger ?? undefined}
-        className="font-mono"
+        className="font-mono placeholder:font-serif placeholder:italic"
         onChange={(event) => {
           const raw = event.target.value;
+          if (canBeUnset && raw.trim() === "") {
+            onChange(null);
+            return;
+          }
           if (definition.valueType === "integer") {
             onChange(
               makeSettingValue("integer", Number.parseInt(raw, 10) || 0),
@@ -183,28 +227,15 @@ function SettingsGroup({
       </div>
       <div className="flex flex-col gap-3">
         {definitions.map((definition) => {
-          const value =
-            definition.category === "tes3mpGameplay"
-              ? getTes3mpValue(
-                  settings,
-                  definition.key,
-                  definition.defaultValue,
-                )
-              : getOpenMwValue(settings, definition);
-
           return (
             <SettingField
               key={`${definition.category}-${definition.key}`}
               definition={definition}
-              value={value}
+              value={getValue(settings, definition)}
               disabled={readOnly}
-              onChange={(nextValue) => {
-                onChange(
-                  definition.category === "tes3mpGameplay"
-                    ? setTes3mpValue(settings, definition.key, nextValue)
-                    : setOpenMwValue(settings, definition, nextValue),
-                );
-              }}
+              onChange={(nextValue) =>
+                onChange(setValue(settings, definition, nextValue))
+              }
             />
           );
         })}
@@ -374,9 +405,10 @@ export function InstanceServerSettingsManager({
               <CardDescription className="font-serif text-sm leading-relaxed text-foreground/70">
                 Configure gameplay rules for {instanceName}. Gameplay settings
                 are written to TES3MP <code>config.lua</code> and enforced by
-                your server. Graphics and shader settings are synced through the
-                manifest and applied to each player&apos;s OpenMW{" "}
-                <code>settings.cfg</code> at launch.
+                your server. Graphics and shaders are each player&apos;s own
+                choice, except for what you set here: that is synced through the
+                manifest and stands in each player&apos;s OpenMW{" "}
+                <code>settings.cfg</code> while they play on your server.
               </CardDescription>
             </div>
             {readOnly ? (
@@ -389,7 +421,7 @@ export function InstanceServerSettingsManager({
 
         <CardContent className="px-6 py-5">
           <Tabs defaultValue="gameplay" className="gap-4">
-            <TabsList className="grid h-auto w-full grid-cols-2 gap-1 bg-input/30 p-1 sm:grid-cols-4">
+            <TabsList className="grid h-auto w-full grid-cols-2 gap-1 bg-input/30 p-1 group-data-horizontal/tabs:h-auto sm:grid-cols-4">
               <TabsTrigger value="gameplay">Gameplay</TabsTrigger>
               <TabsTrigger value="graphics">Graphics</TabsTrigger>
               <TabsTrigger value="shaders">Shaders</TabsTrigger>
@@ -409,7 +441,7 @@ export function InstanceServerSettingsManager({
             <TabsContent value="graphics" className="mt-0 outline-none">
               <SettingsGroup
                 title="OpenMW graphics"
-                description="Client graphics settings synced with your manifest and merged into settings.cfg at launch."
+                description="What you set here holds for every player while they play on your server. Leave it as it is, or empty a field, and each player keeps their own."
                 definitions={grouped.graphics}
                 settings={settings}
                 readOnly={readOnly}
@@ -419,7 +451,7 @@ export function InstanceServerSettingsManager({
             <TabsContent value="shaders" className="mt-0 outline-none">
               <SettingsGroup
                 title="OpenMW shaders"
-                description="Shader and visual compatibility settings that affect how modded meshes, normal maps, and lighting render for all players."
+                description="How modded meshes, normal maps and lighting look. Set what your mods need, and it holds for every player while they play on your server. Leave the rest, or empty a field, and each player keeps their own."
                 definitions={grouped.shaders}
                 settings={settings}
                 readOnly={readOnly}

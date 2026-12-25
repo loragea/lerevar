@@ -200,22 +200,27 @@ shares a file with it, and they may be of different versions. A new server start
 with the settings you last played with on the same OpenMW version, or else with
 the `settings.cfg` of your own OpenMW.
 
+**Your graphics.** You choose them in the game's menus or in `settings.cfg`, and
+they stay as you set them. A server can have settings of its own, such as normal
+maps for its mods. Those hold while you play there, and yours come back when the
+game ends.
+
 On Windows, three things still go by `Documents\My Games\OpenMW`:
 
 - **Official TES3MP 0.8.1 as you play.** While it runs, the server's `openmw.cfg`
-  and graphics settings stand in for yours there, and yours come back when the
-  game ends. What you change in the game's menus, keys included, is kept there
-  too, for every such server and for your own OpenMW. If Lerevar or your computer
-  went down in the middle, start Lerevar again. If you have written a new
-  `openmw.cfg` by then, it stays, and the one from before the game is beside it
-  as `openmw.before-lerevar.cfg`.
+  stands in for yours there, and so do the settings that the server has of its
+  own. Yours come back when the game ends. What you change in the game's menus,
+  keys included, is kept there too, for every such server and for your own
+  OpenMW. If Lerevar or your computer went down in the middle, start Lerevar
+  again. If you have written a new `openmw.cfg` by then, it stays, and the one
+  from before the game is beside it as `openmw.before-lerevar.cfg`.
 - **A server you host,** whatever its version. It reads and logs there.
 - **A `tes3mp-client.cfg` of your own,** if you have made one there. Any TES3MP
   reads it and could follow it to another server, so Lerevar asks you to rename it
   before it starts the game.
 
 Lerevar's window does not close while the game runs, because it takes the
-server's graphics settings out of yours when the game ends.
+server's settings out of yours when the game ends.
 
 **Mods.** Mods come from the server you join, from that server's operator, and
 only for servers you choose to sync with. Read the mod-redistribution notice in

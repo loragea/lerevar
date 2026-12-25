@@ -44,6 +44,12 @@ pub fn staging_dir(data_dir: &Path) -> PathBuf {
     lerevar_dir(data_dir).join(STAGING_DIR)
 }
 
+/// Where uploads arrive, `<data dir>/.lerevar/uploads/`. It is outside `staging/`, which an
+/// apply or a discard may clear meanwhile.
+pub(crate) fn uploads_dir(data_dir: &Path) -> PathBuf {
+    lerevar_dir(data_dir).join("uploads")
+}
+
 /// Where an upload's extracted tree lives until apply moves it into `data/`.
 pub fn staged_package_dir(data_dir: &Path, name: &str) -> PathBuf {
     staging_dir(data_dir).join(name)
@@ -229,6 +235,28 @@ pub fn clear_staging(data_dir: &Path) -> Result<(), String> {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("Failed to clear {}: {error}", dir.display())),
+    }
+}
+
+/// Deletes what is in the staging directory and in no record: a host that was stopped or
+/// ran out of room while it staged something leaves that behind. Call it while nothing is
+/// being staged.
+pub(crate) fn clear_unrecorded(data_dir: &Path, pending: &PendingChanges) {
+    let entries = std::fs::read_dir(staging_dir(data_dir));
+    for entry in entries.into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_recorded = |package: &StagedPackage| package.name.eq_ignore_ascii_case(&name);
+        if name == PENDING_FILE || pending.staged.iter().any(is_recorded) {
+            continue;
+        }
+        let path = entry.path();
+        let removed = match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            true => std::fs::remove_dir_all(&path),
+            false => std::fs::remove_file(&path),
+        };
+        if let Err(error) = removed {
+            log::warn!("Failed to delete {}: {error}", path.display());
+        }
     }
 }
 
@@ -634,6 +662,25 @@ mod tests {
         assert!(!staging_dir(&scratch.0).exists());
         clear_staging(&scratch.0).unwrap();
         assert!(load_pending(&scratch.0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_no_record_names_is_cleared_away() {
+        let scratch = scratch("unrecorded");
+        let mut pending = PendingChanges::default();
+        pending.upsert_staged(staged("New Mod", false));
+        save_pending(&scratch.0, &pending).unwrap();
+        let staging = staging_dir(&scratch.0);
+        for folder in ["new mod", ".Other.extract", ".1.replaced", "Without record"] {
+            std::fs::create_dir_all(staging.join(folder).join("textures")).unwrap();
+        }
+        std::fs::write(staging.join("Other.part"), b"half an archive").unwrap();
+
+        clear_unrecorded(&scratch.0, &pending);
+        let entries = std::fs::read_dir(&staging).unwrap();
+        let mut left: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["new mod", PENDING_FILE]);
     }
 
     #[test]

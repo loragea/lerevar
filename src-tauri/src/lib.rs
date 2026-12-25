@@ -502,6 +502,7 @@ pub fn run() {
             connection::commands::resolve_remote_lerevar_address,
             connection::commands::check_game_files,
             connection::commands::add_synced_connection,
+            connection::commands::runtime_mismatch_before_first_sync,
             connection::commands::sync_instance_from_remote,
             sync_client::sync::get_instance_sync_status,
             connection::commands::cancel_instance_sync,

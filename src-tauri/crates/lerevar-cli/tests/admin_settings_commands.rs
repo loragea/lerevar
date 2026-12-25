@@ -42,6 +42,7 @@ fn set(max_players: Option<u32>, password_file: Option<&Path>) -> Option<Setting
         max_players,
         password_file: password_file.map(Path::to_path_buf),
         password_from_env: false,
+        listed: None,
     })
 }
 
@@ -70,6 +71,7 @@ async fn the_cli_shows_and_changes_the_settings_of_a_server() {
     assert!(text.contains("Room for    4 players\n"), "{text}");
     assert!(text.contains("Password    yes\n"), "{text}");
     assert!(text.contains("config.json"), "{text}");
+    assert!(text.contains("Listed      no\n"), "{text}");
     let error = settings(&client, set(None, None)).await.unwrap_err();
     assert!(error.contains("--password-file"), "{error}");
     assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before);
@@ -83,6 +85,18 @@ async fn the_cli_shows_and_changes_the_settings_of_a_server() {
     assert!(!text.contains("not to be seen"), "{text}");
     let after = before.replace("= 4", "= 9");
     let after = after.replace("swordfish", "not to be seen");
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), after);
+
+    let listed = SettingsAction::Set {
+        display_name: None,
+        max_players: None,
+        password_file: None,
+        password_from_env: false,
+        listed: Some(true),
+    };
+    let text = settings(&client, Some(listed)).await.unwrap();
+    assert!(text.contains("Listed      yes"), "{text}");
+    let after = after + "[MasterServer]\nenabled = true\n";
     assert_eq!(std::fs::read_to_string(&cfg).unwrap(), after);
 
     std::fs::write(&password, " not to be seen").unwrap();
@@ -99,6 +113,7 @@ fn a_restart_that_is_due_is_named_with_its_command() {
         display_name_fixed_because: None,
         max_players: Some(8),
         has_password: true,
+        listed_publicly: None,
         wait_for_restart: true,
     };
     let mut out = Vec::new();
@@ -107,6 +122,8 @@ fn a_restart_that_is_due_is_named_with_its_command() {
     let command = "lerevar-cli admin --host https://example.org/friday restart\n";
     assert!(text.contains(command), "{text}");
     assert!(!text.contains("No restart is due"), "{text}");
+    // An older host does not say, and then nor do we.
+    assert!(!text.contains("Listed"), "{text}");
 }
 
 #[tokio::test]

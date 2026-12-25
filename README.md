@@ -119,7 +119,9 @@ Under **Suggest this runtime to players** on the instance's page you can name th
 
 > **Note:** Generating a manifest from the data manager will take a while depending on the size of your mod list, so be patient. Lerevar syncing works through checking the checksum of files so those checksums have to be generated. Lerevar will do this process in parallel and use all available CPU power but it can still take some time.
 
-When you change mods, press **Save & host manifest** again. Players pick up deltas on their next sync or launch.
+Under **Server settings** on the instance's page are the rules of the game, which hold for everybody. Its graphics and shaders are each player's own choice until you set one, such as the normal maps that your mods need, and only what you set is sent to your players.
+
+When you change mods or these settings, press **Save & host manifest** again. Players pick up deltas on their next sync or launch.
 
 You can also **launch the client from the same owned instance** to connect to your own server locally — Lerevar keeps client and server configs aligned.
 
@@ -150,9 +152,10 @@ token, and does the rest in the app. It takes no Morrowind on their computer:
 5. **Restart the game server** when the players are ready for it, since it throws everyone out. Until then it runs with the old mod list.
 
 Several co-admins can work at the same time. The page also sets the link to where
-the server's TES3MP can be downloaded, and the server's name, player limit and
-password. If the owner has opened ports for it, co-admins make more servers on the
-same host there, each with its own address, mods and world, and remove them again.
+the server's TES3MP can be downloaded, the server's name, player limit and
+password, and whether TES3MP's server browser shows it. If the owner has opened
+ports for it, co-admins make more servers on the same host there, each with its
+own address, mods and world, and remove them again.
 How to make a token, and how to do the same from a terminal, is in
 [docs/headless-hosting.md](docs/headless-hosting.md#co-admins).
 
@@ -181,6 +184,8 @@ Open **Synced Instances**, then **New Connection**. Enter the address under **Le
 
 Files you already have from another server you joined are not downloaded again, and take up room only once when both servers' folders are on the same drive. They are then the same file, so changing one by hand changes it for both.
 
+Your graphics are yours on every server: only what a server's owner has set on purpose holds while you play there.
+
 If the address or the password changes, change it under **Settings** on the server's page. You need not join again.
 
 ### The address
@@ -198,7 +203,7 @@ Lerevar says what is wrong and what you can do. If that does not help, send its 
 
 Lerevar downloads and runs a TES3MP build, so **which repository that build comes from is your decision, never the server's**. The app trusts the official `tes3mp/tes3mp` repository and the MundusPatensMP fork (`loragea/MundusPatensMP`) out of the box, and **Settings → Trusted runtime sources** is where you add another — a fork whose releases you want to run — by typing its `owner/name` yourself.
 
-A TES3MP server lets in only players whose TES3MP is the same build as its own. So at every sync, and before every launch, the server tells Lerevar which build it runs, and Lerevar compares that with your copy, wherever you got it from. If they differ, Lerevar holds the launch and says so. When the server also names a version you do not have, Lerevar offers to install it. Otherwise it shows you the download page the server links to, if it has one, or asks you to find out from its owner which build to use. Lerevar does not check that page and downloads nothing from it: you open it in your browser and judge for yourself. Once you have the build, choose it under **TES3MP** on the server's page in Lerevar. Your mods and settings stay as they are. A server that does not say which build it runs is compared by the name of the version alone.
+A TES3MP server lets in only players whose TES3MP is the same build as its own. So at every sync, and before every launch, the server tells Lerevar which build it runs, and Lerevar compares that with your copy, wherever you got it from. If they differ, Lerevar holds the launch and says so. It also says so right after you join, before it downloads the server's mods, which you can do all the same. When the server also names a version you do not have, Lerevar offers to install it. Otherwise it shows you the download page the server links to, if it has one, or asks you to find out from its owner which build to use. Lerevar does not check that page and downloads nothing from it: you open it in your browser and judge for yourself. Once you have the build, choose it under **TES3MP** on the server's page in Lerevar. Your mods and settings stay as they are. A server that does not say which build it runs is compared by the name of the version alone.
 
 That never decides where a build comes from. If the server also suggests a repository you have not trusted, Lerevar tells you so and downloads nothing from it — it looks for the required version in the repository your instance already uses instead. A server owner running a fork will tell you which repository to add.
 
@@ -325,9 +330,9 @@ User data lives under a configurable **root path** (chosen in onboarding). Each 
 
 1. **Manifest** — JSON describing packages (mod folders), file paths, SHA-256 hashes, plugin load order, TES3MP server port, and optional password metadata.
 2. **Hosting** — When the host uses **Save & host manifest**, Lerevar writes the manifest and registers the instance as the active sync host. The local sync server serves manifest and file endpoints to authenticated clients.
-3. **Client sync** — Synced instances call the remote host’s Lerevar sync port (with optional `X-Lerevar-Sync-Password`). The client compares remote manifest hash and `last_synced_at`; if outdated, it downloads only changed or missing files.
+3. **Client sync** — Synced instances call the remote host’s Lerevar sync port (with optional `X-Lerevar-Sync-Password`). The client downloads only changed or missing files. It hashes a file once, and again only when its size or the time it was last written to has changed. A download that broke goes on where it stopped, by itself for about a minute and otherwise at the next sync.
 4. **Validation** — Before launch, Lerevar verifies on-disk files against the manifest and resolves OpenMW load order from the synced data.
-5. **Launch** — OpenMW launch cfg is written to an instance overlay; TES3MP client cfg is updated with host, game port, and password. For owned instances connecting locally, client cfg targets `127.0.0.1` with settings read from the instance server cfg.
+5. **Launch** — OpenMW launch cfg is written to an instance overlay, and the OpenMW settings that the host has set are put over the player's own until the game ends; TES3MP client cfg is updated with host, game port, and password. For owned instances connecting locally, client cfg targets `127.0.0.1` with settings read from the instance server cfg.
 
 Sync is incremental: hosts republish after changes; clients pull deltas rather than full redownloads when possible.
 

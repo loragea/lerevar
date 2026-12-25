@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Lerevar</title>
+  <path d="M0 16C1 8 6 1 15.500 1S31 8 32 16V19L29 20.500L31 31H1L3 20.500L0 19Z" fill="#14262b"/>
+  <path d="M6 20H11V30H3.500Z" fill="#f3e0ba"/><path d="M13 20H19V30H13Z" fill="#f3e0ba"/><path d="M21 20H26L28.500 30H21Z" fill="#f3e0ba"/>
+  <path d="M1 16H31V18L27 20H5L1 18Z" fill="#f4b04a"/>
+  <path d="M1 16C2 9 7 2 15.500 2S30 9 31 16Z" fill="#2f9a89"/>
+  <path d="M1 16C2 9 7 2 15.500 2H18C11 4 7 9 6.500 16Z" fill="#6ed0b8"/>
+</svg>

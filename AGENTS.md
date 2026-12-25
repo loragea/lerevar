@@ -20,14 +20,16 @@ Tauri 2 application, three parts:
     `admins.json` token store and the role→capability table behind the
     server's `/admin` routes), the co-admin's side of those routes
     (`admin_client/`: the HTTP client, `server.rs` for what a co-admin sees and
-    changes on one server, `settings.rs` for its name, player limit and password,
-    `servers.rs` for the servers of a host, `saved_hosts.rs` for the tokens the app remembers — which never go
+    changes on one server, `settings.rs` for its name, player limit, password and
+    public listing, `servers.rs` for the servers of a host, `saved_hosts.rs` for the tokens the app remembers — which never go
     to the web view, a log or an event — and `upload.rs`), the embedded HTTP server (`lerevar_server/`),
     the servers a host runs beside its first one, each below its name in the
     address (`hosted_servers/`; `list.rs` is the format of `servers.json`,
     `list_file.rs` writes it, `manage.rs`, `making.rs` and `settings.rs` are what co-admins do
     to the servers, `copying.rs` copies one and `deletion.rs` is the only code that
     deletes one),
+    how much of a disk uploads and copies may take (`disk_room.rs`; `admin/upload.rs` has
+    the limits of co-admins),
     process management (`process_manager/`; `orderly_end.rs` asks a game server to
     end by itself before it is killed, and `fence/` is what a headless Linux host starts it
     in: `view.rs` says what it sees, `filter.rs` which system calls it may make, and
@@ -94,6 +96,8 @@ repo root (see below) — not `src-tauri/bindings/`, which no longer exists.
 - `pnpm tauri build` — release build.
 - `pnpm dev` / `pnpm build` — frontend only.
 - `pnpm typecheck` — TypeScript check; `pnpm format` — Prettier.
+- `node scripts/draw-icons.mjs` — draws every file in `src-tauri/icons/` from the
+  SVGs in `src/assets/icon/`, after a change to them.
 - `cargo check --workspace` / `cargo test --workspace` inside `src-tauri/` for
   backend-only work. **Pass `--workspace`**: `src-tauri/` is both the workspace
   root and the `lerevar` package, so a bare `cargo test` runs only that
@@ -171,6 +175,8 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   `CI` environment variable makes the tests of the fence fail where they cannot run.
 - **Never write into a synced mod file.** It may be a hard link that another joined
   server has too (`sync_client/shared_files.rs`). Put a new file in its place.
+  Only the part of an unfinished download is written into, and a file with the name
+  of one is never linked (`sync_client/part_file.rs`).
 - **Every instance has its own settings folder,** `<instance>/profile`, shared with
   no other instance and no OpenMW installed outside Lerevar
   (`process_manager/profile.rs`). On Windows two things cannot be told to use it:

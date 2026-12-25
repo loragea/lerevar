@@ -5,8 +5,11 @@ pub mod fetch;
 pub mod game_files;
 pub mod host_address;
 pub mod metadata;
+mod one_file;
+mod part_file;
 pub mod progress;
 pub mod resolve;
+mod room;
 pub mod shared_files;
 pub mod sync;
 pub mod sync_state;
@@ -28,6 +31,7 @@ pub use resolve::{
 };
 pub use shared_files::other_joined_servers;
 pub use sync::{
-    check_instance_runtime, record_sync, run_instance_sync, sync_if_needed, touch_last_synced,
+    check_instance_runtime, mismatch_before_first_sync, record_sync, run_instance_sync,
+    sync_if_needed, touch_last_synced,
 };
 pub use types::*;

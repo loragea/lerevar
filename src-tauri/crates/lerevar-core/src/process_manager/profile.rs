@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
+use super::server_logs::remove_old_server_logs;
 use crate::instance_setup::{instance_tes3mp_dir, openmw_runtime_version, OpenFolder};
 use crate::openmw_ini_importer::{copy_file, resolve_openmw_global_paths, OpenMwPaths};
 use crate::runtime::TargetPlatform;
@@ -159,14 +160,15 @@ fn relative_profile(instance_root: &Path, exe_dir: &Path) -> Option<PathBuf> {
     Some(up.join(PROFILE_DIR_NAME))
 }
 
-/// Has the server keep to the instance's profile. Only on Linux: elsewhere it goes by the
-/// fixed folder, whatever the version.
+/// Has the server keep to the instance's profile, and clears away its oldest logs there.
+/// Only on Linux: elsewhere it goes by the fixed folder, whatever the version.
 pub(super) fn direct_server(command: &mut Command, instance_root: &Path) -> Result<(), String> {
     if TargetPlatform::current() != TargetPlatform::Linux {
         return Ok(());
     }
     let dir = profile_dir(instance_root)?;
     make_server_folders(&dir)?;
+    remove_old_server_logs(&dir, &config_dir(Path::new("")));
     command
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_DATA_HOME", dir.join("data"))

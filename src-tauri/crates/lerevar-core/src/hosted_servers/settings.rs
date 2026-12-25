@@ -1,5 +1,5 @@
 //! What co-admins change of a server that is there: its display name, how many can play
-//! on it, and its password.
+//! on it, its password, and whether TES3MP's public list shows it.
 //!
 //! **All of it is in force from the next start of the game on,** and not before. The
 //! change is written to the server's cfg, which every start reads (`game_server.rs`), and
@@ -40,6 +40,7 @@ pub(super) struct Values<'a> {
     pub display_name: Option<&'a str>,
     pub password: Option<&'a str>,
     pub max_players: Option<u32>,
+    pub listed: Option<bool>,
 }
 
 impl Values<'_> {
@@ -134,9 +135,13 @@ impl HostedServers {
         let wait_for_restart = started_with(ctx).is_some_and(|with| {
             let of = |settings: &Tes3mpServerSettings| {
                 let Tes3mpServerSettings {
-                    hostname, password, ..
+                    hostname,
+                    password,
+                    max_players,
+                    listed,
+                    ..
                 } = settings.clone();
-                (hostname, password, settings.max_players)
+                (hostname, password, max_players, listed)
             };
             of(&with) != of(&cfg) || hosted.name != of_the_next_start
         });
@@ -146,6 +151,7 @@ impl HostedServers {
             display_name_fixed_because: fixed_because,
             max_players: cfg.max_players,
             has_password: require_server_password(false, &cfg.password).is_ok(),
+            listed_publicly: Some(cfg.listed),
             wait_for_restart,
         })
     }
@@ -173,6 +179,7 @@ impl HostedServers {
             display_name: change.display_name.as_deref(),
             password: change.password.as_deref(),
             max_players: change.max_players,
+            listed: change.listed_publicly,
         };
         values.check(ctx.open_servers_allowed)?;
         let hosted = Hosted::of(ctx)?;
@@ -215,13 +222,15 @@ impl HostedServers {
                 ))
             })
         };
-        if !supervised {
+        // Nor is one shown to strangers that they could join.
+        if !supervised || values.listed == Some(true) {
             may_be_in_force(values.password.unwrap_or(&before.password))?;
         }
         let cfg = ServerCfg {
             hostname: values.display_name,
             max_players: values.max_players,
             password: values.password,
+            listed: values.listed,
             ..ServerCfg::default()
         };
         let write_cfg = || cfg.write(&hosted.tes3mp_dir);
@@ -305,7 +314,14 @@ impl Values<'_> {
         });
         let named = self.display_name.map(|name| format!("called {name:?}"));
         let players = self.max_players.map(|players| format!("{players} players"));
-        let all: Vec<_> = [named, players, password].into_iter().flatten().collect();
+        let listed = self.listed.map(|listed| {
+            let words = ["not listed publicly", "listed publicly"];
+            words[usize::from(listed)].to_string()
+        });
+        let all: Vec<_> = [named, players, password, listed]
+            .into_iter()
+            .flatten()
+            .collect();
         all.join(", ")
     }
 }

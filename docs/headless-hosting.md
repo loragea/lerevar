@@ -547,17 +547,24 @@ player's game does. `--check` and every start warn about it.
 settings that the app's settings page edits. Every manifest rebuild reads it:
 at daemon start (unless `--no-manifest-rebuild`) and on each
 `POST /admin/apply`. `--scan` on its own does not read it; the rebuild that
-follows does. A missing file means the defaults. A rebuild writes the file back
-normalized: missing defaults are filled in and blank or `#` lines are dropped
-from `openmwCfgOverrides`. Invalid JSON fails the rebuild.
+follows does. A missing file means the defaults of the gameplay settings, and that each
+player chooses their own graphics. A rebuild writes the file back normalized: gameplay
+settings that are missing get their defaults, and blank or `#` lines are dropped from
+`openmwCfgOverrides`. Invalid JSON fails the rebuild.
 
 The fields:
 
+- `version`: `2`. A file of version 1 holds a default for every graphics setting, whether
+  you had touched it or not. The first rebuild takes out of its `openmwSettings` what
+  equals such a default, and `[Graphics]`, which never did anything. The log names once
+  what went and what is still sent.
 - `tes3mpGameSettings`: gameplay settings TES3MP enforces, written into the
   `config.gameSettings` block of the server's `server/scripts/config.lua`, e.g.
   `[{"name": "best attack", "value": {"boolean": false}}]`.
-- `openmwSettings`: `settings.cfg` values by section and key, e.g.
-  `{"Shaders": {"auto use object normal maps": {"boolean": true}}}`.
+- `openmwSettings`: the `settings.cfg` values that are to hold for every player, by
+  section and key, e.g. `{"Shaders": {"auto use object normal maps": {"boolean": true}}}`.
+  Each player keeps their own value of any setting that is not here. To give one back
+  to them, take it out.
 - `openmwCfgOverrides`: extra `openmw.cfg` lines, one string each, e.g.
   `["fallback=Weather_Clear_Sky_Night_Color,0,0,0"]`. Only `content`,
   `encoding`, `fallback`, `fallback-archive` and `groundcover` are taken. Other
@@ -572,9 +579,10 @@ prefix` and `recast mesh path prefix` in `[Navigator]`.
 
 The manifest carries the whole file, so players receive changes on their next
 sync. Their client applies the OpenMW settings only while TES3MP runs and takes
-them out of the player's own afterwards. The TES3MP server
-reads `config.lua` only when it starts, so a change to `tes3mpGameSettings`
-takes effect after a server restart.
+them out of the player's own afterwards.
+
+The TES3MP server reads `config.lua` only when it starts, so a change to
+`tes3mpGameSettings` takes effect after a server restart.
 
 ## Run it
 
@@ -615,8 +623,9 @@ A normal run does this, in order:
 4. Launch the TES3MP dedicated server in [its fence](#the-fence-round-the-game-server),
    piping its output into the log.
 5. Wait, and [start the game server again](#when-the-game-server-goes-down) if it
-   goes down. On SIGTERM/SIGINT: [end the game server](#how-a-game-server-ends),
-   deactivate hosting, exit 0.
+   goes down. On SIGTERM, Ctrl+C, or SIGHUP when its terminal is closed:
+   [end the game server](#how-a-game-server-ends), deactivate hosting, exit 0. Started
+   with `nohup`, it goes on when the terminal is closed.
 
 Rebuilding costs a checksum pass over the whole data directory at every start
 (seconds for a small list, longer for a big one). `--no-manifest-rebuild` skips
@@ -658,6 +667,10 @@ co-admin applies.
 A start does not look for changed mods. The game server requires the plugins of the
 manifest that players are served, until a restart of the daemon or an apply builds a new
 one.
+
+TES3MP also begins a log file of its own at every start,
+`<instance>/profile/config/openmw/tes3mp-server-<time>.log`. The daemon keeps the ten newest
+of each server. What they say is in the daemon's log too, for as long as that goes back.
 
 A game server that you stop by hand comes back too. Stop the daemon instead, or run it
 with `--sync-only`.
@@ -823,7 +836,7 @@ change that a co-admin makes, and keeps what it does not know. A server that you
 listed as not started. It starts with the daemon, or when a co-admin
 [restores](#removing-a-server) it. A new `displayName` is what players are told from the next
 start of that server's game on, as when a [co-admin changes
-it](#changing-the-name-the-player-limit-and-the-password). The `hostname` in the server's cfg,
+it](#changing-the-settings-of-a-server). The `hostname` in the server's cfg,
 which TES3MP itself shows, is yours to change then. If the file cannot be read, the daemon
 changes nothing in it and refuses with that reason.
 
@@ -834,8 +847,8 @@ players of another server as long as it runs the same TES3MP build as the first.
 
 ## Co-admins
 
-A co-admin is somebody you let change the host's mod list and the [name, player limit and
-password](#changing-the-name-the-player-limit-and-the-password) of its servers, and
+A co-admin is somebody you let change the host's mod list and the
+[settings](#changing-the-settings-of-a-server) of its servers, as the name and the password, and
 [make](#making-a-server) and [remove](#removing-a-server) servers beside the first, without
 giving them a shell. On a host with [several servers](#more-than-one-server) they are co-admins of all
 of them. They do it [in the desktop app](#in-the-desktop-app), with
@@ -905,7 +918,8 @@ and has a button that copies the address for players.
 On a server's page a co-admin sees whether the game server runs and with which mod
 list, uploads archives, edits the load order, applies or throws away what is staged,
 restarts the game server, sets the TES3MP download page, and [changes the name, the
-player limit and the password](#changing-the-name-the-player-limit-and-the-password).
+player limit, the password and whether TES3MP's server browser shows the
+server](#changing-the-settings-of-a-server).
 The page says when a restart is due for a change to count.
 
 On the list, or at the bottom of the one server's page, **New server**
@@ -981,12 +995,28 @@ its contents become the package; anything else is taken as-is, and only one
 level is ever removed. A name that already exists in `data/` means *replace at
 apply*, which `status` reports. A name is one plain path segment: no `/`, no
 `..`, no `.`-leading or reserved names (`data`, `tes3mp`, `.lerevar`), at most
-128 characters. An archive with a symbolic link in it is refused. The body limit
-on this route only is **4 GiB**; if you front the daemon with a reverse proxy,
-raise its limit for `PUT /admin/packages/*` too, and for `PUT
-/<name>/admin/packages/*` with [more servers](#more-than-one-server). Others can
+128 characters. An archive with a symbolic link in it is refused. If you front the
+daemon with a reverse proxy, raise its body limit for `PUT /admin/packages/*`, and for
+`PUT /<name>/admin/packages/*` with [more servers](#more-than-one-server). Others can
 go on changing and applying things while an upload is on its way. One that is
-broken off before all of it has arrived leaves nothing behind.
+broken off before all of it has arrived leaves nothing behind, and so does one that is
+refused. One of which nothing arrives for ten minutes is broken off.
+
+**How much of the disk uploads can take.** An archive can have 4 GiB and 200,000 files. All
+that is uploaded to one server and not applied yet can take 20 GiB together: what is staged,
+as it is unpacked, and the archives that are on their way. More than that is a `413`. To
+change it, say how many GiB in [the config](#4-the-lerevar-config-file) and restart the
+daemon:
+
+```json
+"uploadLimitGib": 40
+```
+
+2 GiB of the disk stay free besides, so that the world can still be saved. An upload that
+would take of those is a `507`, before its first byte where that can be known: the archive
+and what is in it are both there while it is unpacked. The answer says how much is free and
+how much it takes. An apply moves what is staged and needs next to no room. It is refused,
+with nothing changed, if less than 256 MiB are free and it deletes nothing that makes room.
 
 **Set the load order.** The body is exactly the `load-order.json` document the
 desktop app writes, so the rules are that file's rules; on top of them an entry
@@ -1054,7 +1084,7 @@ manifest rebuild takes. A restart is serialized with apply: a `409` means one
 of the two is already running. It is also a `409` on a `--sync-only` daemon,
 which has no game server to restart.
 
-### Changing the name, the player limit and the password
+### Changing the settings of a server
 
 At a server's own address, so `$H/admin/settings` for the first server and
 `$H/friday/admin/settings` for `friday`:
@@ -1071,7 +1101,8 @@ with one or more of these in `change.json`:
 {
   "displayName": "Friday evenings",
   "password": "...",
-  "maxPlayers": 8
+  "maxPlayers": 8,
+  "listedPublicly": false
 }
 ```
 
@@ -1083,9 +1114,14 @@ Both answer with the settings as they are now:
   "displayNameFixedBecause": null,
   "maxPlayers": 8,
   "hasPassword": true,
+  "listedPublicly": false,
   "waitForRestart": true
 }
 ```
+
+`listedPublicly` is `enabled` under `[MasterServer]` in the cfg: whether the server is in
+TES3MP's public server browser, where strangers see it. It cannot be set to `true` for a server
+without a password, unless the owner [allows open servers](#2-a-tes3mp-server-install).
 
 **A change is in force from the next start of the game,** all of it together. Until then the
 game and syncing both ask for the old password, players are told the old name, and whoever
@@ -1109,12 +1145,13 @@ the daemon is stopped between the two, it finishes that when it starts: `renamed
 list is its note for that.
 
 **What stays the owner's:** the name of the first server, which is in the config, and
-`displayNameFixedBecause` says so; the address, the game port and whether the server is listed
-publicly; and whether a server may be without a password (`allowServersWithoutPassword`).
+`displayNameFixedBecause` says so; the address and the game port; and whether a server may be
+without a password (`allowServersWithoutPassword`).
 `maxPlayers` is `null` when the cfg does not say how many can play.
 
 It answers `400` to a value that will not do and to a field that it does not know, and `409` to
-a new name for the first server and while another change is made. Then nothing is changed. On a
+a new name for the first server, to listing a server that has no password, and while another
+change is made. Then nothing is changed. On a
 server that the desktop app hosts it is `409` too. No answer has the password and nor does the
 log, which says who changed the one of which server. TES3MP's own log file in the server's
 `profile/` is another matter: TES3MP writes there what a refused player gave as the password,
@@ -1161,8 +1198,8 @@ with the name behind it, `https://mw.example.org/friday`.
   Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
   their path in the load order (`baseGameData`) and never copied.
 - The lowest of the `gamePorts` that no server has, and the password and the display name
-  from the request. Co-admins can [change these two](#changing-the-name-the-player-limit-and-the-password).
-  It is not listed publicly, and only the owner can change that, in its cfg.
+  from the request. Co-admins can [change these two](#changing-the-settings-of-a-server).
+  It is not listed publicly, whatever the other one is, until a co-admin changes that there too.
 - The page where players find the TES3MP, if there is one.
 
 Links are copied as what they lead to, so the new server shares no file with the other. One
@@ -1304,13 +1341,14 @@ given to the front, in that sequence, and leaves everything else in its
 existing relative order behind them. `load-order get [--pending]` and
 `load-order set <file.json>` are there for an edit none of those cover.
 
-`settings` shows the display name, the player limit and whether there is a password, and
-`settings set` [changes them](#changing-the-name-the-player-limit-and-the-password):
+`settings` shows the display name, the player limit, whether there is a password and whether the
+server is listed publicly, and `settings set` [changes them](#changing-the-settings-of-a-server):
 
 ```
 lerevar-cli admin --host $H settings
 lerevar-cli admin --host $H settings set --max-players 12 --password-file new.password
 lerevar-cli admin --host $H --server friday settings set --display-name "Friday evenings"
+lerevar-cli admin --host $H --server friday settings set --listed true
 ```
 
 `--password-from-env` takes the new password from `LEREVAR_SERVER_PASSWORD` instead of a file.
@@ -1458,7 +1496,8 @@ certificate once, at startup. Add the restart to the renewal:
 sudo certbot renew --deploy-hook 'systemctl restart lerevar-host'
 ```
 
-A restart drops connected clients mid-sync; they resume on their next attempt.
+A restart drops connected clients mid-sync. They try again by themselves for
+about a minute, and go on where they stopped.
 If the certificate is within 14 days of expiring, both startup and `--check`
 say so — which, with no hot reload, means renewal has silently stopped
 happening.
@@ -1723,7 +1762,7 @@ not hashed, not served, and not required of clients.
 **Change the game port, password, or player cap.** Edit
 `tes3mp-server-default.cfg` and restart. The new values propagate to clients
 through the manifest. Co-admins change the last two
-[without a shell](#changing-the-name-the-player-limit-and-the-password).
+[without a shell](#changing-the-settings-of-a-server).
 
 **Change the sync port.** Edit `syncPort` in the config and restart, or pass
 `--port` for a one-off (e.g. to test a second instance without touching the

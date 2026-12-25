@@ -4,16 +4,22 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::instance_data::{manifest_path, LerevarManifest, ManifestFileEntry};
+use crate::instance_data::{
+    manifest_path, package_abs_path, replace_file, LerevarManifest, ManifestFileEntry,
+};
+use crate::sync_client::part_file::{kept_bytes, part_path};
 use crate::sync_client::types::InstanceSyncStatus;
 
 const SYNC_STATE_FILE: &str = "sync-state.json";
-const SAVE_EVERY_N_FILES: u64 = 25;
+/// The whole list is written each time, and it can be tens of thousands of files long.
+/// A file that finished since the last time is only hashed again.
+const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
 fn sync_state_path(data_dir: &Path) -> PathBuf {
     manifest_path(data_dir)
@@ -37,6 +43,36 @@ fn file_key(package_id: &str, relative_path: &str) -> String {
 pub struct SyncStateFile {
     pub manifest_generated_at: String,
     pub completed: HashMap<String, String>,
+    /// What each of those files looked like when it was hashed. One without a record,
+    /// which is how an older version left them all, is hashed once more.
+    #[serde(default)]
+    looks: HashMap<String, FileLook>,
+}
+
+/// The size of a file and when it was last written to: what tells a file that somebody
+/// changed from one that is as it was, without reading it. Whoever changes a file, keeps
+/// its size and sets its time back is not noticed before a forced sync.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileLook {
+    size: u64,
+    /// Nanoseconds since 1970, or 0 where the disk keeps no such time.
+    modified: u64,
+}
+
+impl FileLook {
+    /// `None` if there is no file.
+    pub fn at(path: &Path) -> Option<Self> {
+        let about = std::fs::metadata(path)
+            .ok()
+            .filter(|about| about.is_file())?;
+        let modified = about.modified().ok();
+        let since = modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+        Some(Self {
+            size: about.len(),
+            modified: since.map_or(0, |since| since.as_nanos() as u64),
+        })
+    }
 }
 
 impl SyncStateFile {
@@ -44,7 +80,40 @@ impl SyncStateFile {
         Self {
             manifest_generated_at: manifest.generated_at.clone(),
             completed: HashMap::new(),
+            looks: HashMap::new(),
         }
+    }
+
+    /// Notes that the file with this look has the checksum of `entry`.
+    pub(crate) fn note(&mut self, package_id: &str, entry: &ManifestFileEntry, look: FileLook) {
+        let key = file_key(package_id, &entry.path);
+        self.completed.insert(key.clone(), entry.checksum.clone());
+        self.looks.insert(key, look);
+    }
+
+    /// What still holds for `manifest`: the files it lists with the checksum they had,
+    /// that look on the disk as they did then.
+    fn still_true(&self, data_dir: &Path, manifest: &LerevarManifest) -> Self {
+        let files: Vec<_> = manifest
+            .packages
+            .iter()
+            .flat_map(|package| package.files.iter().map(move |entry| (package, entry)))
+            .collect();
+        let same: Vec<_> = files
+            .into_par_iter()
+            .filter(|(package, entry)| self.is_verified(&package.id, entry))
+            .filter_map(|(package, entry)| {
+                let look = *self.looks.get(&file_key(&package.id, &entry.path))?;
+                let folder = package_abs_path(data_dir, &package.relative_dir);
+                (FileLook::at(&folder.join(&entry.path)) == Some(look))
+                    .then_some((package, entry, look))
+            })
+            .collect();
+        let mut state = Self::new(manifest);
+        for (package, entry, look) in same {
+            state.note(&package.id, entry, look);
+        }
+        state
     }
 
     fn matches_manifest(&self, manifest: &LerevarManifest) -> bool {
@@ -83,6 +152,9 @@ pub fn count_verified_in_manifest(
     (bytes, files)
 }
 
+/// Which files of `manifest` are on the disk and need not be hashed again. A file that was
+/// changed or removed since it was hashed is not among them (see [`FileLook`]), and one
+/// that a new manifest lists as before is.
 pub fn load_sync_state(
     data_dir: &Path,
     manifest: &LerevarManifest,
@@ -94,15 +166,12 @@ pub fn load_sync_state(
 
     let contents =
         std::fs::read_to_string(&path).map_err(|e| format!("Failed to read sync state: {e}"))?;
-    let mut state: SyncStateFile =
-        serde_json::from_str(&contents).map_err(|e| format!("Invalid sync-state.json: {e}"))?;
-
-    if !state.matches_manifest(manifest) {
-        state = SyncStateFile::new(manifest);
-        save_sync_state_file(data_dir, &state)?;
-    }
-
-    Ok(state)
+    // It only saves work, so one that cannot be read must not end every sync.
+    let state = serde_json::from_str(&contents).unwrap_or_else(|error| {
+        log::warn!("Every file is checked again: invalid sync-state.json: {error}");
+        SyncStateFile::new(manifest)
+    });
+    Ok(state.still_true(data_dir, manifest))
 }
 
 pub(crate) fn save_sync_state_file(data_dir: &Path, state: &SyncStateFile) -> Result<(), String> {
@@ -110,9 +179,8 @@ pub(crate) fn save_sync_state_file(data_dir: &Path, state: &SyncStateFile) -> Re
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| format!("Failed to write sync state: {e}"))?;
-    Ok(())
+    let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
+    replace_file(&path, json.as_bytes()).map_err(|e| format!("Failed to write sync state: {e}"))
 }
 
 pub fn clear_sync_state(data_dir: &Path) -> Result<(), String> {
@@ -143,7 +211,7 @@ pub struct SharedSyncState {
     data_dir: PathBuf,
     inner: Mutex<SyncStateFile>,
     dirty: Mutex<bool>,
-    saves_since_flush: Mutex<u64>,
+    last_save: Mutex<Instant>,
 }
 
 impl SharedSyncState {
@@ -153,7 +221,7 @@ impl SharedSyncState {
             data_dir: data_dir.to_path_buf(),
             inner: Mutex::new(state),
             dirty: Mutex::new(false),
-            saves_since_flush: Mutex::new(0),
+            last_save: Mutex::new(Instant::now()),
         }))
     }
 
@@ -175,63 +243,47 @@ impl SharedSyncState {
         &self,
         package_id: &str,
         entry: &ManifestFileEntry,
-        checksum: &str,
+        look: FileLook,
     ) -> Result<(), String> {
-        {
-            let mut guard = self
-                .inner
-                .lock()
-                .map_err(|_| "Sync state lock poisoned".to_string())?;
-            guard
-                .completed
-                .insert(file_key(package_id, &entry.path), checksum.to_string());
-        }
-
-        if let Ok(mut dirty) = self.dirty.lock() {
-            *dirty = true;
-        }
-
-        let mut saves = self
-            .saves_since_flush
+        self.note(|state| state.note(package_id, entry, look))?;
+        let mut last_save = self
+            .last_save
             .lock()
             .map_err(|_| "Sync state lock poisoned".to_string())?;
-        *saves += 1;
-        if *saves >= SAVE_EVERY_N_FILES {
-            *saves = 0;
-            drop(saves);
-            self.flush()?;
+        if last_save.elapsed() < SAVE_INTERVAL {
+            return Ok(());
         }
-
-        Ok(())
+        *last_save = Instant::now();
+        drop(last_save);
+        self.flush()
     }
 
     pub fn mark_verified_batch(
         &self,
-        items: &[(String, ManifestFileEntry, String)],
+        items: &[(String, ManifestFileEntry, FileLook)],
     ) -> Result<(), String> {
         if items.is_empty() {
             return Ok(());
         }
-
-        {
-            let mut guard = self
-                .inner
-                .lock()
-                .map_err(|_| "Sync state lock poisoned".to_string())?;
-            for (package_id, entry, checksum) in items {
-                guard
-                    .completed
-                    .insert(file_key(package_id, &entry.path), checksum.clone());
+        self.note(|state| {
+            for (package_id, entry, look) in items {
+                state.note(package_id, entry, *look);
             }
-        }
+        })?;
+        self.flush()
+    }
 
+    fn note(&self, change: impl FnOnce(&mut SyncStateFile)) -> Result<(), String> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "Sync state lock poisoned".to_string())?;
+        change(&mut guard);
+        drop(guard);
         if let Ok(mut dirty) = self.dirty.lock() {
             *dirty = true;
         }
-        if let Ok(mut saves) = self.saves_since_flush.lock() {
-            *saves = 0;
-        }
-        self.flush()
+        Ok(())
     }
 
     pub fn flush(&self) -> Result<(), String> {
@@ -355,21 +407,19 @@ pub fn adopt_existing_files_into_state(
     let candidates_total = candidates.len() as u64;
     let progress_counter = Arc::new(AtomicU64::new(0));
 
-    let adopted_items: Vec<(String, ManifestFileEntry, String)> = candidates
+    let adopted_items: Vec<(String, ManifestFileEntry, FileLook)> = candidates
         .par_iter()
         .filter(|_| !cancel.load(Ordering::Relaxed))
         .map(|candidate| {
+            // Before it is read: whoever changes it meanwhile is noticed next time.
+            let look = FileLook::at(&candidate.path);
             let checksum = hash_file_checksum(&candidate.path)?;
             let processed = progress_counter.fetch_add(1, Ordering::Relaxed) + 1;
 
             let adopted = if checksum == candidate.entry.checksum {
                 bytes_newly_verified.fetch_add(candidate.entry.size, Ordering::Relaxed);
                 files_newly_verified.fetch_add(1, Ordering::Relaxed);
-                Some((
-                    candidate.package_id.clone(),
-                    candidate.entry.clone(),
-                    checksum,
-                ))
+                look.map(|look| (candidate.package_id.clone(), candidate.entry.clone(), look))
             } else {
                 None
             };
@@ -390,7 +440,7 @@ pub fn adopt_existing_files_into_state(
                 }
             }
 
-            Ok::<Option<(String, ManifestFileEntry, String)>, String>(adopted)
+            Ok::<Option<(String, ManifestFileEntry, FileLook)>, String>(adopted)
         })
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
@@ -444,6 +494,10 @@ pub fn instance_sync_status(
             if state.is_verified(&package.id, file) {
                 files_verified += 1;
                 bytes_verified = bytes_verified.saturating_add(file.size);
+            } else {
+                let folder = package_abs_path(data_dir, &package.relative_dir);
+                let part = part_path(&folder.join(&file.path), &file.checksum);
+                bytes_verified = bytes_verified.saturating_add(kept_bytes(&part, file.size));
             }
         }
     }

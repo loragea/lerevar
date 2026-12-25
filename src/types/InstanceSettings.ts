@@ -2,7 +2,12 @@
 import type { SettingValue } from "./SettingValue";
 import type { Tes3mpGameSettingEntry } from "./Tes3mpGameSettingEntry";
 
-export type InstanceSettings = { version: number, tes3mpGameSettings: Array<Tes3mpGameSettingEntry>, openmwSettings: { [key in string]: { [key in string]: SettingValue } }, 
+export type InstanceSettings = { version: number, tes3mpGameSettings: Array<Tes3mpGameSettingEntry>, 
+/**
+ * `settings.cfg` values by section and key: those that the host has set. Every other
+ * setting is each player's own.
+ */
+openmwSettings: { [key in string]: { [key in string]: SettingValue } }, 
 /**
  * Extra `key=value` lines appended to `openmw.launch.cfg` (e.g. `groundcover=SomeMod.esp`).
  */

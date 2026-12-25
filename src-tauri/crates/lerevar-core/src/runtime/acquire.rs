@@ -1,7 +1,8 @@
 //! Installing a TES3MP runtime into an instance's `tes3mp/` directory.
 
+use std::cell::Cell;
 use std::fs::File;
-use std::io::{copy, Read};
+use std::io::{self, copy, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,7 +10,9 @@ use flate2::read::GzDecoder;
 use log::{info, warn};
 use tar::Archive;
 use tokio::io::AsyncWriteExt;
+use zip::CompressionMethod;
 
+use crate::disk_room::{Allowance, Counted};
 use crate::instance_data::{BackgroundOperationPhase, ProgressEmitter};
 use crate::reporter::EventSink;
 use crate::sync_client::patient_client;
@@ -214,9 +217,9 @@ async fn acquire_github_release(
     );
 
     if asset.name.ends_with(".zip") {
-        extract_zip(&temp.0, dest, progress)?;
+        extract_zip(&temp.0, dest, progress, &Allowance::unlimited())?;
     } else if asset.name.ends_with(".tar.gz") {
-        extract_tar_gz(&temp.0, dest)?;
+        extract_tar_gz(&temp.0, dest, &Allowance::unlimited())?;
     } else {
         return Err(format!(
             "Unsupported asset archive format for asset {}",
@@ -541,8 +544,8 @@ fn acquire_archive(
     );
 
     match format {
-        ArchiveFormat::Zip => extract_zip(archive, dest, progress),
-        ArchiveFormat::TarGz => extract_tar_gz(archive, dest),
+        ArchiveFormat::Zip => extract_zip(archive, dest, progress, &Allowance::unlimited()),
+        ArchiveFormat::TarGz => extract_tar_gz(archive, dest, &Allowance::unlimited()),
     }
 }
 
@@ -626,6 +629,77 @@ async fn stream_asset_to_file(
     Ok(downloaded)
 }
 
+/// The most that is read of a zip's list of files. It is held in memory, where it takes
+/// several times as much. A list of a hundred thousand files takes about half of this.
+const LONGEST_ZIP_LIST: u64 = 32 << 20;
+
+/// The most that is read of a tar between two of its files: names, which are held in memory.
+const LONGEST_TAR_NAMES: u64 = 1 << 20;
+
+/// The most that is read of the names of all folders in a tar, which are held to its end.
+const LONGEST_TAR_FOLDERS: u64 = 32 << 20;
+
+/// What an ordinary folder takes in a tar, and what may be left of the file before it.
+const TAR_FOLDER: u64 = 1024;
+
+/// How far back an entry of a zip may refer. All of that is held in memory, and an archive
+/// can ask for 4 GiB. Programs that pack with LZMA offer up to 64 MiB, or a little more.
+const LARGEST_DICTIONARY: u32 = 256 << 20;
+
+/// Reads on for as long as `may_be_read` allows, so that nobody can fill the memory.
+struct InMemory<'a, R> {
+    file: R,
+    may_be_read: &'a Cell<u64>,
+}
+
+impl<R: Read> Read for InMemory<'_, R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let read = self.file.read(into)?;
+        let left = self.may_be_read.get().checked_sub(read as u64);
+        let left = left.ok_or_else(|| io::Error::other("its list of files is too long"))?;
+        self.may_be_read.set(left);
+        Ok(read)
+    }
+}
+
+impl<R: Seek> Seek for InMemory<'_, R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+/// Refuses an entry that would take gigabytes of memory to unpack, however small it is.
+fn refuse_large_dictionary(
+    archive: &mut zip::ZipArchive<impl Read + Seek>,
+    index: usize,
+) -> Result<(), String> {
+    let mut entry = archive
+        .by_index_raw(index)
+        .map_err(|e| format!("Failed to read zip entry: {e}"))?;
+    let is_large = match entry.compression() {
+        CompressionMethod::Lzma => {
+            // A version, the length of what follows, a byte of settings, and the size.
+            let mut start = [0; 9];
+            entry
+                .read_exact(&mut start)
+                .map_err(|e| format!("Failed to read {}: {e}", entry.name()))?;
+            let [.., a, b, c, d] = start;
+            u32::from_le_bytes([a, b, c, d]) > LARGEST_DICTIONARY
+        }
+        // It has the size in each of its blocks. No usual program packs a zip like that.
+        CompressionMethod::Xz => true,
+        _ => false,
+    };
+    match is_large {
+        true => Err(format!(
+            "The archive packs {} in a way that takes too much memory to unpack. Pack it again \
+             as an ordinary zip.",
+            entry.name()
+        )),
+        false => Ok(()),
+    }
+}
+
 /// Extracts a zip archive, restoring unix permission bits on unix.
 ///
 /// The old in-memory extractor dropped them, which is harmless for the
@@ -636,14 +710,27 @@ pub(crate) fn extract_zip(
     archive_path: &Path,
     dest: &Path,
     progress: &mut ProgressEmitter,
+    allowance: &Allowance,
 ) -> Result<(), String> {
     let file = File::open(archive_path)
         .map_err(|e| format!("Failed to open {}: {e}", archive_path.display()))?;
+    let may_be_read = Cell::new(LONGEST_ZIP_LIST);
+    let file = InMemory {
+        file,
+        may_be_read: &may_be_read,
+    };
     let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))
         .map_err(|e| format!("Failed to read zip archive: {e}"))?;
+    may_be_read.set(u64::MAX);
+    // By what the archive says of itself. What is written is counted all the same.
+    let unpacked = archive.decompressed_size().unwrap_or(0);
+    allowance
+        .refuse_more_than_left(u64::try_from(unpacked).unwrap_or(u64::MAX))
+        .map_err(|e| e.to_string())?;
 
     let total = archive.len() as u64;
     for i in 0..archive.len() {
+        refuse_large_dictionary(&mut archive, i)?;
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("Failed to read zip entry {i}: {e}"))?;
@@ -651,6 +738,7 @@ pub(crate) fn extract_zip(
             continue;
         };
         let outpath = dest.join(relative_path);
+        allowance.take_entry().map_err(|e| e.to_string())?;
 
         if entry.name().ends_with('/') {
             std::fs::create_dir_all(&outpath)
@@ -660,9 +748,9 @@ pub(crate) fn extract_zip(
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
             }
-            let mut outfile = File::create(&outpath)
+            let outfile = File::create(&outpath)
                 .map_err(|e| format!("Failed to create {}: {e}", outpath.display()))?;
-            copy(&mut entry, &mut outfile)
+            copy(&mut entry, &mut Counted(outfile, allowance))
                 .map_err(|e| format!("Failed to write {}: {e}", outpath.display()))?;
         }
 
@@ -706,13 +794,71 @@ fn apply_unix_mode<R: std::io::Read>(
     Ok(())
 }
 
-pub(crate) fn extract_tar_gz(archive_path: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn extract_tar_gz(
+    archive_path: &Path,
+    dest: &Path,
+    allowance: &Allowance,
+) -> Result<(), String> {
     let file = File::open(archive_path)
         .map_err(|e| format!("Failed to open {}: {e}", archive_path.display()))?;
-    let tar = GzDecoder::new(std::io::BufReader::new(file));
-    Archive::new(tar)
-        .unpack(dest)
+    unpack_tar(GzDecoder::new(io::BufReader::new(file)), dest, allowance)
         .map_err(|e| format!("Failed to extract archive: {e}"))
+}
+
+/// Has the disk looked at while an archive is read.
+struct Watched<'a, R>(R, &'a Allowance);
+
+impl<R: Read> Read for Watched<'_, R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let read = self.0.read(into)?;
+        self.1.read_on(read as u64)?;
+        Ok(read)
+    }
+}
+
+/// Does what [`Archive::unpack`] does, and counts.
+fn unpack_tar(tar: impl Read, dest: &Path, allowance: &Allowance) -> io::Result<()> {
+    std::fs::create_dir_all(dest)?;
+    // Or a long path cannot be made on Windows.
+    let dest = &dest.canonicalize()?;
+    let may_be_read = Cell::new(u64::MAX);
+    let mut archive = Archive::new(InMemory {
+        file: Watched(tar, allowance),
+        may_be_read: &may_be_read,
+    });
+    let mut entries = archive.entries()?;
+    // Last, and the inner ones first: one may not let files be made in it.
+    let mut folders = Vec::new();
+    let mut names_of_folders = 0;
+    loop {
+        may_be_read.set(LONGEST_TAR_NAMES);
+        let Some(entry) = entries.next() else {
+            break;
+        };
+        let mut entry = entry?;
+        let read_of_it = LONGEST_TAR_NAMES - may_be_read.replace(u64::MAX);
+        allowance.take_entry()?;
+        if entry.header().entry_type().is_dir() {
+            names_of_folders += read_of_it.saturating_sub(TAR_FOLDER);
+            if names_of_folders > LONGEST_TAR_FOLDERS {
+                return Err(io::Error::other("its names of folders are too long"));
+            }
+            folders.push(entry);
+            continue;
+        }
+        // A file is not written past the size that the archive gives for it. One with
+        // holes takes up less room here, and as much on its way to players.
+        allowance.refuse_more_than_left(entry.size())?;
+        allowance.take(entry.size())?;
+        entry.unpack_in(dest)?;
+        // What is left of one that was passed over is no name.
+        copy(&mut entry, &mut io::sink())?;
+    }
+    folders.sort_by(|a, b| b.path_bytes().cmp(&a.path_bytes()));
+    for mut folder in folders {
+        folder.unpack_in(dest)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -742,6 +888,130 @@ mod tests {
             "test".to_string(),
             "test".to_string(),
         )
+    }
+
+    /// Whoever unpacks a tar holds the names in it in memory.
+    #[test]
+    fn a_tar_with_an_endless_name_is_refused() {
+        let scratch = scratch("endless-name");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_path("././@LongLink").unwrap();
+        header.set_entry_type(tar::EntryType::GNULongName);
+        let name = vec![b'a'; 4 << 20];
+        header.set_size(name.len() as u64);
+        header.set_cksum();
+        builder.append(&header, &name[..]).unwrap();
+        let tar = builder.into_inner().unwrap();
+        let error = unpack_tar(&tar[..], &scratch.0, &Allowance::unlimited()).unwrap_err();
+        assert!(format!("{error:?}").contains("too long"), "{error:?}");
+    }
+
+    /// Each name is as long as one may be, and all of them are held until the end.
+    #[test]
+    fn a_tar_with_many_long_names_of_folders_is_refused() {
+        let scratch = scratch("long-folders");
+        let mut builder = tar::Builder::new(Vec::new());
+        let name = vec![b'a'; 1000 << 10];
+        for _ in 0..40 {
+            let mut header = tar::Header::new_gnu();
+            header.set_path("././@LongLink").unwrap();
+            header.set_entry_type(tar::EntryType::GNULongName);
+            header.set_size(name.len() as u64);
+            header.set_cksum();
+            builder.append(&header, &name[..]).unwrap();
+            let mut header = tar::Header::new_gnu();
+            header.set_path("a/").unwrap();
+            header.set_entry_type(tar::EntryType::Directory);
+            header.set_size(0);
+            header.set_cksum();
+            builder.append(&header, io::empty()).unwrap();
+        }
+        let tar = builder.into_inner().unwrap();
+        let error = unpack_tar(&tar[..], &scratch.0, &Allowance::unlimited()).unwrap_err();
+        let said: String = error.to_string().chars().take(100).collect();
+        assert!(said.contains("names of folders"), "{said}");
+    }
+
+    #[test]
+    fn a_zip_that_asks_for_gigabytes_of_memory_is_refused() {
+        use std::io::Write as _;
+        use zip::write::SimpleFileOptions;
+
+        let scratch = scratch("dictionary");
+        let archive = scratch.0.join("mod.zip");
+        let extract = || {
+            let dest = scratch.0.join("mod");
+            extract_zip(&archive, &dest, &mut emitter(), &Allowance::unlimited())
+        };
+
+        // `a.bsa` with "a mod" in it, as Python packs it with LZMA. The zip library does not.
+        let mut packed = vec![
+            80, 75, 3, 4, 63, 0, 2, 0, 14, 0, 0, 0, 33, 92, 132, 140, 247, 42, 24, 0, 0, 0, 5, 0,
+            0, 0, 5, 0, 0, 0, 97, 46, 98, 115, 97, 9, 4, 5, 0, 93, 0, 0, 128, 0, 0, 48, 136, 9,
+            167, 51, 171, 187, 5, 223, 255, 253, 208, 160, 0, 80, 75, 1, 2, 63, 3, 63, 0, 2, 0, 14,
+            0, 0, 0, 33, 92, 132, 140, 247, 42, 24, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 128, 1, 0, 0, 0, 0, 97, 46, 98, 115, 97, 80, 75, 5, 6, 0, 0, 0, 0, 1, 0, 1, 0,
+            51, 0, 0, 0, 59, 0, 0, 0, 0, 0,
+        ];
+        std::fs::write(&archive, &packed).unwrap();
+        extract().unwrap();
+        // Behind the header and the name are the version, the length and the settings.
+        let size = 30 + "a.bsa".len() + 5;
+        packed[size..size + 4].copy_from_slice(&0xF000_0000u32.to_le_bytes());
+        std::fs::write(&archive, packed).unwrap();
+        let refused = extract().unwrap_err();
+        assert!(refused.contains("a.bsa"), "{refused}");
+        assert!(refused.contains("too much memory"), "{refused}");
+
+        let mut writer = zip::ZipWriter::new(File::create(&archive).unwrap());
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Xz);
+        writer.start_file("a.bsa", options).unwrap();
+        writer.write_all(b"a mod").unwrap();
+        writer.finish().unwrap();
+        assert!(extract().unwrap_err().contains("too much memory"));
+    }
+
+    #[test]
+    fn a_list_of_files_is_read_up_to_its_limit() {
+        let may_be_read = Cell::new(10);
+        let mut list = InMemory {
+            file: io::repeat(0),
+            may_be_read: &may_be_read,
+        };
+        list.read_exact(&mut [0; 10]).unwrap();
+        assert!(list.read_exact(&mut [0; 1]).is_err());
+    }
+
+    /// Other files that no folder of the archive names, and a folder that is closed.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_may_not_be_written_to_gets_its_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = scratch("closed-folder");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Directory);
+        header.set_mode(0o555);
+        header.set_size(0);
+        builder
+            .append_data(&mut header, "lib/", io::empty())
+            .unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(3);
+        builder
+            .append_data(&mut header, "lib/a.so", &b"lib"[..])
+            .unwrap();
+        let tar = builder.into_inner().unwrap();
+        unpack_tar(&tar[..], &scratch.0, &Allowance::unlimited()).unwrap();
+        let lib = scratch.0.join("lib");
+        assert_eq!(std::fs::read(lib.join("a.so")).unwrap(), b"lib");
+        let mode = std::fs::metadata(&lib).unwrap().permissions().mode();
+        // Or it could not be removed.
+        std::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(mode & 0o777, 0o555);
     }
 
     /// A zip with one 0755 entry and one 0644 entry, written the way GitHub's
@@ -779,7 +1049,7 @@ mod tests {
         let dest = scratch.0.join("tes3mp");
         write_zip_with_modes(&archive);
 
-        extract_zip(&archive, &dest, &mut emitter()).expect("extract");
+        extract_zip(&archive, &dest, &mut emitter(), &Allowance::unlimited()).expect("extract");
 
         let exe = dest.join("TES3MP/tes3mp-server");
         let cfg = dest.join("TES3MP/tes3mp-server-default.cfg");

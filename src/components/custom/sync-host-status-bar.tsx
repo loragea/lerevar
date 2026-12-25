@@ -21,7 +21,7 @@ export function SyncHostStatusBar() {
 
   if (loading && !status) {
     return (
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/40 bg-background/60 px-3 text-xs text-foreground/50">
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/40 bg-background/60 px-3 text-xs text-foreground/65">
         <Loader2 className="size-3 animate-spin" />
         Checking sync server…
       </div>
@@ -60,7 +60,7 @@ export function SyncHostStatusBar() {
 
       {!canHost ? null : hosting ? (
         <span className="flex min-w-0 items-center gap-1.5 text-foreground/75">
-          <Radio className="size-3 shrink-0 text-emerald-500" />
+          <Radio className="size-3 shrink-0 text-success" />
           <span className="truncate">
             Hosting{" "}
             <strong className="font-medium text-foreground">
@@ -70,7 +70,7 @@ export function SyncHostStatusBar() {
           </span>
         </span>
       ) : (
-        <span className="flex items-center gap-1.5 text-foreground/55">
+        <span className="flex items-center gap-1.5 text-foreground/65">
           <Server className="size-3 shrink-0" />
           Not hosting — activate on an owned instance
         </span>
@@ -125,7 +125,7 @@ function StatusDot({ online, label }: { online: boolean; label: string }) {
       <span
         className={cn(
           "size-2 rounded-full",
-          online ? "bg-emerald-500" : "bg-destructive/80",
+          online ? "bg-success" : "bg-destructive/80",
         )}
       />
       <span>{label}</span>
