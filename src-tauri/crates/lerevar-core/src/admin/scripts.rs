@@ -42,11 +42,12 @@ pub struct AdminServerScripts {
 }
 
 impl AdminServerScripts {
-    /// What going back means when nobody says how far: the newest set from before with which
-    /// no script has stopped the game. The set that did is the newest one right after somebody
-    /// went back from it.
+    /// What going back means when nobody says how far: the newest set from before that can be
+    /// chosen and with which no script has stopped the game. The set that did is the newest one
+    /// right after somebody went back from it.
     pub fn to_go_back_to(&self) -> Option<&AdminScriptSet> {
-        self.earlier.iter().find(|set| !set.stopped_the_game)
+        let mut earlier = self.earlier.iter();
+        earlier.find(|set| !set.stopped_the_game && set.cannot_go_back_because.is_none())
     }
 }
 
@@ -100,6 +101,11 @@ pub struct AdminScriptSet {
     /// Whether one of its scripts has stopped the game.
     #[serde(default)]
     pub stopped_the_game: bool,
+    /// Why nobody can go back to it, and what the owner can do about it. `null` also from a
+    /// host that does not say.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub cannot_go_back_because: Option<String>,
 }
 
 /// The text is a stranger's program's. It is cut to a length, and has no password.

@@ -148,6 +148,9 @@ pub fn scripts(has: &AdminServerScripts, address: &str, out: Out) -> Result<(), 
                 minute(&set.at),
                 host_words(&set.by)
             );
+            if let Some(why) = &set.cannot_go_back_because {
+                say!(out, "        {}", host_words(why));
+            }
         }
     }
     if let Some(newest) = has.world_copies.first() {

@@ -4,6 +4,7 @@
 //! seconds, and only another change of the same server waits for it: the game goes on, and
 //! may be started and stopped meanwhile.
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -117,6 +118,45 @@ impl Server<'_> {
             .unwrap_or_default()
     }
 
+    /// Why nobody can go back to this set: the owner has withdrawn the approval of a source of
+    /// it. What the server has now anyway can stay.
+    fn withdrawn_from(&self, set: &Set, current: Option<&Set>) -> Option<String> {
+        let approved = self.ctx.approved_scripts.as_ref()?.approved();
+        let is_here = |script: &SetScript| {
+            let here = |other: &SetScript| {
+                let (one, other_one) = (&script.recipe, &other.recipe);
+                (&one.source, &one.path, &script.commit)
+                    == (&other_one.source, &other_one.path, &other.commit)
+            };
+            current.is_some_and(|current| current.scripts.iter().any(here))
+        };
+        let mut withdrawn = BTreeMap::<&str, Vec<&str>>::new();
+        for script in &set.scripts {
+            let recipe = &script.recipe;
+            if !approved.contains(&recipe.source) && !is_here(script) {
+                withdrawn
+                    .entry(&recipe.source)
+                    .or_default()
+                    .push(&recipe.name);
+            }
+        }
+        if withdrawn.is_empty() {
+            return None;
+        }
+        let from = withdrawn
+            .iter()
+            .map(|(source, names)| format!("{} from {source}", names.join(", ")));
+        let from: Vec<_> = from.collect();
+        let sources: Vec<_> = withdrawn.into_keys().collect();
+        Some(format!(
+            "This choice has scripts from where the owner of this host no longer allows any: {}. \
+             The owner can allow it again in a shell on the host with: lerevar-host scripts \
+             approve {}",
+            from.join("; "),
+            sources.join(" ")
+        ))
+    }
+
     fn refuse_outdated(&self, seen: u32, current: Option<&Set>) -> Result<(), NotChanged> {
         if current.map_or(0, |set| set.number) == seen {
             return Ok(());
@@ -221,6 +261,7 @@ pub(crate) fn show(server: Server) -> AdminServerScripts {
     let earlier = earlier.filter_map(|number| {
         let set = sets.read(number).ok()?;
         Some(AdminScriptSet {
+            cannot_go_back_because: server.withdrawn_from(&set, current.as_ref()),
             set: set.number,
             at: set.at,
             by: set.by,
@@ -334,7 +375,8 @@ pub(crate) fn take_back(
     back: &AdminScriptsBack,
     by: &str,
 ) -> Result<AdminServerScripts, NotChanged> {
-    server.refuse_outdated(back.set, server.current().as_ref())?;
+    let current = server.current();
+    server.refuse_outdated(back.set, current.as_ref())?;
     let sets = server.sets();
     let set = sets.read(back.to).map_err(|error| {
         log::warn!("{}{error}", server.ctx.log_label);
@@ -346,6 +388,10 @@ pub(crate) fn take_back(
     })?;
     if !set.scripts.is_empty() && server.why_none().is_some() {
         return Err(server.takes_none());
+    }
+    if let Some(why) = server.withdrawn_from(&set, current.as_ref()) {
+        let message = format!("Nothing was changed. {why}");
+        return Err(NotChanged::new(Reason::NotThere, message));
     }
     sets.clear_left_behind();
     let made = sets.make()?;

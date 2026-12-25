@@ -512,6 +512,49 @@ async fn a_choice_that_somebody_was_faster_with_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn nobody_goes_back_to_a_script_from_a_withdrawn_source() {
+    let Some(fence) = fence() else { return };
+    let server = Server::start(fence).await;
+    for version in [1, 2] {
+        server.copies.publish("single", version, ":");
+    }
+    assert_eq!(server.choose(0, &[("single", 1)]).await.0, 200);
+    assert_eq!(server.choose(1, &[]).await.0, 200);
+    assert_eq!(server.choose(2, &[("single", 2)]).await.0, 200);
+    assert_eq!(server.choose(3, &[("single", 2)]).await.0, 200);
+    let why = |shown: &Value| -> Vec<(u64, bool)> {
+        let earlier = shown["earlier"].as_array().unwrap().iter();
+        earlier
+            .map(|set| {
+                let why = set["cannotGoBackBecause"].as_str();
+                assert!(why.is_none_or(|why| {
+                    why.contains(&format!("single from {SOURCE}"))
+                        && why.contains("scripts approve")
+                }));
+                (set["set"].as_u64().unwrap(), why.is_some())
+            })
+            .collect()
+    };
+    let can = [(3, false), (2, false), (1, false)];
+    assert_eq!(why(&server.show().await), can);
+
+    server.copies.withdraw();
+    // The server has the script of 3 now, at that version.
+    let shown = server.show().await;
+    assert_eq!(why(&shown), [(3, false), (2, false), (1, true)]);
+    let back = |seen: u32, to: u32| Some(json!({"set": seen, "to": to}));
+    let (status, refused) = server.ask(back(4, 1), "/back").await;
+    assert_eq!(status, 404, "{refused}");
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.contains(&format!("single from {SOURCE}")), "{error}");
+    assert_eq!(server.show().await["set"], 4);
+    assert_eq!(server.ask(back(4, 3), "/back").await.0, 200);
+    assert_eq!(server.ask(back(5, 2), "/back").await.0, 200);
+    // Not even the version that the server had a moment ago.
+    assert_eq!(server.ask(back(6, 3), "/back").await.0, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_last_ten_sets_are_kept_and_the_one_of_the_game() {
     let Some(fence) = fence() else { return };
     let server = Server::start(fence).await;

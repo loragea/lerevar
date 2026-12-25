@@ -1227,7 +1227,9 @@ curl -X POST -H "$A" -H 'Content-Type: application/json' \
      --data '{"set": 5, "to": 4}' "$H/friday/admin/scripts/back"
 ```
 
-A choice with a script that stopped the game has `stoppedTheGame` in that list.
+A choice with a script that stopped the game has `stoppedTheGame` in that list. One with a script
+from a source that you have withdrawn cannot be taken, and `cannotGoBackBecause` says so, unless
+the server has that script now at the same version.
 
 The world does not go back with them. Neither do the files that scripts keep in
 `server/data/custom`, but for their settings.
