@@ -358,7 +358,6 @@ export function PackagePluginList({
   offLabel = "Dir disabled",
   emptyText = "No plugins detected in scanned folders.",
   onTogglePlugin,
-  onMovePlugin,
 }: {
   entries: LoadOrderEntry[];
   disabled?: boolean;
@@ -367,12 +366,6 @@ export function PackagePluginList({
   /** Said if no package has plugins. */
   emptyText?: string;
   onTogglePlugin: (entry: LoadOrderEntry, file: string) => void;
-  /** Without it, the order inside a package is not offered. */
-  onMovePlugin?: (
-    entry: LoadOrderEntry,
-    index: number,
-    direction: -1 | 1,
-  ) => void;
 }) {
   const withPlugins = entries.filter((entry) => entry.plugins.length > 0);
   if (withPlugins.length === 0) {
@@ -399,7 +392,7 @@ export function PackagePluginList({
             ) : null}
           </div>
           <ul className="space-y-1">
-            {entry.plugins.map((plugin, pluginIndex) => (
+            {entry.plugins.map((plugin) => (
               <li
                 key={plugin.file}
                 className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-muted/40"
@@ -413,26 +406,6 @@ export function PackagePluginList({
                   />
                   {plugin.file}
                 </label>
-                {onMovePlugin ? (
-                  <div className="flex gap-1">
-                    <Button
-                      variant="outline"
-                      size="icon-sm"
-                      disabled={pluginIndex === 0}
-                      onClick={() => onMovePlugin(entry, pluginIndex, -1)}
-                    >
-                      <ArrowUp />
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="icon-sm"
-                      disabled={pluginIndex === entry.plugins.length - 1}
-                      onClick={() => onMovePlugin(entry, pluginIndex, 1)}
-                    >
-                      <ArrowDown />
-                    </Button>
-                  </div>
-                ) : null}
               </li>
             ))}
           </ul>

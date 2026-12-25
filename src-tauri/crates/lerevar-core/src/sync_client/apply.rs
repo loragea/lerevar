@@ -1,8 +1,6 @@
 use std::path::Path;
 
-use crate::instance_data::{
-    save_load_order, LerevarManifest, LoadOrder, LoadOrderEntry, LOAD_ORDER_VERSION,
-};
+use crate::instance_data::{save_load_order, LerevarManifest, LoadOrder};
 
 /// Rewrites the instance's load order from `manifest`, over the player's own
 /// game files in `game_folder`.
@@ -14,28 +12,8 @@ pub fn apply_manifest_to_load_order(
     manifest: &LerevarManifest,
     game_folder: Option<&Path>,
 ) -> Result<LoadOrder, String> {
-    let mut packages: Vec<_> = manifest.packages.iter().collect();
-    packages.sort_by_key(|p| p.priority);
-
-    let load_order = LoadOrder {
-        version: LOAD_ORDER_VERSION,
-        base_game_data: game_folder.map(|folder| folder.to_string_lossy().into_owned()),
-        content_order: None,
-        entries: packages
-            .into_iter()
-            .map(|pkg| LoadOrderEntry {
-                id: pkg.id.clone(),
-                name: pkg.name.clone(),
-                kind: pkg.kind,
-                relative_dir: pkg.relative_dir.clone(),
-                enabled: true,
-                priority: pkg.priority,
-                plugins: pkg.plugins.clone(),
-                tree_checksum: Some(pkg.tree_checksum.clone()),
-            })
-            .collect(),
-    };
-
+    let game_folder = game_folder.map(|folder| folder.to_string_lossy().into_owned());
+    let load_order = manifest.load_order(game_folder);
     save_load_order(data_dir, &load_order)?;
     Ok(load_order)
 }

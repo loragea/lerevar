@@ -38,8 +38,7 @@ use crate::instance_setup::{
 };
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::{
-    launch_tes3mp_server, launch_tes3mp_server_requiring, ChosenScripts, ProcessManager,
-    ProcessRole,
+    launch_tes3mp_server_as_published, ChosenScripts, ProcessManager, ProcessRole,
 };
 use crate::server_scripts::problem::{keep_problem, GameOutput};
 use crate::server_scripts::sets::{Sets, StartWith};
@@ -554,18 +553,20 @@ fn start(
     set_hosting_password_and_name(&ctx.sync_host, id, password, name)?;
     server.state().started_with = Some(settings);
     let (sink, manager) = (ctx.sink.clone(), Arc::clone(manager));
-    let required = &manifest.required_data_files;
     server.state().scripts = StartedWithScripts {
         set: scripts.number(),
         recipes: scripts.recipes(),
         output: chosen.as_ref().map(|chosen| chosen.output.clone()),
     };
-    if required.is_empty() {
-        // One from before manifests carried the list.
-        launch_tes3mp_server(sink, manager, id, root, data_dir, chosen.as_ref())?;
-    } else {
-        launch_tes3mp_server_requiring(sink, manager, id, root, required, chosen.as_ref())?;
-    }
+    launch_tes3mp_server_as_published(
+        sink,
+        manager,
+        id,
+        root,
+        data_dir,
+        Some(&manifest),
+        chosen.as_ref(),
+    )?;
     server.note_launch();
     scripts.note();
     log::info!("{label}TES3MP dedicated server launched for instance \"{id}\" on port {port}");

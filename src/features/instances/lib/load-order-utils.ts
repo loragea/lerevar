@@ -1,4 +1,4 @@
-import type { LoadOrderEntry } from "@/types";
+import type { LoadOrderEdit, LoadOrderEntry } from "@/types";
 
 function priorityValue(entry: LoadOrderEntry): number {
   const value = Number(entry.priority);
@@ -69,4 +69,32 @@ export function setEntryPriority(
     entry.id === entryId ? { ...entry, priority: parsed } : entry,
   );
   return normalizePriorities(updated);
+}
+
+/** The edit that gives `moved` the place it has in `next`, if that is another. */
+export function movePackageEdit(
+  entries: LoadOrderEntry[],
+  next: LoadOrderEntry[],
+  moved: LoadOrderEntry | undefined,
+): LoadOrderEdit | null {
+  if (!moved) return null;
+  const placeIn = (order: LoadOrderEntry[]) =>
+    order.findIndex((entry) => entry.relativeDir === moved.relativeDir);
+  const order = sortLoadOrderEntries(next);
+  const place = placeIn(order);
+  if (place === placeIn(sortLoadOrderEntries(entries))) return null;
+  return {
+    kind: "movePackage",
+    package: moved.relativeDir,
+    after: order[place - 1]?.relativeDir ?? null,
+  };
+}
+
+/** The edit that gives `moved` the place it has in `next`. */
+export function movePluginEdit(next: string[], moved: string): LoadOrderEdit {
+  return {
+    kind: "movePlugin",
+    plugin: moved,
+    after: next[next.indexOf(moved) - 1] ?? null,
+  };
 }

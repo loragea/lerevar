@@ -25,18 +25,23 @@ import {
 import { useBackgroundOperation } from "@/features/instances/context/background-operation-context";
 import {
   moveEntryByOffset,
-  normalizePriorities,
+  movePackageEdit,
+  movePluginEdit,
   reorderLoadOrderEntries,
   setEntryPriority,
   sortLoadOrderEntries,
 } from "@/features/instances/lib/load-order-utils";
+import { useOwnMods } from "@/features/instances/hooks/use-own-mods";
 import { formatByteSize } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import type {
   InstanceConfig,
   LoadOrder,
   LoadOrderEntry,
-  Mo2ModlistImportResult,
+  Mo2ModlistImportReport,
   LerevarManifest,
+  OwnMods,
+  PublishedMods,
 } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -44,79 +49,34 @@ import {
   FolderSync,
   Loader2,
   RefreshCw,
-  Save,
   Upload,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { Link } from "wouter";
 import { toast } from "sonner";
 
 export const INSTANCE_DATA_CARD_CLASS =
   "gap-0 border-border/80 bg-card/70 py-0 shadow-[0_0_15px_hsl(var(--accent)/0.08)] ring-1 ring-accent/20";
 
-export { sortLoadOrderEntries } from "@/features/instances/lib/load-order-utils";
-
 type InstanceDataManagerProps = {
   instance: InstanceConfig;
   instanceId: string;
 };
 
-const BASE_GAME_ESMS = [
-  "Morrowind.esm",
-  "Tribunal.esm",
-  "Bloodmoon.esm",
-] as const;
-
-function dedupePluginNamesCaseInsensitive(names: string[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const name of names) {
-    const trimmed = name.trim();
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(trimmed);
-  }
-  return result;
+/** `mods` with `entries` as its mod folders. */
+function withEntries(mods: OwnMods, entries: LoadOrderEntry[]): OwnMods {
+  return { ...mods, loadOrder: { ...mods.loadOrder, entries } };
 }
 
-/** Archives load through `fallback-archive=`, not `content=`, so they have no
- * place in the global content order (the backend drops them from it too). */
-function isArchivePlugin(file: string): boolean {
-  return file.toLowerCase().endsWith(".bsa");
-}
-
-function collectEnabledPluginNames(entries: LoadOrderEntry[]): string[] {
-  const names: string[] = [];
-  for (const entry of entries) {
-    if (!entry.enabled) continue;
-    for (const plugin of entry.plugins) {
-      if (plugin.enabled && !isArchivePlugin(plugin.file)) {
-        names.push(plugin.file);
-      }
-    }
-  }
-  return dedupePluginNamesCaseInsensitive(names);
-}
-
-function buildEffectiveContentOrder(loadOrder: LoadOrder): string[] {
-  const orderedEntries = sortLoadOrderEntries(loadOrder.entries);
-  const enabledPlugins = collectEnabledPluginNames(orderedEntries);
-  const withBase = loadOrder.baseGameData
-    ? [...BASE_GAME_ESMS, ...enabledPlugins]
-    : enabledPlugins;
-  const seed = loadOrder.contentOrder ?? [];
-  const hasAnyBaseInSeed = BASE_GAME_ESMS.some((esm) =>
-    seed.some((name) => name.toLowerCase() === esm.toLowerCase()),
-  );
-  const initial =
-    loadOrder.baseGameData && !hasAnyBaseInSeed
-      ? [...BASE_GAME_ESMS, ...seed, ...withBase]
-      : [...seed, ...withBase];
-  return dedupePluginNamesCaseInsensitive(initial).filter((name) =>
-    withBase.some(
-      (candidate) => candidate.toLowerCase() === name.toLowerCase(),
+function changeEntry(
+  mods: OwnMods,
+  id: string,
+  change: (entry: LoadOrderEntry) => LoadOrderEntry,
+): OwnMods {
+  return withEntries(
+    mods,
+    mods.loadOrder.entries.map((entry) =>
+      entry.id === id ? change(entry) : entry,
     ),
   );
 }
@@ -125,89 +85,31 @@ export function InstanceDataManager({
   instance,
   instanceId,
 }: InstanceDataManagerProps) {
-  const { runOperation, isRunning } = useBackgroundOperation();
-  const [loadOrder, setLoadOrder] = useState<LoadOrder | null>(null);
-  const [initialLoading, setInitialLoading] = useState(true);
+  const { isRunning } = useBackgroundOperation();
+  const { mods, loading, edit, operate, scan, remove, reread } = useOwnMods(
+    instance,
+    instanceId,
+  );
   const [pendingDeleteEntry, setPendingDeleteEntry] =
     useState<LoadOrderEntry | null>(null);
   const [deletingEntryId, setDeletingEntryId] = useState<string | null>(null);
 
   const scanning = isRunning("scanInstanceData");
-  const saving = isRunning("saveLoadOrder");
   const hosting = isRunning("hostManifest");
   const importingMo2 = isRunning("importMo2Modlist");
   const writingLaunchCfg = isRunning("writeLaunchCfg");
-  const operationBusy =
-    scanning || saving || hosting || importingMo2 || writingLaunchCfg;
-
-  const clearMo2ContentOrder = (order: LoadOrder): LoadOrder => ({
-    ...order,
-    contentOrder: null,
-  });
-
-  const refresh = useCallback(async () => {
-    if (!instanceId) return;
-    try {
-      const order = await runOperation({
-        instanceId,
-        instanceName: instance.name,
-        kind: "scanInstanceData",
-        task: (operationId) =>
-          invoke<LoadOrder>("scan_instance_data", {
-            instanceId,
-            operationId,
-          }),
-      });
-      setLoadOrder(order);
-    } catch (error) {
-      toast.error(`Failed to scan data directory: ${error}`);
-    } finally {
-      setInitialLoading(false);
-    }
-  }, [instance.name, instanceId, runOperation]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const saveLoadOrder = async () => {
-    if (!loadOrder) return;
-    try {
-      const normalized: LoadOrder = {
-        ...loadOrder,
-        entries: normalizePriorities(loadOrder.entries),
-        contentOrder: buildEffectiveContentOrder(loadOrder),
-      };
-      await runOperation({
-        instanceId,
-        instanceName: instance.name,
-        kind: "saveLoadOrder",
-        task: (operationId) =>
-          invoke("save_instance_load_order", {
-            instanceId,
-            loadOrder: normalized,
-            operationId,
-          }),
-      });
-      setLoadOrder(normalized);
-      toast.success("Load order saved");
-    } catch (error) {
-      toast.error(`Failed to save: ${error}`);
-    }
-  };
+  const operationBusy = scanning || hosting || importingMo2 || writingLaunchCfg;
+  const loadOrder = mods?.loadOrder ?? null;
+  const entries = loadOrder?.entries ?? [];
 
   const writeLaunchCfg = async () => {
     try {
-      const path = await runOperation({
-        instanceId,
-        instanceName: instance.name,
-        kind: "writeLaunchCfg",
-        task: (operationId) =>
-          invoke<string>("write_instance_launch_cfg", {
-            instanceId,
-            operationId,
-          }),
-      });
+      const path = await operate("writeLaunchCfg", (operationId) =>
+        invoke<string>("write_instance_launch_cfg", {
+          instanceId,
+          operationId,
+        }),
+      );
       toast.success(`Launch config written to ${path}`);
     } catch (error) {
       toast.error(`Failed to write launch config: ${error}`);
@@ -215,84 +117,68 @@ export function InstanceDataManager({
   };
 
   const startHosting = async () => {
-    if (!loadOrder) return;
     try {
-      const normalized: LoadOrder = {
-        ...loadOrder,
-        entries: normalizePriorities(loadOrder.entries),
-        contentOrder: buildEffectiveContentOrder(loadOrder),
-      };
-      const manifest = await runOperation({
-        instanceId,
-        instanceName: instance.name,
-        kind: "hostManifest",
-        detail: "Saving load order and hashing mod files…",
-        task: (operationId) =>
-          invoke<LerevarManifest>("save_and_host_instance", {
+      const manifest = await operate(
+        "hostManifest",
+        (operationId) =>
+          invoke<LerevarManifest>("set_hosting_instance", {
             instanceId,
-            loadOrder: normalized,
             operationId,
           }),
-      });
-      setLoadOrder(normalized);
+        "Hashing mod files…",
+      );
       toast.success(
         `Hosting started (${formatByteSize(manifest.totalDownloadBytes)} in manifest)`,
       );
     } catch (error) {
       toast.error(`Failed to start hosting: ${error}`);
     }
+    await reread();
   };
 
-  const reorderEntries = useCallback((fromIndex: number, toIndex: number) => {
-    setLoadOrder((current) => {
-      if (!current) return current;
-      return clearMo2ContentOrder({
-        ...current,
-        entries: reorderLoadOrderEntries(current.entries, fromIndex, toIndex),
-      });
-    });
-  }, []);
-
-  const moveEntry = useCallback((index: number, direction: -1 | 1) => {
-    setLoadOrder((current) => {
-      if (!current) return current;
-      return clearMo2ContentOrder({
-        ...current,
-        entries: moveEntryByOffset(current.entries, index, direction),
-      });
-    });
-  }, []);
-
-  const updateEntryPriority = (entryId: string, rawPriority: string) => {
-    setLoadOrder((current) => {
-      if (!current) return current;
-      return clearMo2ContentOrder({
-        ...current,
-        entries: setEntryPriority(current.entries, entryId, rawPriority),
-      });
-    });
+  /** Gives `moved` the place it has in `next`. */
+  const moveEntry = (
+    moved: LoadOrderEntry | undefined,
+    next: LoadOrderEntry[],
+  ) => {
+    const change = movePackageEdit(entries, next, moved);
+    if (change) edit(change, (current) => withEntries(current, next));
   };
 
   const toggleEntry = (id: string) => {
-    if (!loadOrder) return;
-    setLoadOrder(
-      clearMo2ContentOrder({
-        ...loadOrder,
-        entries: loadOrder.entries.map((e) =>
-          e.id === id ? { ...e, enabled: !e.enabled } : e,
-        ),
-      }),
+    const entry = entries.find((item) => item.id === id);
+    if (!entry) return;
+    const enabled = !entry.enabled;
+    edit(
+      { kind: "setPackageEnabled", package: entry.relativeDir, enabled },
+      (current) => changeEntry(current, id, (item) => ({ ...item, enabled })),
+    );
+  };
+
+  const togglePlugin = (entry: LoadOrderEntry, file: string) => {
+    const enabled = !entry.plugins.find((plugin) => plugin.file === file)
+      ?.enabled;
+    edit(
+      {
+        kind: "setPluginEnabled",
+        package: entry.relativeDir,
+        plugin: file,
+        enabled,
+      },
+      (current) =>
+        changeEntry(current, entry.id, (item) => ({
+          ...item,
+          plugins: item.plugins.map((plugin) =>
+            plugin.file === file ? { ...plugin, enabled } : plugin,
+          ),
+        })),
     );
   };
 
   const deleteEntry = async (entry: LoadOrderEntry) => {
     setDeletingEntryId(entry.id);
     try {
-      const updated = await invoke<LoadOrder>("delete_instance_package", {
-        instanceId,
-        entryId: entry.id,
-      });
-      setLoadOrder(updated);
+      await remove(entry.id);
       setPendingDeleteEntry(null);
       toast.success(`Deleted "${entry.name}"`);
     } catch (error) {
@@ -302,59 +188,20 @@ export function InstanceDataManager({
     }
   };
 
-  const togglePlugin = (entryId: string, file: string) => {
-    if (!loadOrder) return;
-    const next: LoadOrder = {
-      ...loadOrder,
-      entries: loadOrder.entries.map((entry) => {
-        if (entry.id !== entryId) return entry;
-        return {
-          ...entry,
-          plugins: entry.plugins.map((p) =>
-            p.file === file ? { ...p, enabled: !p.enabled } : p,
-          ),
-        };
-      }),
-    };
-    next.contentOrder = buildEffectiveContentOrder(next);
-    setLoadOrder(next);
-  };
-
-  const movePlugin = (entryId: string, index: number, direction: -1 | 1) => {
-    if (!loadOrder) return;
-    const next: LoadOrder = {
-      ...loadOrder,
-      entries: loadOrder.entries.map((entry) => {
-        if (entry.id !== entryId) return entry;
-        const plugins = [...entry.plugins];
-        const target = index + direction;
-        if (target < 0 || target >= plugins.length) return entry;
-        [plugins[index], plugins[target]] = [plugins[target], plugins[index]];
-        return { ...entry, plugins };
-      }),
-    };
-    next.contentOrder = buildEffectiveContentOrder(next);
-    setLoadOrder(next);
-  };
-
   const importMo2Modlist = async () => {
     try {
       const csvPath = await invoke<string>("open_csv_file_picker");
-      const result = await runOperation({
-        instanceId,
-        instanceName: instance.name,
-        kind: "importMo2Modlist",
-        detail: "Rescanning and applying load order…",
-        task: (operationId) =>
-          invoke<Mo2ModlistImportResult>("import_mo2_modlist_csv", {
+      const report = await operate(
+        "importMo2Modlist",
+        (operationId) =>
+          invoke<Mo2ModlistImportReport>("import_mo2_modlist_csv", {
             instanceId,
             csvPath,
             operationId,
           }),
-      });
-      setLoadOrder(result.loadOrder);
-
-      const { report } = result;
+        "Rescanning and applying load order…",
+      );
+      await reread();
       toast.success(
         `Imported MO2 load order (${report.matchedMods} mods, ${report.importedPlugins} plugins)`,
       );
@@ -378,9 +225,7 @@ export function InstanceDataManager({
     }
   };
 
-  const sortedEntries = loadOrder
-    ? sortLoadOrderEntries(loadOrder.entries)
-    : [];
+  const sortedEntries = sortLoadOrderEntries(entries);
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-1 pb-10">
@@ -403,7 +248,7 @@ export function InstanceDataManager({
           </CardTitle>
           <CardDescription className="font-serif text-left text-base leading-relaxed text-foreground/75">
             {instance.name} — order mod folders and plugins, then publish a
-            manifest for sync.
+            manifest for sync. Each change is saved as you make it.
           </CardDescription>
         </CardHeader>
 
@@ -411,17 +256,17 @@ export function InstanceDataManager({
           <DataManagerToolbar
             scanning={scanning}
             loadOrder={loadOrder}
-            saving={saving}
             hosting={hosting}
             importingMo2={importingMo2}
             writingLaunchCfg={writingLaunchCfg}
             operationBusy={operationBusy}
-            onRefresh={() => void refresh()}
+            onRefresh={() => void scan()}
             onImportMo2={() => void importMo2Modlist()}
-            onSave={() => void saveLoadOrder()}
             onWriteLaunchCfg={() => void writeLaunchCfg()}
             onStartHosting={() => void startHosting()}
           />
+
+          {mods ? <Published published={mods.published} /> : null}
 
           {loadOrder?.baseGameData ? (
             <p className="font-mono text-sm text-foreground/60 truncate">
@@ -437,15 +282,36 @@ export function InstanceDataManager({
 
             <TabsContent value="directories" className="mt-4">
               <DataDirectoryList
-                initialLoading={initialLoading}
+                initialLoading={loading}
                 loadOrder={loadOrder}
                 sortedEntries={sortedEntries}
+                disabled={operationBusy}
                 deletingEntryId={deletingEntryId}
                 onToggle={toggleEntry}
-                onMoveUp={(index) => moveEntry(index, -1)}
-                onMoveDown={(index) => moveEntry(index, 1)}
-                onReorder={reorderEntries}
-                onPriorityChange={updateEntryPriority}
+                onMoveUp={(index) =>
+                  moveEntry(
+                    sortedEntries[index],
+                    moveEntryByOffset(entries, index, -1),
+                  )
+                }
+                onMoveDown={(index) =>
+                  moveEntry(
+                    sortedEntries[index],
+                    moveEntryByOffset(entries, index, 1),
+                  )
+                }
+                onReorder={(from, to) =>
+                  moveEntry(
+                    sortedEntries[from],
+                    reorderLoadOrderEntries(entries, from, to),
+                  )
+                }
+                onPriorityChange={(id, priority) =>
+                  moveEntry(
+                    entries.find((entry) => entry.id === id),
+                    setEntryPriority(entries, id, priority),
+                  )
+                }
                 onRequestDelete={setPendingDeleteEntry}
               />
             </TabsContent>
@@ -453,20 +319,11 @@ export function InstanceDataManager({
             <TabsContent value="plugins" className="mt-4">
               <div className="max-h-[min(60vh,720px)] overflow-y-auto rounded-lg border border-border/40 pr-1">
                 <PluginList
-                  loadOrder={loadOrder}
+                  mods={mods}
                   sortedEntries={sortedEntries}
+                  disabled={operationBusy}
                   onTogglePlugin={togglePlugin}
-                  onMovePlugin={movePlugin}
-                  onContentOrderChange={(nextContentOrder) => {
-                    setLoadOrder((current) =>
-                      current
-                        ? {
-                            ...current,
-                            contentOrder: nextContentOrder,
-                          }
-                        : current,
-                    );
-                  }}
+                  onEdit={edit}
                 />
               </div>
             </TabsContent>
@@ -495,27 +352,23 @@ export function InstanceDataManager({
 function DataManagerToolbar({
   scanning,
   loadOrder,
-  saving,
   hosting,
   importingMo2,
   writingLaunchCfg,
   operationBusy,
   onRefresh,
   onImportMo2,
-  onSave,
   onWriteLaunchCfg,
   onStartHosting,
 }: {
   scanning: boolean;
   loadOrder: LoadOrder | null;
-  saving: boolean;
   hosting: boolean;
   importingMo2: boolean;
   writingLaunchCfg: boolean;
   operationBusy: boolean;
   onRefresh: () => void;
   onImportMo2: () => void;
-  onSave: () => void;
   onWriteLaunchCfg: () => void;
   onStartHosting: () => void;
 }) {
@@ -524,7 +377,7 @@ function DataManagerToolbar({
       <Button
         variant="outline"
         className="h-10 text-base"
-        disabled={scanning}
+        disabled={operationBusy}
         onClick={onRefresh}
       >
         {scanning ? (
@@ -546,19 +399,6 @@ function DataManagerToolbar({
           <Upload data-icon="inline-start" />
         )}
         Import MO2 CSV
-      </Button>
-      <Button
-        variant="outline"
-        className="h-10 text-base"
-        disabled={!loadOrder || operationBusy}
-        onClick={onSave}
-      >
-        {saving ? (
-          <Loader2 className="animate-spin" data-icon="inline-start" />
-        ) : (
-          <Save data-icon="inline-start" />
-        )}
-        Save order
       </Button>
       <Button
         variant="secondary"
@@ -682,45 +522,83 @@ function DataDirectoryList({
 }
 
 function PluginList({
-  loadOrder,
+  mods,
   sortedEntries,
+  disabled,
   onTogglePlugin,
-  onMovePlugin,
-  onContentOrderChange,
+  onEdit,
 }: {
-  loadOrder: LoadOrder | null;
+  mods: OwnMods | null;
   sortedEntries: LoadOrderEntry[];
-  onTogglePlugin: (entryId: string, file: string) => void;
-  onMovePlugin: (entryId: string, index: number, direction: -1 | 1) => void;
-  onContentOrderChange: (nextContentOrder: string[]) => void;
+  disabled: boolean;
+  onTogglePlugin: (entry: LoadOrderEntry, file: string) => void;
+  onEdit: ReturnType<typeof useOwnMods>["edit"];
 }) {
   return (
     <div className="space-y-4 p-1">
-      {loadOrder ? (
+      {mods ? (
         <div className="rounded-lg border border-border/50 bg-background/20 p-3">
-          <div className="mb-2 space-y-1">
+          <div className="mb-2 space-y-2">
             <p className="font-display text-sm tracking-[0.15em] text-accent uppercase">
               Global plugin load order
             </p>
             <p className="font-serif text-sm text-foreground/65">
-              Controls final <code>content=</code> order for launch config. Base
-              game ESMs are included and can be reordered with other plugins.
+              {mods.pluginsSortedByLerevar
+                ? "Lerevar sorts the plugins, so that each comes after those it needs. Move one, and the order is yours to keep from then on."
+                : "This order was set by hand. A new plugin comes last."}
             </p>
+            {mods.pluginsSortedByLerevar ? null : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={disabled}
+                onClick={() => onEdit({ kind: "sortPluginsOnHost" })}
+              >
+                Let Lerevar sort them
+              </Button>
+            )}
           </div>
           <PluginOrderList
-            order={buildEffectiveContentOrder(loadOrder)}
-            onReorder={onContentOrderChange}
+            order={mods.pluginOrder}
+            disabled={disabled}
+            onReorder={(next, moved) =>
+              onEdit(movePluginEdit(next, moved), (current) => ({
+                ...current,
+                pluginOrder: next,
+                pluginsSortedByLerevar: false,
+              }))
+            }
           />
         </div>
       ) : null}
 
       <PackagePluginList
         entries={sortedEntries}
-        onTogglePlugin={(entry, file) => onTogglePlugin(entry.id, file)}
-        onMovePlugin={(entry, index, direction) =>
-          onMovePlugin(entry.id, index, direction)
-        }
+        disabled={disabled}
+        onTogglePlugin={onTogglePlugin}
       />
     </div>
+  );
+}
+
+/** Whether players get the list on this page. */
+function Published({ published }: { published: PublishedMods }) {
+  const other = published.kind === "other";
+  return (
+    <p
+      role="status"
+      className={cn(
+        "rounded-md border px-3 py-2 font-serif text-base leading-relaxed",
+        other
+          ? "border-accent/50 bg-accent/10 text-foreground"
+          : "border-border/50 text-foreground/70",
+      )}
+    >
+      {published.kind === "none"
+        ? "Players get no mods from this instance yet. When the list is ready, press “Save & host manifest”."
+        : published.kind === "same"
+          ? "This is the list that players get. If you change files inside a mod folder, press “Save & host manifest” again."
+          : `Players do not get your latest changes yet. They get the list from ${new Date(published.generatedAt).toLocaleString()} until you press “Save & host manifest”.`}
+    </p>
   );
 }

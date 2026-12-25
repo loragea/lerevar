@@ -14,6 +14,8 @@ import {
 } from "@/features/instances/components/load-order-lists";
 import {
   moveEntryByOffset,
+  movePackageEdit,
+  movePluginEdit,
   reorderLoadOrderEntries,
   setEntryPriority,
   sortLoadOrderEntries,
@@ -78,20 +80,8 @@ export function ModsSection({
 
   /** Moves the package so that it has the place it has in `next`. */
   const move = (entry: LoadOrderEntry | undefined, next: LoadOrderEntry[]) => {
-    if (!entry) return;
-    const order = sortLoadOrderEntries(next);
-    const place = order.findIndex(
-      (item) => item.relativeDir === entry.relativeDir,
-    );
-    if (entries[place]?.relativeDir === entry.relativeDir) return;
-    onEdit(
-      {
-        kind: "movePackage",
-        package: entry.relativeDir,
-        after: order[place - 1]?.relativeDir ?? null,
-      },
-      (current) => withEntries(current, order),
-    );
+    const edit = movePackageEdit(entries, next, entry);
+    if (edit) onEdit(edit, (current) => withEntries(current, next));
   };
 
   const remove = (entry: LoadOrderEntry) => {
@@ -279,18 +269,11 @@ function PluginOrder({
         order={server.pluginOrder}
         disabled={disabled}
         onReorder={(next, moved) =>
-          onEdit(
-            {
-              kind: "movePlugin",
-              plugin: moved,
-              after: next[next.indexOf(moved) - 1] ?? null,
-            },
-            (current) => ({
-              ...current,
-              pluginOrder: next,
-              pluginsSortedByHost: false,
-            }),
-          )
+          onEdit(movePluginEdit(next, moved), (current) => ({
+            ...current,
+            pluginOrder: next,
+            pluginsSortedByHost: false,
+          }))
         }
       />
     </div>

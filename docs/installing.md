@@ -168,7 +168,7 @@ exists, but what it offers to do about it depends on how you installed it.
 
 | Installed as       | What happens                                                        |
 | ------------------ | ------------------------------------------------------------------- |
-| Windows `-setup.exe` | Lerevar downloads the new installer, launches it, and closes.      |
+| Windows `-setup.exe` | Lerevar downloads the new installer, launches it, and closes. It asks first if you run a server, since that stops too. |
 | deb                | Lerevar links you to the release page; install the new `.deb`.       |
 | rpm                | Same — download and `dnf install` the new one.                       |
 | Arch               | Same — bump `pkgver` in the PKGBUILD and `makepkg -si` again.        |

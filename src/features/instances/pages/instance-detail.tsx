@@ -407,7 +407,7 @@ function OwnedInstanceDetail({ instance }: { instance: InstanceConfig }) {
 
       <DetailSection
         title="Lerevar sync"
-        description="Share mods and settings with connected players. Hosting uses the manifest already saved from the data manager — it does not rescan or rebuild files."
+        description="Share mods and settings with connected players. Launching the server hosts the last manifest from the data manager too, if nothing is hosted. Hosting does not rescan or rebuild files."
       >
         <Button
           variant="outline"

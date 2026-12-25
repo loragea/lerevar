@@ -16,14 +16,6 @@ pub struct Mo2ModlistImportReport {
     pub imported_plugins: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct Mo2ModlistImportResult {
-    pub load_order: LoadOrder,
-    pub report: Mo2ModlistImportReport,
-}
-
 #[derive(Debug, Clone)]
 struct Mo2ModImport {
     directory: String,

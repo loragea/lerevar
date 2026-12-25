@@ -133,6 +133,29 @@ pub struct LerevarManifest {
     pub instance_settings: InstanceSettings,
 }
 
+impl LerevarManifest {
+    /// The load order that its packages make up, over the game in `base_game_data`.
+    pub fn load_order(&self, base_game_data: Option<String>) -> LoadOrder {
+        let entry = |package: &ManifestPackage| LoadOrderEntry {
+            id: package.id.clone(),
+            name: package.name.clone(),
+            kind: package.kind,
+            relative_dir: package.relative_dir.clone(),
+            enabled: true,
+            priority: package.priority,
+            plugins: package.plugins.clone(),
+            tree_checksum: Some(package.tree_checksum.clone()),
+        };
+        let mut entries: Vec<_> = self.packages.iter().map(entry).collect();
+        entries.sort_by_key(|entry| entry.priority);
+        LoadOrder {
+            base_game_data,
+            entries,
+            ..LoadOrder::default()
+        }
+    }
+}
+
 fn default_required_data_files() -> Vec<RequiredDataFileEntry> {
     Vec::new()
 }

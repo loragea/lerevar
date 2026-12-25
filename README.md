@@ -107,7 +107,7 @@ This is hosting from the app, on your own computer. For a server that runs witho
 1. **Create an owned instance:** **Owned Instances**, then **New Instance**. Choose the TES3MP release, a name and a server password.
 2. **Open data manager** on the instance's page — scan mod folders, set load order, or import from Mod Organizer 2.
 3. **Save & host manifest** — this activates sync for that instance and publishes your list to connected players.
-4. **Launch server** on the instance's page. It runs as long as Lerevar is open: closing the app stops it.
+4. **Launch server** on the instance's page. If nothing is hosted, as after a restart of Lerevar, this hosts your last manifest too. The server runs as long as Lerevar is open: closing the app stops it, so Lerevar asks before it closes. When Windows restarts or shuts down, Lerevar stops the server by itself first.
 5. **Let your players reach it.** The game uses UDP port `25565`. The mods and the server password go through the sync port, TCP `25567`, and Lerevar does not encrypt that when you host from the app. So keep the sync port at home, or put a reverse proxy in front of it:
    - **On your own network,** or on a VPN that you share with your friends, such as WireGuard or Tailscale: open both ports in your firewall, and forward neither on your router. Players type your address in that network, such as `192.168.1.20`.
    - **Over the internet:** a reverse proxy adds the encryption. [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) is an easy one, as it fetches its certificate by itself. You need a domain name that points to you. Forward UDP `25565` to the game and TCP `80` and `443` to the proxy, but not `25567`. Players type the name with `https://` before it, such as `https://mw.example.org`. The [proxy's settings](docs/headless-hosting.md#reverse-proxy) are the same as for a server without a desktop.
@@ -121,7 +121,7 @@ Under **Suggest this runtime to players** on the instance's page you can name th
 
 Under **Server settings** on the instance's page are the rules of the game, which hold for everybody. Its graphics and shaders are each player's own choice until you set one, such as the normal maps that your mods need, and only what you set is sent to your players.
 
-When you change mods or these settings, press **Save & host manifest** again. Players pick up deltas on their next sync or launch.
+Each change to the mod list is saved as you make it. But players get it, and changed server settings, only when you press **Save & host manifest** again. The data manager says when the list that they get is not the one you see. They pick up the changes on their next sync or launch.
 
 You can also **launch the client from the same owned instance** to connect to your own server locally — Lerevar keeps client and server configs aligned.
 

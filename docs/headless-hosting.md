@@ -684,9 +684,9 @@ with `--sync-only`.
 When the daemon stops a game server, for a restart, a removal or its own end, it asks the
 server to end by itself: TES3MP does so when it reads a line break on its input. That runs
 `OnServerExit`, in which server scripts save what they have only in memory. A server that has
-not ended after 10 seconds, because a script hangs for example, is killed, and the log says
+not ended after 20 seconds, because a script hangs for example, is killed, and the log says
 so. Either way everything that it started goes with it. Several servers end at the same time,
-so the end of the daemon takes a little over 10 seconds at most.
+so the end of the daemon takes a little over 20 seconds at most.
 
 **If the daemon itself is killed,** its game servers go on. The players notice nothing, and the
 world is saved as always. Under systemd they then get a SIGTERM each, end in order as well,

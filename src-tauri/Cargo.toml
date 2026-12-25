@@ -28,6 +28,8 @@ tauri-build = { version = "2", features = [] }
 lerevar-core = { path = "crates/lerevar-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+# Not "2": the newer ones want a newer Tauri.
+tauri-plugin-single-instance = "~2.4.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version ="0.13.3", features = ["json", "stream"] }
@@ -38,3 +40,18 @@ tauri-plugin-log = { version = "2", features = ["colored"] }
 log = "0.4"
 notify = { version = "8.2.0", features = ["serde"] }
 opener = "0.8.4"
+
+# Tells whether there is a bus to find another start on, which
+# tauri-plugin-single-instance does with this too.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
+# Asks Windows for the time that a game server needs when the computer shuts down.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Shutdown",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

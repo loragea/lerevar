@@ -1,5 +1,6 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod app_update;
+mod closing;
 mod co_admin;
 mod co_admin_scripts;
 mod config;
@@ -8,8 +9,10 @@ mod file_actions;
 mod instance_data;
 mod instance_settings;
 mod mo2_plugin;
+mod only_start;
 mod port_conflict;
 mod reporter;
+mod session_end;
 mod sync_client;
 mod sync_host;
 
@@ -57,6 +60,7 @@ pub(crate) use lerevar_core::AppState;
 use crate::data::GithubReleaseResponse;
 use crate::data::LerevarConfig;
 use crate::data::NewInstanceConfig;
+use crate::instance_data::commands::ModListTurn;
 use crate::process_manager::ProcessManager;
 use crate::reporter::{EventSink, TauriEventSink};
 use crate::sync_client::SyncCoordinator;
@@ -70,7 +74,7 @@ use lerevar_core::runtime::{
 };
 use std::sync::{Arc, Mutex};
 use tauri::State;
-use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent};
 use tauri_plugin_log::RotationStrategy;
 use tokio::sync::watch;
 
@@ -98,9 +102,13 @@ async fn check_for_app_update() -> Result<app_update::AppUpdateStatus, String> {
 #[tauri::command]
 async fn download_and_run_lerevar_update(
     app: tauri::AppHandle,
+    process_manager: State<'_, Arc<ProcessManager>>,
     release_id: u64,
+    may_stop_server: bool,
 ) -> Result<(), String> {
-    app_update::download_and_run_installer(release_id).await?;
+    let installer = app_update::download_installer(release_id).await?;
+    closing::before_an_update(process_manager.inner(), may_stop_server).await?;
+    app_update::run_installer(&installer)?;
     app.exit(0);
     Ok(())
 }
@@ -346,6 +354,8 @@ const LONGEST_LOG: u128 = 5 * 1024 * 1024;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // The first of all, so that a second start touches nothing before it ends.
+        .plugin(only_start::plugin())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -415,7 +425,9 @@ pub fn run() {
             app.manage(sync_host.clone());
             app.manage(manifest_cache.clone());
             app.manage(Arc::new(SyncCoordinator::new()));
+            app.manage(ModListTurn::default());
             app.manage(Arc::new(ProcessManager::new()));
+            session_end::end_the_server_first(app);
             app.manage(SavedHosts::beside(&config::lerevar_config_file_path()));
             app.manage(AdminUploads::default());
             if let Err(err) = lerevar_core::openmw_ini_importer::restore_interrupted_openmw_launch()
@@ -461,6 +473,7 @@ pub fn run() {
             get_app_version,
             check_for_app_update,
             download_and_run_lerevar_update,
+            closing::close_and_stop_server,
             load_or_create_lerevar_config,
             get_unreadable_config,
             complete_onboarding,
@@ -486,13 +499,12 @@ pub fn run() {
             set_morrowind_data_files,
             unique_synced_instance_name,
             instance_data::commands::scan_instance_data,
-            instance_data::commands::get_instance_load_order,
-            instance_data::commands::save_instance_load_order,
+            instance_data::commands::get_instance_mods,
+            instance_data::commands::edit_instance_mods,
             instance_data::commands::delete_instance_package,
             instance_data::commands::import_mo2_modlist_csv,
             instance_data::commands::resolve_instance_openmw,
             instance_data::commands::write_instance_launch_cfg,
-            instance_data::commands::save_and_host_instance,
             instance_data::commands::build_instance_manifest,
             instance_data::commands::validate_instance_manifest,
             instance_data::commands::set_hosting_instance,
@@ -567,19 +579,8 @@ pub fn run() {
                 return;
             };
             match event {
-                RunEvent::WindowEvent {
-                    label,
-                    event: WindowEvent::CloseRequested { api, .. },
-                    ..
-                } if manager.has_openmw_session() => {
-                    // The game writes its settings when it quits, and someone has to
-                    // take the server's out of the player's after that.
-                    api.prevent_close();
-                    if let Some(window) = app_handle.get_webview_window(&label) {
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
-                    }
-                    let _ = app_handle.emit("close-held", ());
+                RunEvent::WindowEvent { event, .. } => {
+                    closing::on_window_event(app_handle, &manager, &event)
                 }
                 RunEvent::ExitRequested { .. } => manager.restore_openmw_session_if_any(),
                 RunEvent::Exit => {

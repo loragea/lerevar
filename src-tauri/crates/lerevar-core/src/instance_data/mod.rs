@@ -7,6 +7,7 @@ mod mo2_modlist;
 mod official_files;
 mod one_spelling;
 mod openmw_cfg;
+mod own_mods;
 mod paths;
 mod progress;
 mod prune;
@@ -22,9 +23,7 @@ pub use load_order::{
 pub use lookup::find_instance_by_id;
 pub use manifest::{build_manifest, load_manifest, validate_manifest_against_disk};
 pub use manifest_compare::manifests_differ;
-pub use mo2_modlist::{
-    import_mo2_modlist_from_csv, Mo2ModlistImportReport, Mo2ModlistImportResult,
-};
+pub use mo2_modlist::{import_mo2_modlist_from_csv, Mo2ModlistImportReport};
 pub use official_files::{
     find_official_game_files, is_official_game_file, official_game_file_message,
     strip_official_game_files, OFFICIAL_GAME_FILES,
@@ -32,6 +31,9 @@ pub use official_files::{
 pub use one_spelling::strip_other_spellings;
 pub use openmw_cfg::{
     resolve_instance_openmw_config, write_ephemeral_openmw_cfg, write_instance_launch_cfg,
+};
+pub use own_mods::{
+    edit_own_mods, own_mods, put_the_game_first, scan_own_mods, OwnMods, PublishedMods,
 };
 pub use paths::{
     ensure_instance_data_layout, launch_cfg_dir, launch_cfg_path, launch_settings_overlay_path,
@@ -55,11 +57,11 @@ pub use types::*;
 
 #[cfg(test)]
 mod bindings {
+    use super::own_mods::OwnMods;
     use super::types::{LerevarManifest, LoadOrder, RequiredDataFileEntry, ScannedPackage};
     use crate::data::{InstanceConfig, NewConnectionConfig};
     use crate::instance_data::{
         BackgroundOperationPhase, BackgroundOperationProgressEvent, Mo2ModlistImportReport,
-        Mo2ModlistImportResult,
     };
     use crate::instance_settings::{
         InstanceSettings, SettingCategory, SettingDefinition, SettingValue, SettingValueType,
@@ -92,8 +94,8 @@ mod bindings {
         let cfg = Config::from_env();
         LerevarManifest::export_all(&cfg).expect("export manifest graph");
         Mo2ModlistImportReport::export_all(&cfg).expect("export Mo2ModlistImportReport");
-        Mo2ModlistImportResult::export_all(&cfg).expect("export Mo2ModlistImportResult");
         LoadOrder::export_all(&cfg).expect("export load-order graph");
+        OwnMods::export_all(&cfg).expect("export OwnMods");
         ScannedPackage::export(&cfg).expect("export ScannedPackage");
         InstanceConfig::export_all(&cfg).expect("export InstanceConfig");
         NewConnectionConfig::export_all(&cfg).expect("export NewConnectionConfig");

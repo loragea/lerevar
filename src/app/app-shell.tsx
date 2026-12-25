@@ -1,6 +1,7 @@
 import { LerevarTitlebarLayout } from "@/components/custom/lerevar-titlebar";
 import { CoAdminUploadProvider } from "@/features/co-admin/context/upload-context";
 import { useConfig } from "@/features/config/context/config-context-provider";
+import { CloseQuestion } from "@/features/instances/components/stop-server-dialog";
 import { BackgroundOperationProvider } from "@/features/instances/context/background-operation-context";
 import { ProcessStatusProvider } from "@/features/instances/context/process-status-context";
 import { useCallback, type ReactNode } from "react";
@@ -25,6 +26,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <BackgroundOperationProvider>
       <ProcessStatusProvider resolveInstanceName={resolveInstanceName}>
+        <CloseQuestion />
         <CoAdminUploadProvider>
           <LerevarTitlebarLayout>{children}</LerevarTitlebarLayout>
         </CoAdminUploadProvider>

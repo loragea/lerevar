@@ -1,14 +1,12 @@
 use std::path::Path;
 
 use super::load_order::{load_load_order, save_load_order};
-use super::manifest::build_manifest;
+use super::manifest::remove_from_manifest;
 use super::paths::{manifest_path, package_abs_path, validate_package_dir_name};
 use super::scan::should_skip_package_dir;
 use super::types::LoadOrder;
 
 pub fn delete_package(
-    instance_id: &str,
-    instance_name: &str,
     instance_root: &Path,
     data_dir: &Path,
     entry_id: &str,
@@ -41,15 +39,7 @@ pub fn delete_package(
     save_load_order(data_dir, &load_order)?;
 
     if manifest_path(data_dir).exists() {
-        let mut no_progress = None;
-        build_manifest(
-            instance_id,
-            instance_name,
-            instance_root,
-            data_dir,
-            &load_order,
-            &mut no_progress,
-        )?;
+        remove_from_manifest(instance_root, data_dir, &entry.relative_dir)?;
     }
 
     Ok(load_order)
@@ -123,7 +113,7 @@ mod tests {
             }],
         );
 
-        let load_order = delete_package("inst-1", "Test", &root, &data_dir, "entry-1").unwrap();
+        let load_order = delete_package(&root, &data_dir, "entry-1").unwrap();
         assert!(load_order.entries.is_empty());
         assert!(!package_dir.exists());
 

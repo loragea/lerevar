@@ -13,8 +13,8 @@ use crate::instance_setup::{
     write_owned_client_connection, write_tes3mp_client_connection,
 };
 use crate::process_manager::{
-    launch_tes3mp_client, launch_tes3mp_server, stop_tes3mp_process, GlobalProcessStatus,
-    ProcessManager, ProcessRole,
+    launch_tes3mp_client, launch_tes3mp_server_as_published, stop_tes3mp_process,
+    GlobalProcessStatus, ProcessManager, ProcessRole,
 };
 use crate::reporter::{emit_event, EventSink, TauriEventSink};
 use crate::sync_client::{
@@ -24,7 +24,7 @@ use crate::sync_client::{
     ResolvedAddress, SyncCoordinator, SyncOutcome,
 };
 use crate::sync_host::commands::password_to_host;
-use crate::sync_host::{set_hosting_sync_password, SharedSyncHost};
+use crate::sync_host::{host_with_game_server, SharedHostingManifestCache, SharedSyncHost};
 use crate::AppState;
 use lerevar_core::config::lerevar_config::{
     build_synced_instance_config, persist_synced_instance_to_config,
@@ -426,11 +426,14 @@ pub async fn launch_instance_client(
     )
 }
 
-#[tauri::command]
+/// Starts the game server of an instance, and hosts its last manifest if nothing is hosted.
+/// `async`, since a large manifest takes a while to read.
+#[tauri::command(async)]
 pub fn launch_instance_server(
     app: AppHandle,
     state: State<'_, Mutex<AppState>>,
     sync_host: State<'_, SharedSyncHost>,
+    manifest_cache: State<'_, SharedHostingManifestCache>,
     process_manager: State<'_, Arc<ProcessManager>>,
     instance_id: String,
 ) -> Result<(), String> {
@@ -450,15 +453,27 @@ pub fn launch_instance_server(
 
     let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink::new(app));
     let data_dir = resolve_package_data_dir(&instance);
-    launch_tes3mp_server(
-        sink,
+    let published = load_manifest(&data_dir).ok();
+    launch_tes3mp_server_as_published(
+        sink.clone(),
         process_manager.inner().clone(),
         &instance_id,
         Path::new(&instance.path),
         &data_dir,
+        published.as_ref(),
         None,
     )?;
-    set_hosting_sync_password(&sync_host, &instance_id, password)
+    host_with_game_server(
+        &sync_host,
+        &manifest_cache,
+        &instance_id,
+        data_dir,
+        PathBuf::from(&instance.path),
+        published.is_some(),
+        password,
+        instance.runtime_hint.clone(),
+        sink,
+    )
 }
 
 /// Answers when a server is gone, which can take a few seconds.
