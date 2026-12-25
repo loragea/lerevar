@@ -15,6 +15,9 @@ use crate::admin::write_private;
 
 /// Branches and tags of one repository.
 const MOST_REFS: usize = 5_000;
+/// How long the list of their names may be when they are taken away again. Each takes a block
+/// on the disk, so the limit of the size comes first.
+const MOST_TO_UNDO: usize = 64 * 1024 * 1024;
 
 /// What is known of a copy beside what is in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,10 +127,12 @@ impl Copy {
         }
         self.clear_what_is_unfinished();
         let objects = self.objects();
-        let waiting = self.refs(git, &["refs/new"])?;
+        // Those of a fetch that nobody could undo, if they cannot be read.
+        let waiting = self.refs(git, &["refs/new"]).unwrap_or_default();
         let brought = self
             .bring(git, from, limit)
-            .and_then(|()| self.look_through(git, from, limit));
+            .and_then(|()| self.look_through(git, from, limit))
+            .and_then(|()| self.new_refs(git).map(|_| ()));
         self.clear_what_is_unfinished();
         if brought.is_err() {
             self.undo(git, &objects, &waiting);
@@ -176,20 +181,28 @@ impl Copy {
     fn undo(&self, git: &Git, objects: &HashSet<PathBuf>, waiting: &Refs) {
         let repository = self.repository();
         let names = ["for-each-ref", "--format=%(refname)", "refs/new"];
-        let Ok(names) = git.ask(Call::reading(&repository, names)) else {
+        let mut call = Call::reading(&repository, names);
+        call.most_output = MOST_TO_UNDO;
+        let Ok(names) = git.run(call) else {
             return;
         };
-        let mut change = String::new();
-        for name in names.lines().filter(|name| !waiting.contains_key(*name)) {
-            change += &format!("delete {name}\n");
+        // As git has them. A name need not be UTF-8.
+        let names = names.split(|b| *b == b'\n');
+        let is_waiting = |name: &[u8]| {
+            let name = std::str::from_utf8(name);
+            name.is_ok_and(|name| waiting.contains_key(name))
+        };
+        let mut change = Vec::new();
+        for name in names.filter(|name| !name.is_empty() && !is_waiting(name)) {
+            change.extend([b"delete ", name, b"\n"].concat());
         }
         for (name, hash) in waiting {
-            change += &format!("update {name} {hash}\n");
+            change.extend(format!("update {name} {hash}\n").into_bytes());
         }
         if !change.is_empty() {
             let mut call = Call::writing(&repository, ["update-ref", "--stdin"]);
-            call.input = change.into_bytes();
-            // As long as a name leads to a pack, the pack has to be there.
+            call.input = change;
+            // As long as a name leads to an object, that has to be there.
             if git.run(call).is_err() {
                 return;
             }

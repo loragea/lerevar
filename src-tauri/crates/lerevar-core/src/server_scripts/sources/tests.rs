@@ -5,6 +5,7 @@
 //! say so, and fail in CI, where they have to run.
 
 use std::io::Write as _;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -430,6 +431,52 @@ fn a_git_that_was_killed_keeps_no_later_one_out() {
     let versions: Vec<_> = versions.into_iter().map(|version| version.commit).collect();
     assert_eq!(versions, [second, first]);
     assert!(!left.iter().any(|left| repository.join(left).exists()));
+}
+
+/// What the author mends later has to get in, whatever was there in between.
+#[test]
+fn a_repository_that_was_refused_once_is_taken_when_it_is_mended() {
+    let Some(host) = host("mended") else { return };
+    let author = host.author();
+    let first = author.publish(&[("a.lua", "1")], "day 1");
+    let sources = host.sources();
+    sources.approve(ADDRESS, None, None).unwrap();
+    let tags = |what: &str, hash: &str| {
+        let lines = (0..5_001).map(|at| format!("{what} refs/tags/t{at}{hash}\n"));
+        let lines: String = lines.collect();
+        author.git_with(&["update-ref", "--stdin"], lines.as_bytes());
+    };
+    tags("create", &format!(" {first}"));
+    sources.approve(ADDRESS, None, None).unwrap_err();
+    let state = host.state().error.unwrap();
+    assert!(state.contains("more than 5000 branches"), "{state}");
+    tags("delete", "");
+    let second = author.publish(&[("a.lua", "2")], "day 2");
+    sources.approve(ADDRESS, None, None).unwrap();
+    assert!(sources.version(ADDRESS, &second, "a.lua").is_ok());
+}
+
+/// It is found to be too large when it is whole, with a branch whose name is no text.
+#[test]
+fn a_branch_of_any_name_is_taken_away_again() {
+    let Some(host) = host("any-name") else { return };
+    let author = host.author();
+    let first = author.publish(&[("a.lua", "1")], "day 1");
+    let sources = host.sources();
+    sources.approve(ADDRESS, Some(1), None).unwrap();
+    let mut noise = vec![0; 990_000];
+    getrandom::fill(&mut noise).unwrap();
+    let tree = author.tree(&[("100644", &author.blob(&noise), "a.lua")]);
+    let large = author.commit(&tree, &[&first], "day 2");
+    let branch = std::ffi::OsStr::from_bytes(b"refs/heads/\xff");
+    let branch = author.repository.join(branch);
+    std::fs::write(&branch, format!("{large}\n")).unwrap();
+    let why = sources.approve(ADDRESS, None, None).unwrap_err().why;
+    assert!(why.contains("larger than the 1 MB"), "{why}");
+    std::fs::remove_file(&branch).unwrap();
+    let second = author.publish(&[("a.lua", "2")], "day 2");
+    sources.approve(ADDRESS, None, None).unwrap();
+    assert!(sources.version(ADDRESS, &second, "a.lua").is_ok());
 }
 
 #[test]
