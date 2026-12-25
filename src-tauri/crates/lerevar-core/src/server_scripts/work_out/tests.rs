@@ -112,6 +112,18 @@ fn a_line_about_another_script_is_not_this_ones() {
     assert_eq!(found.scripts.len(), 1);
 }
 
+/// Its author left out the line of the script itself.
+#[test]
+fn the_only_line_in_a_readme_may_be_that_of_a_needed_script() {
+    let readme =
+        "DataKeeper needs to be before it:\nDataKeeper = require(\"custom.DataKeeper.main\")";
+    let main = format!("DataKeeper.load(\"motd\")\n{HOOKS}");
+    let files = [("README.md", readme), ("main.lua", main.as_str())];
+    let motd = found_in("https://example.org/ada/motd", &files);
+    let expected = ("", "motd/", "custom.motd.main", None);
+    assert_eq!(loaded(recipe(&motd, "motd")), expected);
+}
+
 #[test]
 fn a_repository_with_one_main_is_the_folder_of_its_name() {
     let main =

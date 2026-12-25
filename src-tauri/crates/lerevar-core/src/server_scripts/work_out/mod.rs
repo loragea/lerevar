@@ -85,14 +85,17 @@ struct Shown {
     global: Option<String>,
 }
 
+/// A module that code names, whether it loads it, and the file that it means.
+type Named = (Vec<String>, bool, Option<usize>);
+
 struct Work<'a> {
     repository: Repository,
     source: &'a str,
     known: &'a [Recipe],
     /// By the number of their file.
     scripts: BTreeMap<usize, Script>,
-    /// The modules in the code of each file, whether it loads them, and the file meant.
-    modules: Vec<Vec<(Vec<String>, bool, Option<usize>)>>,
+    /// The modules in the code of each file.
+    modules: Vec<Vec<Named>>,
     /// The files that give a global name a value, or are named so and return one.
     makers: HashMap<String, Vec<usize>>,
 }
