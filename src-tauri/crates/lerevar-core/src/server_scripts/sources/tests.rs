@@ -407,6 +407,30 @@ fn a_repository_larger_than_allowed_is_not_taken() {
     assert!(size < 4_000_000, "{size}");
 }
 
+#[test]
+fn a_git_that_was_killed_keeps_no_later_one_out() {
+    let Some(host) = host("killed") else { return };
+    let author = host.author();
+    let first = author.publish(&[("a.lua", "1")], "day 1");
+    let sources = host.sources();
+    sources.approve(ADDRESS, None, None).unwrap();
+    let repository = sources.copy(ADDRESS).repository();
+    let left = [
+        "packed-refs.lock",
+        "refs/heads/main.lock",
+        "objects/pack/tmp_pack_1",
+    ];
+    for left in left {
+        std::fs::write(repository.join(left), "").unwrap();
+    }
+    let second = author.publish(&[("a.lua", "2")], "day 2");
+    sources.approve(ADDRESS, None, None).unwrap();
+    let versions = sources.versions(ADDRESS, "a.lua").unwrap();
+    let versions: Vec<_> = versions.into_iter().map(|version| version.commit).collect();
+    assert_eq!(versions, [second, first]);
+    assert!(!left.iter().any(|left| repository.join(left).exists()));
+}
+
 /// Small to fetch, and without an end when it is listed.
 #[test]
 fn folders_in_folders_without_an_end_are_not_followed() {

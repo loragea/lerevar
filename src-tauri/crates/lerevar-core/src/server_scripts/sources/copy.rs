@@ -5,7 +5,8 @@
 //! go on from ours. A version that a co-admin once chose so stays to be had, and somebody
 //! else who gets the address later is noticed if they do not go on from the old history.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -122,17 +123,65 @@ impl Copy {
                 ["init", "--quiet", "--bare", "--template="],
             ))?;
         }
-        let fetched = self.bring(git, from, limit);
         self.clear_what_is_unfinished();
-        fetched?;
-        if let From::File(_) = from {
-            // Not every version of git looks at each object in such a file as it takes it in.
-            let mut check = Call::reading(&repository, ["fsck", "--no-dangling", "--no-progress"]);
-            check.time = TIME_TO_FETCH;
-            git.run(check)
-                .map_err(|trouble| self.explain(trouble, from, limit))?;
+        let packs = self.packs();
+        let waiting = self.refs(git, &["refs/new"])?;
+        let brought = self
+            .bring(git, from, limit)
+            .and_then(|()| self.look_through(git, from, limit));
+        self.clear_what_is_unfinished();
+        if brought.is_err() {
+            self.undo(git, &packs, &waiting);
         }
+        brought?;
         self.take_in(git, matches!(from, From::File(_)))
+    }
+
+    /// Not every version of git looks at each object in a file as it takes it in.
+    fn look_through(&self, git: &Git, from: From, limit: u64) -> Result<(), Fault> {
+        if !matches!(from, From::File(_)) {
+            return Ok(());
+        }
+        let repository = self.repository();
+        let mut check = Call::reading(&repository, ["fsck", "--no-dangling", "--no-progress"]);
+        check.time = TIME_TO_FETCH;
+        git.run(check)
+            .map_err(|trouble| self.explain(trouble, from, limit))?;
+        Ok(())
+    }
+
+    fn packs(&self) -> HashSet<OsString> {
+        let packs = std::fs::read_dir(self.repository().join("objects/pack"));
+        let packs = packs.into_iter().flatten().flatten();
+        packs.map(|entry| entry.file_name()).collect()
+    }
+
+    /// Takes away what a fetch brought that is not to be had. It may have been whole when it
+    /// was found to be too large, and would count for the size from then on.
+    fn undo(&self, git: &Git, packs: &HashSet<OsString>, waiting: &Refs) {
+        let repository = self.repository();
+        let names = ["for-each-ref", "--format=%(refname)", "refs/new"];
+        let Ok(names) = git.ask(Call::reading(&repository, names)) else {
+            return;
+        };
+        let mut change = String::new();
+        for name in names.lines().filter(|name| !waiting.contains_key(*name)) {
+            change += &format!("delete {name}\n");
+        }
+        for (name, hash) in waiting {
+            change += &format!("update {name} {hash}\n");
+        }
+        if !change.is_empty() {
+            let mut call = Call::writing(&repository, ["update-ref", "--stdin"]);
+            call.input = change.into_bytes();
+            // As long as a name leads to a pack, the pack has to be there.
+            if git.run(call).is_err() {
+                return;
+            }
+        }
+        for name in self.packs().difference(packs) {
+            let _ = std::fs::remove_file(repository.join("objects/pack").join(name));
+        }
     }
 
     fn bring(&self, git: &Git, from: From, limit: u64) -> Result<(), Fault> {
@@ -182,12 +231,21 @@ impl Copy {
         }
     }
 
-    /// What git was at when it was stopped, which would count for the size from then on.
+    /// What git was at when it was stopped: files that would count for the size from then on,
+    /// and locks that would keep every later one out. Only one is at work on a copy at a time.
     fn clear_what_is_unfinished(&self) {
-        let packs = self.repository().join("objects/pack");
-        for entry in std::fs::read_dir(packs).into_iter().flatten().flatten() {
-            if entry.file_name().to_string_lossy().starts_with("tmp_") {
-                let _ = std::fs::remove_file(entry.path());
+        let repository = self.repository();
+        let mut ahead = vec![repository.join("refs"), repository.join("objects/pack")];
+        let _ = std::fs::remove_file(repository.join("packed-refs.lock"));
+        while let Some(folder) = ahead.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    ahead.push(entry.path());
+                } else if name.starts_with("tmp_") || name.ends_with(".lock") {
+                    let _ = std::fs::remove_file(entry.path());
+                }
             }
         }
     }
@@ -441,7 +499,8 @@ fn explain(said: &str, from: &str, limit: u64) -> Fault {
     if has(&unreachable) {
         return Fault::NoWayOut(format!(
             "This host cannot connect to the server of {from}: something keeps it from the \
-             internet, on port 443. If it needs a proxy, set https_proxy for lerevar-host."
+             internet, on port 443. If it needs a proxy, https_proxy has to name one that \
+             answers."
         ));
     }
     Fault::Other(
