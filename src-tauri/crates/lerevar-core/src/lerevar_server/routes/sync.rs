@@ -27,6 +27,9 @@ use crate::sync_paths::normalize_manifest_file_path;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ManifestSummary {
+    /// That of the manifest, so that an app that is too old for it learns so before
+    /// anything else.
+    pub version: u32,
     pub instance_id: String,
     pub instance_name: String,
     pub total_download_bytes: u64,
@@ -71,6 +74,7 @@ impl ManifestSummary {
             .collect();
 
         Self {
+            version: manifest.version,
             instance_id: manifest.instance_id.clone(),
             instance_name: manifest.instance_name.clone(),
             total_download_bytes: manifest.total_download_bytes,

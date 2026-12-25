@@ -12,7 +12,20 @@ use crate::instance_settings::InstanceSettings;
 pub use crate::data::{RequiredDataFileEntry, ResolvedOpenMwConfig};
 
 pub const LOAD_ORDER_VERSION: u32 = 1;
+
+/// The version of what a host sends to players: its list of mods and the summary of it.
+///
+/// A player's app refuses a higher number than its own, so raising it shuts out everybody
+/// who has not updated. A change goes without that when an app that knows nothing of it
+/// still ends up with the right files and settings: a new field that may be ignored, a new
+/// route. It needs a higher number when such an app would do something wrong, or could not
+/// read the list: a field that is gone or means something else, a new word where there is a
+/// fixed set of them, such as [`PackageKind`], or a file that has to be treated in a new way.
 pub const MANIFEST_VERSION: u32 = 1;
+
+/// The oldest version this app can still work with. It goes up only when support for the
+/// lists of older hosts is taken out.
+pub const OLDEST_MANIFEST_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

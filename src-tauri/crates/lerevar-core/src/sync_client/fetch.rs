@@ -1,7 +1,12 @@
 use reqwest::Client;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
 
 use crate::admin_client::host_words;
-use crate::instance_data::{strip_official_game_files, strip_other_spellings, LerevarManifest};
+use crate::instance_data::{
+    strip_official_game_files, strip_other_spellings, LerevarManifest, MANIFEST_VERSION,
+    OLDEST_MANIFEST_VERSION,
+};
 use crate::sync_auth::SYNC_PASSWORD_HEADER;
 use crate::sync_host::NOT_HOSTING;
 use crate::sync_paths::refuse_escaping_paths;
@@ -82,6 +87,42 @@ async fn host_says(mut response: reqwest::Response) -> Option<String> {
     }
     let words = host_words(String::from_utf8_lossy(&said).trim());
     (!words.is_empty() && words != NOT_HOSTING).then(|| format!("The host says: {words}"))
+}
+
+/// What every version of a host's answer has. A summary from before it had a version has
+/// none.
+#[derive(Deserialize)]
+struct Versioned {
+    version: Option<u64>,
+}
+
+/// Reads what a host sent, its version before anything else: what an app that is too old
+/// for it makes of the rest is chance.
+fn read_answer<T: DeserializeOwned>(answer: &[u8]) -> Result<T, String> {
+    let version = serde_json::from_slice(answer).map(|Versioned { version }| version);
+    match version {
+        Ok(Some(version)) if version > MANIFEST_VERSION.into() => {
+            return Err(format!(
+                "This server needs a newer Lerevar than yours, which is {}. Update Lerevar, \
+                 then try again.",
+                env!("CARGO_PKG_VERSION")
+            ));
+        }
+        Ok(Some(version)) if version < OLDEST_MANIFEST_VERSION.into() => {
+            return Err(
+                "This server runs a Lerevar that is too old for yours. Ask whoever runs it to \
+                 update Lerevar there."
+                    .to_string(),
+            );
+        }
+        _ => {}
+    }
+    serde_json::from_slice(answer).map_err(|e| {
+        format!(
+            "Lerevar cannot read what this server sent. Check the address. If it is right, \
+             update Lerevar, and ask whoever runs the server to do the same. ({e})"
+        )
+    })
 }
 
 pub async fn ping_lerevar_server(host: &str, port: u16) -> Result<(), String> {
@@ -201,10 +242,15 @@ pub async fn fetch_manifest_summary(
         ));
     }
 
-    response
-        .json::<RemoteManifestSummary>()
-        .await
-        .map_err(|e| format!("Invalid manifest summary response: {e}"))
+    let answer = response.bytes().await.map_err(|e| {
+        connection_error(
+            "Failed to fetch manifest summary",
+            &base,
+            sync_port(host, port),
+            e,
+        )
+    })?;
+    read_answer(&answer)
 }
 
 pub async fn fetch_full_manifest(
@@ -238,10 +284,10 @@ pub async fn fetch_full_manifest(
         return Err(format!("Manifest request failed (HTTP {status}): {body}"));
     }
 
-    let mut manifest = response
-        .json::<LerevarManifest>()
-        .await
-        .map_err(|e| format!("Invalid manifest response: {e}"))?;
+    let answer = response.bytes().await.map_err(|e| {
+        connection_error("Failed to fetch manifest", &base, sync_port(host, port), e)
+    })?;
+    let mut manifest: LerevarManifest = read_answer(&answer)?;
     // Every caller writes to and deletes from the folders this manifest names.
     refuse_escaping_paths(&manifest)?;
     // A host never lists official game data; one built before that rule, or
@@ -307,5 +353,53 @@ mod tests {
         assert_eq!(package.file_count, 1);
         assert_eq!(manifest.total_download_bytes, 1);
         assert!(manifest.resolved.archives.is_empty());
+    }
+
+    fn list(change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+        let mut list = serde_json::json!({
+            "version": 1, "instanceId": "x", "instanceName": "x", "generatedAt": "now",
+            "packages": [], "resolved": {"encoding": "x", "dataPaths": [], "content": []},
+            "totalDownloadBytes": 0,
+        });
+        change(&mut list);
+        list.to_string().into_bytes()
+    }
+
+    /// Also when it could not read the rest.
+    #[test]
+    fn an_app_that_is_too_old_for_a_host_says_so() {
+        let newer = list(|list| {
+            list["version"] = (MANIFEST_VERSION + 1).into();
+            list["packages"] = "in another way".into();
+        });
+        let refused = read_answer::<LerevarManifest>(&newer).unwrap_err();
+        assert!(refused.contains("Update Lerevar"), "{refused}");
+        let refused = read_answer::<RemoteManifestSummary>(&newer).unwrap_err();
+        assert!(refused.contains("Update Lerevar"), "{refused}");
+    }
+
+    #[test]
+    fn a_host_that_is_too_old_for_the_app_is_told_from_a_new_one() {
+        let older = list(|list| list["version"] = (OLDEST_MANIFEST_VERSION - 1).into());
+        let refused = read_answer::<LerevarManifest>(&older).unwrap_err();
+        assert!(refused.contains("Ask whoever runs it"), "{refused}");
+    }
+
+    /// Within a version, a host may say more than this app knows.
+    #[test]
+    fn what_an_app_does_not_know_is_ignored() {
+        let more = list(|list| list["weather"] = "ash storm".into());
+        read_answer::<LerevarManifest>(&more).unwrap();
+    }
+
+    /// As `v0.2.0-rc` sends them. Whatever has been released goes on being read.
+    #[test]
+    fn what_the_first_release_sends_is_read() {
+        let list = include_bytes!("../../tests/sent_by_0.2.0-rc/manifest.json");
+        let list: LerevarManifest = read_answer(list).unwrap();
+        assert_eq!(list.packages[0].files[0].path, "patch.esp");
+        let summary = include_bytes!("../../tests/sent_by_0.2.0-rc/summary.json");
+        let summary: RemoteManifestSummary = read_answer(summary).unwrap();
+        assert_eq!(summary.package_count, 1);
     }
 }

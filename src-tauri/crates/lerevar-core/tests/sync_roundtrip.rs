@@ -34,7 +34,7 @@ use std::sync::Arc;
 
 use lerevar_core::instance_data::{
     build_manifest, file_checksum, load_load_order, manifest_path, package_abs_path,
-    scan_and_merge_load_order,
+    scan_and_merge_load_order, MANIFEST_VERSION,
 };
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{router, serve, try_bind};
@@ -272,6 +272,7 @@ async fn host_client_sync_roundtrip() {
         .await
         .unwrap();
     assert!(unnamed.get("instanceId").is_some());
+    assert_eq!(unnamed["version"], MANIFEST_VERSION, "{unnamed}");
     assert!(unnamed.get("tes3mpBuild").is_none(), "{unnamed}");
 
     let fetched = fetch_full_manifest(host, port, Some(SYNC_PASSWORD))
