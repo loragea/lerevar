@@ -33,6 +33,7 @@ mod trial;
 pub(crate) use change::{
     change_scripts, copy_current_set, dismiss_problem, show, take_back, NotChanged, Reason, Server,
 };
+#[cfg(target_os = "linux")]
 pub(crate) use loader::{LUA_PATH, PLACE};
 pub(crate) use settings::show_settings;
 use start::started;

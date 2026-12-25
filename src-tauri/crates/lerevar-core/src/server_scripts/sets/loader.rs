@@ -21,9 +21,11 @@ use crate::server_scripts::settings::FILE_NAME_LUA;
 use crate::server_scripts::Recipe;
 
 /// Where a game server sees its set, in the fence.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const PLACE: &str = "/lerevar/scripts";
 
 /// TES3MP puts the folders of its own scripts behind what this has.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const LUA_PATH: &str = "/lerevar/scripts/?.lua;;";
 
 /// What a new line of the loader begins with.
