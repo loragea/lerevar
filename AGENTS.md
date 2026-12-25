@@ -169,6 +169,8 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   `CI` environment variable makes the tests of the fence fail where they cannot run.
 - **Never write into a synced mod file.** It may be a hard link that another joined
   server has too (`sync_client/shared_files.rs`). Put a new file in its place.
+  Only the part of an unfinished download is written into, and a file with the name
+  of one is never linked (`sync_client/part_file.rs`).
 - **Every instance has its own settings folder,** `<instance>/profile`, shared with
   no other instance and no OpenMW installed outside Lerevar
   (`process_manager/profile.rs`). On Windows two things cannot be told to use it:
