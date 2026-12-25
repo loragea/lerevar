@@ -193,9 +193,14 @@ impl Server {
                 .as_deref()
                 .unwrap_or(cfg)
                 .replace("0.0.0.0", "127.0.0.1")
-                .replace("port = 25565", &format!("port = {port}"))
                 .replace("password =", "password = swordfish")
                 .replace("enabled = true", "enabled = false");
+            // Whatever port a real one has, two tests may have the same.
+            let with_port = |line: &str| match line.starts_with("port =") {
+                true => format!("port = {port}\n"),
+                false => format!("{line}\n"),
+            };
+            let cfg: String = cfg.lines().map(with_port).collect();
             write(&tes3mp.join("tes3mp-server-default.cfg"), cfg.as_bytes());
             write(
                 &tes3mp.join("server/scripts/customScripts.lua"),
