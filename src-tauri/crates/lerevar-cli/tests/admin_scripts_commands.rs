@@ -382,7 +382,10 @@ async fn a_server_beside_the_first_gets_scripts_from_the_hosts_sources() {
         .scripts(&["add", "bank", "--server", "friday"])
         .await
         .unwrap();
-    let restart = format!("--host http://127.0.0.1:{}/friday restart\n", stand.port);
+    let restart = format!(
+        "--host http://127.0.0.1:{} --server friday restart\n",
+        stand.port
+    );
     assert!(text.contains(&restart), "{text}");
     assert_eq!(stand.sent().len(), 1);
     let json = stand.scripts(&["--json"]).await.unwrap();

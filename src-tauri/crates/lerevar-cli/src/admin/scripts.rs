@@ -30,7 +30,17 @@ pub async fn run(
     action: Option<&ScriptsAction>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let address = client.base_url();
+    // As it is written behind --host in the commands that are printed. The sources are not
+    // at the address of a server beside the first, so the two stay apart.
+    let address = match &options.server {
+        None => client.base_url().to_string(),
+        Some(name) => {
+            let host = host_of(client, options)?;
+            let host = host.as_ref().unwrap_or(client).base_url();
+            format!("{host} --server {name}")
+        }
+    };
+    let address = address.as_str();
     match action {
         None => {
             let has = scripts_of(client).await?;
