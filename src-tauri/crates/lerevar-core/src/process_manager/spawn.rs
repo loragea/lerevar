@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -174,6 +174,11 @@ fn without_a_password(line: String) -> String {
     }
 }
 
+/// As much of a line as is passed on at once. The rest follows as lines of its own. What a
+/// server script prints without a line break would otherwise fill the memory of the daemon,
+/// which is outside the fence.
+const LONGEST_LINE: u64 = 64 * 1024;
+
 fn pipe_process_output(
     sink: Arc<dyn EventSink>,
     instance_id: String,
@@ -187,6 +192,8 @@ fn pipe_process_output(
         // UTF-8, and a process whose output nobody reads any more dies of its
         // next line.
         while reader
+            .by_ref()
+            .take(LONGEST_LINE)
             .read_until(b'\n', &mut bytes)
             .is_ok_and(|read| read > 0)
         {
@@ -577,6 +584,33 @@ mod tests {
 
         let found = find_executable(&dir, SERVER_EXE_NAMES, 5).unwrap();
         assert_eq!(found, nested.join("tes3mp-server.x86_64"));
+    }
+
+    /// A script that prints without a line break would fill the memory of the daemon.
+    #[test]
+    fn a_line_without_an_end_is_passed_on_in_pieces() {
+        let longest = usize::try_from(LONGEST_LINE).unwrap();
+        let output = format!("{}\nlast\n", "x".repeat(longest + 3));
+        let sink = Arc::new(crate::reporter::CollectingEventSink::default());
+        pipe_process_output(
+            sink.clone(),
+            "friday".to_string(),
+            ProcessRole::Server,
+            ProcessStream::Stdout,
+            std::io::Cursor::new(output),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let line = |event: &serde_json::Value| event["line"].as_str().map(str::len);
+        loop {
+            let events = sink.events();
+            let lines: Vec<_> = events.iter().filter_map(|(_, event)| line(event)).collect();
+            if lines.last() == Some(&4) {
+                assert_eq!(lines, [longest, 3, 4]);
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "{lines:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
