@@ -156,16 +156,7 @@ pub async fn download_and_run_installer(release_id: u64) -> Result<(), String> {
         release.tag_name, asset.name
     );
 
-    let client = Client::new();
-    let bytes = client
-        .get(&asset.browser_download_url)
-        .header("User-Agent", format!("Lerevar-{}", current_app_version()))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .bytes()
-        .await
-        .map_err(|e| e.to_string())?;
+    let bytes = download(&asset.browser_download_url).await?;
 
     let temp_dir = std::env::temp_dir().join(format!("lerevar-update-{release_id}"));
     std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
@@ -178,6 +169,22 @@ pub async fn download_and_run_installer(release_id: u64) -> Result<(), String> {
         installer_path.display()
     );
     Ok(())
+}
+
+/// The file at `url`. What a server says instead of it, such as that it is busy, is an
+/// error and not a file: this one is run.
+async fn download(url: &str) -> Result<Vec<u8>, String> {
+    let answer = Client::new()
+        .get(url)
+        .header("User-Agent", format!("Lerevar-{}", current_app_version()))
+        .send()
+        .await
+        .and_then(|answer| answer.error_for_status())
+        .map_err(|error| format!("The update could not be downloaded: {error}"))?;
+    let bytes = answer.bytes().await;
+    bytes
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| format!("The update could not be downloaded: {error}"))
 }
 
 fn to_update_release(
@@ -357,6 +364,31 @@ mod tests {
             asset("Lerevar_0.2.0_x64_en-US.msi"),
             asset("Lerevar_0.2.0_x64-setup.exe"),
         ]
+    }
+
+    /// Answers one request with `status` and a body, and gives its address.
+    fn answers_once(status: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/setup.exe", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody"
+            );
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn what_a_server_says_instead_of_the_installer_is_not_one() {
+        let found = download(&answers_once("200 OK")).await;
+        assert_eq!(found, Ok(b"body".to_vec()));
+        for refusal in ["404 Not Found", "503 Service Unavailable"] {
+            assert!(download(&answers_once(refusal)).await.is_err(), "{refusal}");
+        }
     }
 
     #[test]
