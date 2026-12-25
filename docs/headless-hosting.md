@@ -19,6 +19,7 @@ stderr, exits on SIGTERM, and lets systemd do the rest.
 - [Run it](#run-it)
 - [More than one server](#more-than-one-server)
 - [Co-admins](#co-admins)
+- [The fence round the game server](#the-fence-round-the-game-server)
 - [Run it under systemd](#run-it-under-systemd)
 - [Day-2 operations](#day-2-operations)
 - [Ports](#ports)
@@ -52,6 +53,10 @@ instance up first ([below](#set-up-an-instance-without-the-gui)) and then
 
 `lerevar-host --version` should answer straight away.
 
+The package recommends `bubblewrap`, and `apt` installs it along. The daemon runs without
+it, but then a game server can reach whatever the daemon can:
+[The fence round the game server](#the-fence-round-the-game-server).
+
 **Not on a Debian derivative?** Three other routes, same contents:
 
 - **Arch** — `packaging/arch/lerevar-host/PKGBUILD`; `makepkg -si` from that
@@ -78,7 +83,8 @@ A from-source install owns none of the paths in the table above, so the service
 user, `/etc/lerevar/`, and the systemd unit are yours to create — see
 [Run it under systemd](#run-it-under-systemd). The example unit's `ExecStart`
 points at `/usr/local/bin`, which is where the commands above put the binary;
-the packages rewrite it to `/usr/bin`.
+the packages rewrite it to `/usr/bin`. Install `bubblewrap` too, for
+[the fence](#the-fence-round-the-game-server).
 
 ## Set up an instance without the GUI
 
@@ -343,6 +349,7 @@ lerevar-host --check
   password:       set
   load order:     4 package(s), 4 enabled, 3 plugin(s)
   manifest:       none yet (…/data/.lerevar/manifest.json) — a run rebuilds it
+  fence:          works, game servers run away from the rest of the host
   result:         OK
 ```
 
@@ -432,7 +439,8 @@ A normal run does this, in order:
    app's *Save & host* button does, and why clients never see a manifest that
    disagrees with the host's disk.
 3. Start the sync server on the sync port and activate hosting.
-4. Launch the TES3MP dedicated server, piping its output into the log.
+4. Launch the TES3MP dedicated server in [its fence](#the-fence-round-the-game-server),
+   piping its output into the log.
 5. Wait, and [start the game server again](#when-the-game-server-goes-down) if it
    goes down. On SIGTERM/SIGINT: [end the game server](#how-a-game-server-ends),
    deactivate hosting, exit 0.
@@ -444,7 +452,7 @@ the daemon warns about when the load order is newer than the manifest.
 
 Exit codes: `0` asked to stop, `1` startup or config failure. A bad config or
 certificate, a sync port that is taken, a missing load order, a server without a
-password and a TES3MP server program that is missing or not executable all end the
+password, a `gameServerFence` that cannot be used and a TES3MP server program that is missing or not executable all end the
 daemon at its start, with the reason in the log. The example systemd unit then starts it
 again every five seconds, so a port that comes free is enough. A game server that dies or
 does not start does not end it.
@@ -1360,6 +1368,107 @@ the game port, so that port stays open on the host and the game connection is
 made to the proxy's hostname, not its URL — Lerevar derives that for you when
 you enter a URL address.
 
+## The fence round the game server
+
+Server scripts are programs. TES3MP lets them call anything that the user of the daemon may
+call, and the game server faces the internet. So the daemon starts every TES3MP server, with
+scripts of its own or without, in a fence: `bwrap` from the package `bubblewrap`, and a filter
+of system calls. No root is needed for it.
+
+**In the fence a game server**
+
+- reads the system's programs in `/usr` and its own TES3MP folder;
+- writes its world in `server/data`, its logs in `profile/`, and 64 MB each in a `/tmp` and a
+  `/dev/shm` of its own. With a `bwrap` older than 0.7, which knows no limit, it has neither;
+- uses the network by UDP, as the game does. One that is
+  [listed publicly](#2-a-tes3mp-server-install) can also look up the names of hosts;
+- runs 200 processes and threads at most, and none of them outlives it.
+
+**It cannot** read the tokens of co-admins, the key of the certificate, the config, another
+server's files or anybody's home; change its own programs, scripts and settings; make a TCP
+connection, to the daemon or anywhere else; talk to other programs on the host through a local
+socket; or see or signal their processes.
+
+**What the fence does not stop.** A script can still
+
+- change or delete all that is in `server/data`: the world of its own server, and
+  `requiredDataFiles.json`, which the daemon writes anew before each start;
+- read that server's password and what the server knows of its players, and send it anywhere by
+  UDP;
+- send UDP to other programs on the host and to other machines in its network, and take the
+  game port of another server while that one is down;
+- crash the game or hang it, use all of the processor and the memory, and fill the disk;
+- send players' games whatever a server can send;
+- use a fault in the kernel.
+
+So install scripts from people you trust, all the same.
+
+### See that it works
+
+`--check` tries it, and so does the daemon at its start. Run the check as the user of the
+daemon, since root may be allowed more:
+
+```
+  fence:          works, game servers run away from the rest of the host
+```
+
+Where it does not work, game servers run without it. The daemon warns about that at every
+start, and the check says the same:
+
+```
+  fence:          NONE, game servers would run without (bubblewrap is not installed on this host. …)
+```
+
+What is in the way, as a rule:
+
+| Host | What to do |
+| --- | --- |
+| `bubblewrap` is missing | Install it. |
+| Ubuntu 24.04 (`setting up uid map: Permission denied`) | Ubuntu keeps programs from making namespaces unless they have an AppArmor profile, and the one for `bwrap` is not in place there. Install `apparmor-profiles`, then `sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/` and `sudo systemctl reload apparmor`. |
+| A system that keeps users from making namespaces | The message names the setting, `kernel.unprivileged_userns_clone` or `user.max_user_namespaces`. |
+| A container | Docker's usual settings do not allow namespaces. LXC with nesting does. |
+| Another processor than x86-64 | There is no filter for it yet, and so no fence. |
+
+Restart the daemon after a change. Once the fence has worked at its start, the daemon starts no
+game server without it.
+
+### Scripts of your own that need more
+
+`gameServerFence` in the [config](#4-the-lerevar-config-file) opens the fence, for all servers
+of the host:
+
+```json
+"gameServerFence": {"write": ["/srv/shared"], "tcp": true}
+```
+
+- `write` names folders that game servers see and write as well, for a script that keeps its
+  files outside `server/data`. A folder is refused when it holds what no server may see: the
+  whole host, a folder with a server in it, the config. So is one with the TES3MP folder or a
+  link that decides what a server sees, since a script could then choose that itself.
+- `tcp` allows TCP connections, both ways. A bridge to Discord needs it. A script can then
+  also reach the sync port, and whatever else listens on the host.
+- `"gameServerFence": false` turns the fence off.
+
+The daemon does not start with a value that it cannot use.
+
+A script that the fence holds back gets the error of a missing file or permission, and most
+write that into the log. `Read-only file system` is one that writes elsewhere, and
+`Operation not permitted` for a socket is one that wants TCP.
+
+**Links in the TES3MP folder.** Where `home` in `tes3mp-server-default.cfg` and its `data` lead,
+the server follows. Any other link to a place outside the TES3MP folder leads nowhere in the
+fence, and `--check` lists them. Move the files into the folder, or open theirs with `write`.
+
+**A TES3MP build that writes beside its program,** into `userprofile/`, writes into the server's
+`profile/` in the fence. What is in `userprofile/` from before stays there and is not read, a
+`tes3mp-server.cfg` in it included. A build that writes elsewhere in its folder says
+`Read-only file system` and does not start: open that one folder with `write`.
+
+**A `tes3mp-server.cfg` in `profile/`** (`config/openmw` or `.config/openmw`) is one that TES3MP
+or its start script would read before the server's own. A script could leave one there and so
+choose the settings of the next start. In the fence it does not count, and is renamed to
+`tes3mp-server.cfg.unused`.
+
 ## Run it under systemd
 
 [`packaging/systemd/lerevar-host.service`](../packaging/systemd/lerevar-host.service)
@@ -1367,7 +1476,8 @@ is a complete example unit: `ExecStartPre` runs `--check` so a broken config
 fails the unit before any port is bound, `Restart=on-failure` covers a crash of
 the daemon itself ([the game server's](#when-the-game-server-goes-down) it handles
 on its own), and the filesystem-hardening block assumes the instances live under
-`/srv/lerevar`.
+`/srv/lerevar`. If you harden the unit further, leave user, mount, process, IPC and host name
+namespaces allowed: [the fence](#the-fence-round-the-game-server) is made of them.
 
 ```sh
 sudo install -m 0644 packaging/systemd/lerevar-host.service /etc/systemd/system/

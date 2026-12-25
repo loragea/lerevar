@@ -19,6 +19,8 @@ pub(crate) use required_data_files::{
     BUILTIN_OMWSCRIPTS,
 };
 pub(crate) use search::folders_to_search;
+#[cfg(target_os = "linux")]
+pub(crate) use server_cfg::is_listed_publicly;
 pub use server_cfg::{
     apply_server_defaults, clear_beside_server_cfg, create_instance_data_dir, instance_tes3mp_dir,
     read_tes3mp_client_settings, read_tes3mp_server_settings, update_server_connection_settings,

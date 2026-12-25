@@ -7,7 +7,7 @@ Installed-Size: @INSTALLED_SIZE@
 Maintainer: Victor Persson <persson.victor.42@gmail.com>
 Homepage: https://github.com/loragea/lerevar
 Depends: libc6, libgcc-s1, adduser
-Recommends: systemd
+Recommends: systemd, bubblewrap
 Description: Headless TES3MP host daemon and command-line Lerevar client
  lerevar-host hosts one owned Lerevar instance on a machine with no desktop:
  it rebuilds the instance's mod manifest, serves it and the mod files to

@@ -15,7 +15,7 @@ use crate::instance_setup::{instance_tes3mp_dir, openmw_runtime_version, OpenFol
 use crate::openmw_ini_importer::{copy_file, resolve_openmw_global_paths, OpenMwPaths};
 use crate::runtime::TargetPlatform;
 
-const PROFILE_DIR_NAME: &str = "profile";
+pub(super) const PROFILE_DIR_NAME: &str = "profile";
 
 /// TES3MP's own settings, which it reads after the defaults beside the program.
 const TES3MP_CLIENT_CFG: &str = "tes3mp-client.cfg";

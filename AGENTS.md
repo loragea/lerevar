@@ -29,8 +29,10 @@ Tauri 2 application, three parts:
     to the servers, `copying.rs` copies one and `deletion.rs` is the only code that
     deletes one),
     process management (`process_manager/`; `orderly_end.rs` asks a game server to
-    end by itself before it is killed), the loop that starts a headless
-    host's dead game server again (`game_server.rs`), config (`config/`), the client-pulled
+    end by itself before it is killed, and `fence/` is what a headless Linux host starts it
+    in: `view.rs` says what it sees, `filter.rs` which system calls it may make, and
+    `Fence::why_not` is the one place that knows whether there is a fence), the loop
+    that starts a headless host's dead game server again (`game_server.rs`), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
     build comes from — a release of any GitHub repository over the releases
     API (`github_getters.rs`; official `tes3mp/tes3mp` by default), a
@@ -161,6 +163,10 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   in its manifest or summary may start a program on a player's computer or
   name a path outside the instance. A web address from a host is shown in full
   and opens only when the player clicks it.
+- **What the game server writes is untrusted input too.** Its scripts are programs. On a
+  headless host they run in a fence, and the daemon is outside it: whatever it does with
+  `server/data` or `profile/` must not follow a link that a script may have put there. The
+  `CI` environment variable makes the tests of the fence fail where they cannot run.
 - **Never write into a synced mod file.** It may be a hard link that another joined
   server has too (`sync_client/shared_files.rs`). Put a new file in its place.
 - **Every instance has its own settings folder,** `<instance>/profile`, shared with

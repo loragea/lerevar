@@ -24,7 +24,7 @@ use lerevar_core::instance_setup::{clear_beside_server_cfg, instance_tes3mp_dir}
 use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{try_bind, PlainHttp, Transport};
 use lerevar_core::port_conflict::{find_listening_process, is_addr_in_use_error};
-use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
+use lerevar_core::process_manager::{find_tes3mp_server_exe, Fence, ProcessManager};
 use lerevar_core::reporter::EventSink;
 use lerevar_core::runtime::normalize_runtime_hint;
 use lerevar_core::sync_host::{
@@ -32,7 +32,7 @@ use lerevar_core::sync_host::{
 };
 
 use cli::{Cli, Command};
-use servers::{host_others, read_others, Host, Running, Wishes};
+use servers::{fence_settings, host_others, read_others, Host, Running, Wishes};
 use sink::LogEventSink;
 
 #[tokio::main]
@@ -88,15 +88,25 @@ async fn run(cli: Cli) -> Result<i32, String> {
     if let Some(ports) = &resolved.config.game_ports {
         parse_game_ports(ports)?;
     }
+    let tls_files = tls
+        .as_ref()
+        .map(tls::TlsSettings::files)
+        .unwrap_or_default();
+    let fence = fence_settings(&resolved, &data_dir, tls_files.clone())?;
     let sync_password = check::server_password(&resolved, &instance_root)?;
 
     // A game server that does not start is tried again, but a program that is
     // not there or may not be run is a mistake in the setup. Trying on would
     // leave the unit looking healthy with nothing to play on.
-    if !cli.sync_only {
+    let fence = if cli.sync_only {
+        Fence::default()
+    } else {
         find_tes3mp_server_exe(&instance_tes3mp_dir(&instance_root))
             .map_err(|error| format!("{error} To host the mods alone, use --sync-only."))?;
-    }
+        let fence = Fence::try_out(fence);
+        log_fence(&fence);
+        fence
+    };
 
     // Looked at before the mods are hashed, which can take minutes: a service
     // manager starts a daemon that ended like this again every few seconds.
@@ -150,7 +160,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
     let manifest_cache = new_shared_hosting_manifest_cache();
 
     let sink: Arc<dyn EventSink> = Arc::new(LogEventSink::default());
-    let process_manager = Arc::new(ProcessManager::ending_whole_groups());
+    let process_manager = Arc::new(ProcessManager::ending_whole_groups().fenced(fence.clone()));
 
     // The HTTP server's `/admin` routes need both: the sink so every
     // authenticated admin request lands in the journal, and the process
@@ -203,10 +213,10 @@ async fn run(cli: Cli) -> Result<i32, String> {
         first_hint: runtime_hint,
         first_root: instance_root,
         first_data_dir: data_dir,
+        fence,
     };
     let host = Arc::new(Host::new(resolved.clone(), wishes, running.clone()));
-    let tls_files = tls.map(|tls| vec![tls.cert_path, tls.key_path]);
-    let management = host.management(&instance_id, tls_files.unwrap_or_default());
+    let management = host.management(&instance_id, tls_files);
     let others = read_others(&resolved, &instance_id, management.as_ref().ok());
     others.log_faults();
     let registry = others.registry(server_ctx.clone());
@@ -226,6 +236,24 @@ async fn run(cli: Cli) -> Result<i32, String> {
     web_server.abort();
     log::info!("lerevar-host exiting with code {exit_code}");
     Ok(exit_code)
+}
+
+/// Where no fence can be had, game servers run without, and their owner has to know.
+fn log_fence(fence: &Fence) {
+    match (fence.why_not(), fence.openings()) {
+        (None, None) => log::info!("Game servers run in a fence, away from the rest of this host."),
+        (None, Some(open)) => log::info!(
+            "Game servers run in a fence, away from the rest of this host. Its owner has opened \
+             it for: {open}."
+        ),
+        (Some(why), _) if fence.is_unwanted() => {
+            log::info!("Game servers run without a fence. {why}")
+        }
+        (Some(why), _) => log::warn!(
+            "Game servers run WITHOUT a fence: a server script can do on this host whatever \
+             lerevar-host can. {why}"
+        ),
+    }
 }
 
 /// Without its sync port the daemon serves nobody, and a service that goes on

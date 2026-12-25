@@ -32,6 +32,10 @@ pub struct TlsSettings {
 }
 
 impl TlsSettings {
+    pub fn files(&self) -> Vec<PathBuf> {
+        vec![self.cert_path.clone(), self.key_path.clone()]
+    }
+
     /// Both flags or neither. Half a pair is a configuration mistake, not a
     /// reason to silently fall back to plain HTTP on a port the operator
     /// believed was encrypted.

@@ -11,14 +11,14 @@ use lerevar_core::instance_data::{
 use lerevar_core::instance_setup::{
     instance_tes3mp_dir, password_to_host_with, read_tes3mp_server_settings,
 };
-use lerevar_core::process_manager::find_tes3mp_server_exe;
+use lerevar_core::process_manager::{find_tes3mp_server_exe, Fence};
 use lerevar_core::runtime::{
     inspect, load_download_page, normalize_runtime_hint, server_build, RuntimeHint, RuntimeSource,
 };
 
 use crate::config::ResolvedConfig;
 use crate::manifest::missing_game_files_warning;
-use crate::servers::{look_over, repeated, Others};
+use crate::servers::{fence_settings, look_over, repeated, Others};
 use crate::tls::TlsSettings;
 
 /// Resolves everything a run would need (paths, exe, mod list, manifest) and
@@ -32,8 +32,9 @@ use crate::tls::TlsSettings;
 /// would refuse to guess a mod list, and a client hitting a manifest-less host
 /// gets 404s rather than an empty-but-valid sync.
 ///
-/// So does a `gamePorts` that is no range. A server beside the first never fails
-/// the check: a run hosts the rest without it, and this must not keep it from that.
+/// So does a `gamePorts` that is no range, and a `gameServerFence` that cannot be used.
+/// A server beside the first never fails the check: a run hosts the rest without it, and
+/// this must not keep it from that.
 ///
 /// TLS *does* fail the check when it is configured and unloadable, for the
 /// same reason: a run would exit 1 on it, and `--check` exists to find that
@@ -190,9 +191,17 @@ pub fn run_check(
         resolved.config.game_ports.as_deref(),
         resolved.config.root_path.as_deref(),
     );
-    print_servers(resolved, &instance.id, instance_root, &data_dir, sync_only);
+    let fence = check_fence(resolved, instance_root, &data_dir, tls);
+    let servers_fence = fence.clone().unwrap_or_default();
+    print_servers(resolved, instance, &data_dir, sync_only, servers_fence);
 
-    let ok = root_ok && data_ok && has_load_order && tls_ok && ports_ok && password.is_ok();
+    let ok = root_ok
+        && data_ok
+        && has_load_order
+        && tls_ok
+        && ports_ok
+        && fence.is_some()
+        && password.is_ok();
     println!("  result:         {}", if ok { "OK" } else { "FAILED" });
     ok
 }
@@ -225,6 +234,52 @@ fn check_game_ports(game_ports: Option<&str>, root_path: Option<&str>) -> bool {
     }
 }
 
+/// Prints whether game servers run in a fence, and why not. `None` when the config says
+/// nothing that can be used about it.
+fn check_fence(
+    resolved: &ResolvedConfig,
+    first_root: &Path,
+    first_data_dir: &Path,
+    tls: Option<&TlsSettings>,
+) -> Option<Fence> {
+    let tls_files = tls.map(TlsSettings::files).unwrap_or_default();
+    let settings = match fence_settings(resolved, first_data_dir, tls_files) {
+        Ok(settings) => settings,
+        Err(error) => {
+            println!("  ERROR: {error}");
+            return None;
+        }
+    };
+    let fence = Fence::try_out(settings);
+    match fence.why_not() {
+        None => {
+            println!("  fence:          works, game servers run away from the rest of the host")
+        }
+        Some(why) if fence.is_unwanted() => println!("  fence:          none ({why})"),
+        Some(why) => println!("  fence:          NONE, game servers would run without ({why})"),
+    }
+    if let Some(open) = fence.openings() {
+        println!("  fence opened:   {open}");
+    }
+    for note in fence_notes(&fence, first_root) {
+        println!("  fence note:     {note}");
+    }
+    Some(fence)
+}
+
+/// What keeps the server in `root` from starting in the fence, or its owner may miss there.
+fn fence_notes(fence: &Fence, root: &Path) -> Vec<String> {
+    match fence.dead_links(root) {
+        Ok(links) => {
+            let links = links.iter().map(|link| link.display());
+            links
+                .map(|link| format!("{link} leads nowhere for the game server"))
+                .collect()
+        }
+        Err(why) => vec![format!("THE GAME SERVER WOULD NOT START ({why})")],
+    }
+}
+
 /// How long the other servers' folders may take to answer, all together. A unit
 /// runs the check before the daemon, and one of those servers must not keep the
 /// first from running.
@@ -233,12 +288,13 @@ const LOOK_LIMIT: Duration = Duration::from_secs(10);
 /// Prints what a run would do with each server of a host that has a list of them.
 fn print_servers(
     resolved: &ResolvedConfig,
-    first_id: &str,
-    first_root: &Path,
+    first: &InstanceConfig,
     first_data_dir: &Path,
     sync_only: bool,
+    fence: Fence,
 ) {
-    let (path, servers) = match Others::read(resolved, first_id) {
+    let first_root = Path::new(&first.path);
+    let (path, servers) = match Others::read(resolved, &first.id) {
         Others::NoList | Others::ByAnother(_) => return,
         Others::Unreadable(error) => {
             println!("  servers:        UNREADABLE, only the first would run ({error})");
@@ -269,7 +325,13 @@ fn print_servers(
         let mut taken = Taken::by_the_first(&first_root, &first_data_dir);
         for server in to_look_at {
             let state = match look_over(&resolved, &server, |claim| taken.add(claim), sync_only) {
-                Ok((port, _)) => format!("\"{}\", game port {port}", server.display_name),
+                Ok((port, _)) => {
+                    let mut said = format!("\"{}\", game port {port}", server.display_name);
+                    for note in fence_notes(&fence, &server.root) {
+                        said += &format!("\n                  {note}");
+                    }
+                    said
+                }
                 Err(why) => would_not_run(&why),
             };
             if tell.send(state).is_err() {

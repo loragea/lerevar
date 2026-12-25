@@ -10,6 +10,7 @@ use crate::openmw_ini_importer::OpenMwLaunchSession;
 use crate::reporter::{emit_event, EventSink};
 use crate::sync_client::types::ProcessStatusEvent;
 
+use super::fence::Fence;
 use super::orderly_end::ask_to_end;
 use super::types::ProcessRole;
 
@@ -39,6 +40,8 @@ pub struct ProcessManager {
     /// See [`ProcessManager::ending_whole_groups`].
     ends_whole_groups: bool,
     time_to_end: Duration,
+    /// What servers are started in.
+    fence: Fence,
 }
 
 type OpenMwSessionSlot = Arc<Mutex<Option<OpenMwLaunchSession>>>;
@@ -51,7 +54,17 @@ impl ProcessManager {
             exits: Mutex::new(HashMap::new()),
             ends_whole_groups: false,
             time_to_end: TIME_TO_END,
+            fence: Fence::default(),
         }
+    }
+
+    /// Servers are started in `fence` from now on.
+    pub fn fenced(self, fence: Fence) -> Self {
+        Self { fence, ..self }
+    }
+
+    pub fn fence(&self) -> &Fence {
+        &self.fence
     }
 
     /// A manager for `lerevar-host`, which starts a dead server again: when a
