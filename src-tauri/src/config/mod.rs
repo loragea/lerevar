@@ -91,3 +91,28 @@ pub fn lerevar_config_file_path() -> std::path::PathBuf {
 //         .await;
 //     });
 // }
+
+#[cfg(test)]
+mod tests {
+    /// So a page contacts nobody, whatever text of a host or a release gets into it.
+    #[test]
+    fn the_window_takes_everything_from_the_app_itself() {
+        let config = include_str!("../../tauri.conf.json");
+        let config: serde_json::Value = serde_json::from_str(config).unwrap();
+        let policy = config["app"]["security"]["csp"].as_object().unwrap();
+        assert_eq!(policy["default-src"], "'none'");
+        for (directive, sources) in policy {
+            for source in sources.as_str().unwrap().split(' ') {
+                let own = match source {
+                    "'none'" | "'self'" => true,
+                    // The interface's libraries place things with styles of their own.
+                    "'unsafe-inline'" => directive == "style-src",
+                    // How the interface reaches the commands of the app.
+                    "ipc:" | "http://ipc.localhost" => directive == "connect-src",
+                    _ => false,
+                };
+                assert!(own, "{directive} {source}");
+            }
+        }
+    }
+}

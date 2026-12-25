@@ -18,6 +18,9 @@ export default defineConfig(async () => ({
   //
   // 1. prevent Vite from obscuring rust errors
   clearScreen: false,
+  // The content security policy in tauri.conf.json takes no `data:` address, so
+  // a small font or picture stays a file of its own.
+  build: { assetsInlineLimit: 0 },
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
     port: 1420,
