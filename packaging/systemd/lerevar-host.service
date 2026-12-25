@@ -52,7 +52,7 @@ Restart=on-failure
 RestartSec=5s
 
 # Shutdown: the daemon asks every TES3MP server to end, all at the same time, and
-# kills those that have not after 10 seconds.
+# kills those that have not after 20 seconds.
 # KillMode=control-group (the default) is what ends the game servers in order when
 # the daemon itself was killed: each gets a SIGTERM, and TES3MP then lets server
 # scripts save.

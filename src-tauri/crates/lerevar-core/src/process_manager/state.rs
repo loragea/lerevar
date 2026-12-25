@@ -14,9 +14,10 @@ use super::fence::Fence;
 use super::orderly_end::ask_to_end;
 use super::types::ProcessRole;
 
-/// How long a TES3MP server may take to end by itself before it is killed. The end of a
-/// daemon has to fit in the `TimeoutStopSec` of its unit, and its servers end side by side.
-const TIME_TO_END: Duration = Duration::from_secs(10);
+/// How long a TES3MP server may take to end by itself before it is killed. On a slow disk its
+/// scripts need more than ten seconds to save. The end of a daemon has to fit in the
+/// `TimeoutStopSec` of its unit, and its servers end side by side.
+const TIME_TO_END: Duration = Duration::from_secs(20);
 
 /// Between two looks at whether a server that was asked to end has done so.
 const LOOK: Duration = Duration::from_millis(20);
@@ -712,6 +713,17 @@ mod tests {
     use std::process::{Command, Stdio};
 
     const DEADLINE: Duration = Duration::from_secs(10);
+
+    /// Otherwise systemd kills a daemon that waits for a server, and that server with it.
+    #[test]
+    fn the_daemons_unit_leaves_a_server_the_time_to_end() {
+        let unit = include_str!("../../../../../packaging/systemd/lerevar-host.service");
+        let limit = unit
+            .lines()
+            .find_map(|line| line.strip_prefix("TimeoutStopSec="));
+        let limit = Duration::from_secs(limit.unwrap().parse().unwrap());
+        assert!(TIME_TO_END + Duration::from_secs(5) <= limit);
+    }
 
     /// A child that exits on its own, immediately. Written per-platform
     /// rather than `cfg(unix)`-gated so the tests also run on the Windows
