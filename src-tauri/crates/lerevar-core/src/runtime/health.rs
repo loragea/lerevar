@@ -290,6 +290,22 @@ pub fn check_runtime_health(install_dir: &Path, platform: TargetPlatform) -> Run
     }
 }
 
+/// What keeps the TES3MP server `exe` from starting on this machine, as far as the libraries
+/// it needs tell. `None` when nothing does, or when they cannot be looked at. The server is
+/// not run.
+#[cfg(unix)]
+pub fn server_cannot_start(exe: &Path) -> Option<String> {
+    let mut health = RuntimeHealth::failed("");
+    add_library_findings(&mut health, exe, "");
+    let lacks = !health.missing_libraries.is_empty() || !health.glibc_requirements.is_empty();
+    lacks.then(|| health.summary())
+}
+
+#[cfg(not(unix))]
+pub fn server_cannot_start(_exe: &Path) -> Option<String> {
+    None
+}
+
 /// The Linux check on a host that cannot run one. Kept so the module compiles
 /// unchanged for `x86_64-pc-windows-gnu`, where the process-group handling the
 /// real implementation needs does not exist.
@@ -1811,6 +1827,32 @@ mod tests {
             let binary = dir.path().join("tes3mp.x86_64");
             fs::write(&binary, b"\x7fELF and then some").unwrap();
             assert_eq!(resolve_elf_binary(&binary).unwrap(), binary);
+        }
+
+        /// Official TES3MP needs a library of the system that few servers have.
+        #[test]
+        fn a_server_that_lacks_a_library_is_told_which() {
+            let dir = scratch("server-libraries");
+            let server = dir.path().join("tes3mp-server");
+            fs::write(&server, "#!/bin/sh\n./tes3mp-server.x86_64\n").unwrap();
+            let program = dir.path().join("tes3mp-server.x86_64");
+            let shell = fs::read("/bin/sh").unwrap();
+            fs::write(&program, &shell).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(server_cannot_start(&server), None);
+
+            // The same program, that asks for a library which nobody has.
+            let (has, lacks) = (b"libc.so.6", b"libq.so.6");
+            let mut other = shell.clone();
+            for at in 0..shell.len() - has.len() {
+                if shell[at..].starts_with(has) {
+                    other[at..at + has.len()].copy_from_slice(lacks);
+                }
+            }
+            assert_ne!(other, shell);
+            fs::write(&program, &other).unwrap();
+            let why = server_cannot_start(&server).unwrap();
+            assert!(why.contains("missing libq.so.6"), "{why}");
         }
 
         #[test]

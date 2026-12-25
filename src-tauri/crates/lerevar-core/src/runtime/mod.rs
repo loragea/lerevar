@@ -38,7 +38,9 @@ pub use download_page::{
     advertised_download_page, load_download_page, save_download_page, DownloadPage,
 };
 pub use github::{find_asset_by_name, select_release_asset, select_tes3mp_asset};
-pub use health::{check_runtime_health, MissingLibrary, RuntimeHealth, RuntimeHealthStatus};
+pub use health::{
+    check_runtime_health, server_cannot_start, MissingLibrary, RuntimeHealth, RuntimeHealthStatus,
+};
 pub use inspect::{inspect, inspect_archive, inspect_source, RuntimeInfo, RuntimeInspection};
 pub use source::{
     normalize_repo, normalize_runtime_hint, PlatformAssets, RuntimeHint, RuntimeSource,

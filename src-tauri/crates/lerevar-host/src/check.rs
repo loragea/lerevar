@@ -13,7 +13,8 @@ use lerevar_core::instance_setup::{
 };
 use lerevar_core::process_manager::{find_tes3mp_server_exe, Fence};
 use lerevar_core::runtime::{
-    inspect, load_download_page, normalize_runtime_hint, server_build, RuntimeHint, RuntimeSource,
+    inspect, load_download_page, normalize_runtime_hint, server_build, server_cannot_start,
+    RuntimeHint, RuntimeSource,
 };
 
 use crate::config::ResolvedConfig;
@@ -69,7 +70,12 @@ pub fn run_check(
                 tes3mp_dir.display()
             );
             match find_tes3mp_server_exe(&tes3mp_dir) {
-                Ok(path) => println!("  tes3mp server:  found ({})", path.display()),
+                Ok(path) => {
+                    println!("  tes3mp server:  found ({})", path.display());
+                    if let Some(why) = server_cannot_start(&path) {
+                        println!("  WARNING: {why}");
+                    }
+                }
                 Err(error) => {
                     println!("  tes3mp server:  UNUSABLE, only --sync-only would run ({error})")
                 }
