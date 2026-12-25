@@ -52,6 +52,14 @@ uuid = { version = "1.23.1", features = ["v4"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The console of a TES3MP server, which is where it reads that it is to end. In
+# the lock file already, like libc.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+] }
+
 [dev-dependencies]
 # Self-dev-dep: enables this crate's own `test-util` feature (gates
 # `reporter::CollectingEventSink`) for its `tests/` integration binaries.

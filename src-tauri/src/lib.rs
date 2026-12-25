@@ -537,8 +537,14 @@ pub fn run() {
                     }
                     let _ = app_handle.emit("close-held", ());
                 }
-                RunEvent::Exit | RunEvent::ExitRequested { .. } => {
+                RunEvent::ExitRequested { .. } => manager.restore_openmw_session_if_any(),
+                RunEvent::Exit => {
                     manager.restore_openmw_session_if_any();
+                    // Nothing else can stop it once the app is gone, and it keeps its port.
+                    // The window is closed by now, so nobody waits for this.
+                    if let Err(error) = manager.stop_server_blocking() {
+                        log::warn!("The game server may still run: {error}");
+                    }
                 }
                 _ => {}
             }

@@ -120,8 +120,8 @@ impl GameServer {
         self.supervising.load(Ordering::SeqCst)
     }
 
-    /// Nobody starts or stops the server while this is held, which can take a
-    /// few seconds to get.
+    /// Nobody starts or stops the server while this is held. It can take as long to get as
+    /// a server takes to end and the next one to find its port free.
     pub(crate) fn hold(&self) -> MutexGuard<'_, ()> {
         // It guards no data that a panic could have left half done.
         self.starting_or_stopping
@@ -212,7 +212,7 @@ pub struct RestartOutcome {
     pub restarted: bool,
     /// The new child's pid, or `None` if the process manager cannot say. On
     /// Linux this is the pid of TES3MP's wrapper script, which is also the
-    /// process group the daemon signals.
+    /// process group the daemon kills if it has to.
     pub pid: Option<u32>,
     /// RFC 3339 instant the new child was launched.
     pub started_at: Option<String>,
@@ -380,7 +380,8 @@ fn look(ctx: &ServerContext) -> Result<bool, String> {
 /// Stops the game server and starts it again at a co-admin's word, or starts
 /// one that is down without waiting for the next try.
 ///
-/// Blocking, for a few seconds at most.
+/// Blocking: the old server has time to end in order, and a start that has begun ends
+/// first. The app waits 45 seconds for the answer, and this takes 30 at most.
 pub fn restart(ctx: &ServerContext) -> Result<RestartOutcome, StartError> {
     let server = &ctx.game_server;
     let launches = server.launches.load(Ordering::SeqCst);
@@ -416,8 +417,9 @@ pub fn restart(ctx: &ServerContext) -> Result<RestartOutcome, StartError> {
 /// Stops the game server, and nothing starts it again. Returns whether there
 /// was one to stop.
 ///
-/// Blocking: a start that has begun gives up or ends first, and the whole process
-/// group has been killed when this returns.
+/// Blocking, for as long as the server takes to end by itself, up to a limit
+/// ([`ProcessManager::stop_blocking`]): a start that has begun gives up or ends first, and
+/// the whole process group has ended or been killed when this returns.
 pub fn stop_for_good(ctx: &ServerContext) -> Result<bool, String> {
     ctx.game_server.should_run.store(false, Ordering::SeqCst);
     // A poisoned lock is one of the faults after which the host stops its

@@ -428,8 +428,8 @@ A normal run does this, in order:
 3. Start the sync server on the sync port and activate hosting.
 4. Launch the TES3MP dedicated server, piping its output into the log.
 5. Wait, and [start the game server again](#when-the-game-server-goes-down) if it
-   goes down. On SIGTERM/SIGINT: kill the TES3MP process group, deactivate hosting,
-   exit 0.
+   goes down. On SIGTERM/SIGINT: [end the game server](#how-a-game-server-ends),
+   deactivate hosting, exit 0.
 
 Rebuilding costs a checksum pass over the whole data directory at every start
 (seconds for a small list, longer for a big one). `--no-manifest-rebuild` skips
@@ -474,6 +474,22 @@ one.
 
 A game server that you stop by hand comes back too. Stop the daemon instead, or run it
 with `--sync-only`.
+
+### How a game server ends
+
+When the daemon stops a game server, for a restart, a removal or its own end, it asks the
+server to end by itself: TES3MP does so when it reads a line break on its input. That runs
+`OnServerExit`, in which server scripts save what they have only in memory. A server that has
+not ended after 10 seconds, because a script hangs for example, is killed, and the log says
+so. Either way everything that it started goes with it. Several servers end at the same time,
+so the end of the daemon takes a little over 10 seconds at most.
+
+**If the daemon itself is killed,** its game servers go on. The players notice nothing, and the
+world is saved as always. Under systemd they then get a SIGTERM each, end in order as well,
+and the daemon starts anew. Keep `KillMode=control-group`, the default, for that: with `mixed`
+or `process` they are killed or left behind. Without a service manager, end what is left with
+`kill <pid of tes3mp-server.x86_64>` before you start the daemon again. It finds the
+game port taken until then.
 
 ## More than one server
 
@@ -837,10 +853,10 @@ curl -X POST -H "$A" "$H/admin/restart"
 ```
 
 The reply is `{"restarted": true, "pid": ..., "startedAt": ..., "wasRunning":
-...}` with the new process's pid and launch time. The daemon stops the old
-process group, waits for the game port to be released, and relaunches with the
-`requiredDataFiles.json` the apply wrote, and `tes3mpPluginListStale` goes back
-to `false`. A game server that is down, also one that never came up, is started
+...}` with the new process's pid and launch time. The daemon has the old
+server [end in order](#how-a-game-server-ends), waits for the game port to be
+released, and relaunches with the `requiredDataFiles.json` the apply wrote, and
+`tes3mpPluginListStale` goes back to `false`. A game server that is down, also one that never came up, is started
 at once instead of at [the daemon's next try](#when-the-game-server-goes-down).
 `systemctl restart lerevar-host` remains the equivalent from a
 shell, at the cost of also dropping sync hosting for the few seconds the

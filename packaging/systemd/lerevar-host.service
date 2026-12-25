@@ -51,10 +51,11 @@ Environment=RUST_LOG=info
 Restart=on-failure
 RestartSec=5s
 
-# Shutdown: the daemon kills the process group of every TES3MP server before it
-# exits, all at the same time.
-# KillMode=control-group (the default) is the backstop that reaps anything it
-# somehow missed.
+# Shutdown: the daemon asks every TES3MP server to end, all at the same time, and
+# kills those that have not after 10 seconds.
+# KillMode=control-group (the default) is what ends the game servers in order when
+# the daemon itself was killed: each gets a SIGTERM, and TES3MP then lets server
+# scripts save.
 TimeoutStopSec=30
 
 # Filesystem: the daemon writes inside the instance tree (manifest, TES3MP's

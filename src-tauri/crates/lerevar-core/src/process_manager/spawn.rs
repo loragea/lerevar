@@ -73,6 +73,33 @@ fn configure_tes3mp_command(command: &mut Command, working_dir: &Path) {
     }
 }
 
+/// Has the server end in order, and only by itself: when it is asked to
+/// (`orderly_end.rs`), or when a service manager ends everything that is left of a daemon
+/// that was killed. TES3MP takes a line break on its input for the one and SIGTERM for the
+/// other. It does not end when nobody holds its input any more, nor spin.
+///
+/// Both signals would otherwise get in the way. SIGTERM ends the wrapper script at once,
+/// and what is left of a group whose first process is gone is killed. SIGPIPE ends TES3MP
+/// at the next line that it logs, which may be in the middle of what its scripts write,
+/// once nobody reads its output. TES3MP itself goes on to handle SIGTERM.
+fn let_end_in_order(command: &mut Command) {
+    // Nobody reads this one on Windows, where the console is typed into.
+    #[cfg(not(windows))]
+    command.stdin(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: signal(2) may be called between fork and exec, and touches no memory.
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGTERM, libc::SIG_IGN);
+                libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+    }
+}
+
 pub fn find_executable(root: &Path, names: &[&str], max_depth: u32) -> Option<PathBuf> {
     if max_depth == 0 {
         return None;
@@ -331,6 +358,7 @@ pub fn launch_tes3mp_server_requiring(
 
     let mut command = Command::new(&exe);
     configure_tes3mp_command(&mut command, exe.parent().unwrap_or(&tes3mp_dir));
+    let_end_in_order(&mut command);
     direct_server(&mut command, instance_root)?;
 
     let mut child = command
@@ -410,13 +438,17 @@ fn may_be_run(program: &Path) -> bool {
     unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
 }
 
+/// Blocking for a server, which gets time to end in order; a client is killed.
 pub fn stop_tes3mp_process(
     sink: Arc<dyn EventSink>,
     manager: &ProcessManager,
     instance_id: &str,
     role: ProcessRole,
 ) -> Result<bool, String> {
-    manager.stop(Some(sink), instance_id, role)
+    match role {
+        ProcessRole::Client => manager.stop_client(Some(sink), instance_id),
+        ProcessRole::Server => manager.stop_blocking(Some(sink), instance_id, role),
+    }
 }
 
 #[cfg(test)]
@@ -510,6 +542,30 @@ mod tests {
         let events = sink.events();
         let lines: Vec<_> = events.iter().map(|(_, event)| &event["line"]).collect();
         assert_eq!(lines, ["J\u{fffd}rg joined", "and left"]);
+    }
+
+    /// As when the daemon is killed and its service manager then ends the rest.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_outlives_its_daemon_until_it_has_ended_in_order() {
+        let mut command = Command::new("sh");
+        command
+            .args([
+                "-c",
+                "kill -TERM $$; echo up; read -r _; echo; echo; exit 5",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let_end_in_order(&mut command);
+        let mut child = command.spawn().unwrap();
+        let mut said = String::new();
+        // The pipe is gone after this line.
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut said)
+            .unwrap();
+        assert_eq!(said, "up\n");
+        drop(child.stdin.take());
+        assert_eq!(child.wait().unwrap().code(), Some(5));
     }
 
     #[test]

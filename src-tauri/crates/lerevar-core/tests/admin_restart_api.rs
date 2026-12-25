@@ -276,10 +276,10 @@ async fn restart_replaces_the_running_game_server_and_clears_the_stale_flag() {
     let (instance_root, data_dir) = fixture("replaces");
 
     // The fake TES3MP dedicated server, where the real one would be: a script
-    // that stays up until it is killed. `launch_tes3mp_server` finds it by
+    // that stays up until it is asked to end. `launch_tes3mp_server` finds it by
     // name, exactly as it finds the real executable.
     let fake_server = instance_root.join("tes3mp/tes3mp-server");
-    write(&fake_server, b"#!/bin/sh\nexec sleep 600\n");
+    write(&fake_server, b"#!/bin/sh\nread -r _\n");
     std::fs::set_permissions(
         &fake_server,
         <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
