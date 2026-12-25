@@ -47,7 +47,7 @@
     "place": "kanaHousing.lua",
     "module": "custom.kanaHousing",
     "global": "kanaHousing",
-    "about": "Players buy houses and live in them. An admin of the game says first which cells are houses and what they cost. Beside periodicCellResets, set its resetExteriorCellsOnly to true, or what is in the houses vanishes.",
+    "about": "Players buy houses and live in them. An admin of the game says first which cells are houses and what they cost. If the server also has periodicCellResets, set resetExteriorCellsOnly of that script to true, or what is in the houses vanishes.",
     "tried": "1a8920d2cec3416ad31eef5dd247cf9f23d22e90"
   },
   {
