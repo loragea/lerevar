@@ -848,7 +848,9 @@ On a host with several servers, `https://mw.example.org/friday` is the address t
 ### In the desktop app
 
 This is all a co-admin needs, on Windows and on Linux. Give them the token over a
-private channel, and the host's address if they have not joined the server.
+private channel, and the host's address if they have not joined the server. The app's first
+setup ends with joining one, so a co-admin who is new to Lerevar
+[joins as a player](../README.md#your-first-server) first.
 
 - **They have joined:** on the server's page in the app, at the bottom, *Change
   the server's mods*. The address is filled in.

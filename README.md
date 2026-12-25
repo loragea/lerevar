@@ -133,7 +133,8 @@ rest of that guide covers the details, other distributions, HTTPS and co-admins.
 ### Co-admins
 
 The owner of such a server can let others change its mods. Each of them gets a
-token, and does the rest in the app:
+token, and does the rest in the app. Where Lerevar is new on a computer, its
+first setup ends with [joining a server](#your-first-server), so do that first:
 
 1. Open the server under **Synced instances** and follow **Change the server's mods** at the bottom of its page. Someone who has not joined finds **Change its mods from here** under the list of synced instances, then **Add a server**, and types the server's address.
 2. Look at the address the token will be sent to, paste the token and press **Save and open**. Lerevar remembers it on this computer.

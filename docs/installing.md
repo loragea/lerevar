@@ -101,8 +101,8 @@ chmod +x Lerevar_<version>_amd64.AppImage
 
 It carries its own copy of the WebKitGTK stack, so it needs little beyond a
 working desktop. If it says "Cannot mount AppImage", install your distribution's
-`fuse3` package, or start it with `--appimage-extract-and-run`. It does not register itself in your
-application menu — that is what the deb and rpm are for.
+`fuse3` package, or start it with `--appimage-extract-and-run`. It does not
+register itself in your application menu — that is what the deb and rpm are for.
 
 ## Windows
 
@@ -113,9 +113,9 @@ is missing).
 Run `Lerevar_<version>_x64-setup.exe`. It installs for the current user, so it
 needs no administrator rights.
 
-If the browser holds the file back because it "isn't commonly downloaded", choose
-**Keep**. The installer is not signed, so Windows also stops it the first time with "Windows
-protected your PC". Check that you downloaded it from the
+If the browser holds the file back because it "isn't commonly downloaded",
+choose **Keep**. The installer is not signed, so Windows also stops it the first
+time with "Windows protected your PC". Check that you downloaded it from the
 [releases page](https://github.com/loragea/lerevar/releases), then choose
 **More info** and **Run anyway**.
 
