@@ -22,6 +22,8 @@ local function run_as(name, what, ...)
         if problem:sub(1, 17) == "[Lerevar] script " then
             return problem
         end
+        -- One about a module has its reason on lines of their own.
+        problem = problem:gsub("%s*\n%s*", " ")
         local failed = "script " .. name .. " failed: " .. debug.traceback(problem, 2)
         say(failed)
         return "[Lerevar] " .. failed

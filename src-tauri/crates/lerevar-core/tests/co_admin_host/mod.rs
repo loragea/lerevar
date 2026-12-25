@@ -71,6 +71,14 @@ pub fn zip(files: &[&str]) -> Vec<u8> {
 impl CoAdminHost {
     /// Hosts packages with these names and plugins, all enabled, in this order.
     pub async fn start(packages: &[(&str, &[&str])]) -> Self {
+        Self::start_with(packages, |ctx, _| ctx).await
+    }
+
+    /// The same with what `more` gives the host, which is told where the instance is.
+    pub async fn start_with(
+        packages: &[(&str, &[&str])],
+        more: impl FnOnce(ServerContext, &Path) -> ServerContext,
+    ) -> Self {
         let root = scratch("co-admin-host");
         let instance_root = root.join("instance");
         let data_dir = instance_root.join("data");
@@ -107,13 +115,13 @@ impl CoAdminHost {
             let mut host = sync_host.lock().unwrap();
             host.hosting_instance_id = Some("co-admin-instance".to_string());
             host.hosting_data_dir = Some(data_dir.clone());
-            host.hosting_instance_root = Some(instance_root);
+            host.hosting_instance_root = Some(instance_root.clone());
             host.hosting_sync_password = Some("swordfish".to_string());
         }
         let journal = Arc::new(CollectingEventSink::default());
         let ctx = ServerContext::builder(sync_host, new_shared_hosting_manifest_cache())
-            .with_sink(journal.clone() as Arc<dyn EventSink>)
-            .shared();
+            .with_sink(journal.clone() as Arc<dyn EventSink>);
+        let ctx = more(ctx, &instance_root).shared();
         let listener = try_bind(0).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let context = ctx.clone();

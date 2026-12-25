@@ -31,6 +31,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use axum::Router;
 
 pub use deletion::KEPT_DAYS;
+pub(crate) use deletion::{delete, MakingFolder};
 pub use list::{
     parse_game_ports, read_server_list, server_list_path, sort_out, Claim, Fate, ListedServer,
     ServerRecord, Taken,

@@ -944,6 +944,71 @@ log, which says who changed the one of which server. TES3MP's own log file in th
 `profile/` is another matter: TES3MP writes there what a refused player gave as the password,
 which after a change is often the old one. The new one travels in the request, so use [HTTPS](#https).
 
+### Changing the server scripts
+
+At a server's own address, as for the settings. Co-admins choose from the repositories that
+the owner of the host has approved:
+
+```
+curl -H "$A" "$H/friday/admin/scripts"                           # shows them
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data @scripts.json "$H/friday/admin/scripts"              # changes them
+```
+
+`scripts.json` names all the scripts that the server is to have, each with its version, and in
+`set` the number that the first answer gave:
+
+```json
+{
+  "set": 4,
+  "scripts": [
+    {
+      "name": "welcome",
+      "source": "https://github.com/…",
+      "commit": "0123456789abcdef0123456789abcdef01234567"
+    }
+  ]
+}
+```
+
+A script that Lerevar has no recipe for needs a `recipe` as well. What a script needs is added,
+and goes again with the last that needs it.
+
+**A choice is tried before it counts.** The host starts the server once more beside the real
+one, with the new scripts: in the [fence](#the-fence-round-the-game-server) and without any
+network, with an empty world, another password and copies of the files in `server/data/custom`.
+It has 20 seconds to start and then has to stay up for three. So the answer takes some seconds, and
+the game goes on meanwhile. If the server does not come up, the answer is `409` with the script
+and its error, and nothing is changed. What a script does later, as when a player joins, no
+trial can tell. Folders that you have opened with `write` can only be read in a trial.
+
+**The scripts count from the next start of the game,** as `waitForRestart` says. A change
+restarts nothing.
+
+**Going back.** The last ten choices are kept, and `earlier` lists them. This makes the one
+with the number `to` count again, as a new choice and without a trial:
+
+```
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data '{"set": 5, "to": 4}' "$H/friday/admin/scripts/back"
+```
+
+The world does not go back with them. Neither do the files that scripts keep in
+`server/data/custom`.
+
+**Where they are:** in `data/.lerevar/scripts/` of the server, each choice in a folder of
+`sets/`. Do not change anything there. The game sees the scripts as `/lerevar/scripts`, which
+it cannot write. `server/scripts/customScripts.lua` and `server/scripts/custom` stay yours and
+are loaded first. A co-admin's script is refused if you have one of its name there. Data files
+that come with a script are put into `server/data/custom` once, and stay when the script goes.
+
+**A server with such scripts starts only in the fence.** Where there is none, co-admins can only
+take scripts out, and a server that has some stays down until they are out or the fence works.
+
+It answers `412` when somebody else has changed the scripts since, `404` for a version, a
+source or a choice that is not there, `400` for a choice that it cannot read, and `507` when
+the disk has no room. The log says who chose which scripts.
+
 ### Making a server
 
 A co-admin can make a server on a host whose owner has [opened ports for
