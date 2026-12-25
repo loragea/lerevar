@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::view::{profile_of_the_build, View};
-use super::FenceSettings;
+use super::{FenceSettings, Tool};
 use crate::instance_setup::{instance_tes3mp_dir, server_home};
 use crate::process_manager::profile::PROFILE_DIR_NAME;
 
@@ -39,6 +39,13 @@ if [ -n "$XDG_CONFIG_HOME" ]; then
         fi
     done
 fi
+"$@"
+exit $?
+"#;
+
+/// Round a program that is no server: fewer processes, and nothing to make first.
+const AROUND_A_TOOL: &str = r#"
+ulimit -u 50 2>/dev/null || ulimit -p 50 || exit 125
 "$@"
 exit $?
 "#;
@@ -155,27 +162,72 @@ fn command(
     folder: &Path,
     program: &Path,
 ) -> Result<Command, String> {
+    let shell = Shell {
+        script: AROUND_THE_GAME,
+        // Not --die-with-parent: that is about the thread that starts it, and those of the
+        // daemon come and go.
+        options: &[],
+        tcp: settings.tcp,
+    };
+    shell_around(&shell, bwrap, view, limits, folder, program)
+}
+
+/// See [`super::Fence::around_a_tool`].
+pub(super) fn around_a_tool(
+    bwrap: &Path,
+    limits: bool,
+    program: &Path,
+    tool: &Tool,
+) -> Result<Command, String> {
+    let shell = Shell {
+        script: AROUND_A_TOOL,
+        // The thread that starts it also waits for it.
+        options: match tool.network {
+            true => &["--die-with-parent"],
+            false => &["--die-with-parent", "--unshare-net"],
+        },
+        tcp: tool.network,
+    };
+    let view = View::of_a_tool(tool)?;
+    shell_around(&shell, bwrap, &view, limits, tool.folder, program)
+}
+
+/// The first process in a fence, and what kind of fence that is.
+struct Shell {
+    script: &'static str,
+    /// For `bwrap`, beside those that every fence has.
+    options: &'static [&'static str],
+    tcp: bool,
+}
+
+fn shell_around(
+    shell: &Shell,
+    bwrap: &Path,
+    view: &View,
+    limits: bool,
+    folder: &Path,
+    program: &Path,
+) -> Result<Command, String> {
     // It fits into the pipe, so nobody has to read while this writes.
     let (filter, mut to_filter) =
         std::io::pipe().map_err(|error| format!("Cannot make a pipe: {error}"))?;
     to_filter
-        .write_all(&filter_program(settings.tcp)?)
+        .write_all(&filter_program(shell.tcp)?)
         .map_err(|error| format!("Cannot write the filter: {error}"))?;
     drop(to_filter);
 
     let mut command = Command::new(bwrap);
     command
-        // Not --die-with-parent: that is about the thread that starts it, and those of the
-        // daemon come and go.
         .args(["--unshare-user", "--unshare-pid", "--unshare-ipc"])
         .args(["--unshare-uts", "--unshare-cgroup-try", "--as-pid-1"])
+        .args(shell.options)
         // For a daemon that runs as root.
         .args(["--cap-drop", "ALL"])
         .args(view.arguments(limits))
         .arg("--chdir")
         .arg(folder)
         .args(["--seccomp", &filter.as_raw_fd().to_string()])
-        .args(["--", "/bin/sh", "-c", AROUND_THE_GAME, "fence"])
+        .args(["--", "/bin/sh", "-c", shell.script, "fence"])
         .arg(program)
         .env_clear()
         .env("PATH", PATH);

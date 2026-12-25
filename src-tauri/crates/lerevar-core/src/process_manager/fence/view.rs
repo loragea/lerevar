@@ -79,6 +79,20 @@ impl View {
         view
     }
 
+    /// What a program sees that is not a server.
+    pub(super) fn of_a_tool(tool: &super::Tool) -> Result<Self, String> {
+        let mut view = Self::of_programs();
+        if tool.network {
+            let more = FOR_NAMES.iter().chain(&FOR_CERTIFICATES);
+            more.for_each(|path| view.show_if_there(path));
+        }
+        view.show(tool.folder, tool.writes)?;
+        for path in tool.reads {
+            view.show(path, false)?;
+        }
+        Ok(view)
+    }
+
     /// What the server in `instance_root` sees, whose program is `exe`.
     pub(super) fn of_server(
         instance_root: &Path,
