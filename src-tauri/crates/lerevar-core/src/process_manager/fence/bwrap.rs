@@ -21,7 +21,11 @@ use crate::process_manager::profile::PROFILE_DIR_NAME;
 /// script can have written it, and it would keep whoever took over the game once in the
 /// game for good, with a `home` of their own. The game looks in the first folder, and the
 /// start script of official TES3MP in the second, where it goes on to a folder `server`.
-const BEFORE_THE_GAME: &str = r#"
+///
+/// This shell is the first process in there and stays until the game has ended. With it
+/// goes all that a script has left running, also when no daemon is there any more to kill
+/// it. The first process of `bwrap` itself would wait for the last of those.
+const AROUND_THE_GAME: &str = r#"
 ulimit -u 200 2>/dev/null || ulimit -p 200 || exit 125
 if [ -n "$XDG_CONFIG_HOME" ]; then
     mkdir -p "$XDG_CONFIG_HOME/openmw" "$XDG_DATA_HOME/openmw" || exit 125
@@ -35,7 +39,8 @@ if [ -n "$XDG_CONFIG_HOME" ]; then
         fi
     done
 fi
-exec "$@"
+"$@"
+exit $?
 "#;
 
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin";
@@ -150,14 +155,14 @@ fn command(
         // Not --die-with-parent: that is about the thread that starts it, and those of the
         // daemon come and go.
         .args(["--unshare-user", "--unshare-pid", "--unshare-ipc"])
-        .args(["--unshare-uts", "--unshare-cgroup-try"])
+        .args(["--unshare-uts", "--unshare-cgroup-try", "--as-pid-1"])
         // For a daemon that runs as root.
         .args(["--cap-drop", "ALL"])
         .args(view.arguments(limits))
         .arg("--chdir")
         .arg(folder)
         .args(["--seccomp", &filter.as_raw_fd().to_string()])
-        .args(["--", "/bin/sh", "-c", BEFORE_THE_GAME, "fence"])
+        .args(["--", "/bin/sh", "-c", AROUND_THE_GAME, "fence"])
         .arg(program)
         .env_clear()
         .env("PATH", PATH);
@@ -310,6 +315,34 @@ mod tests {
             let why = why_it_fails(said, |asked| (asked == setting).then(|| value.to_string()));
             assert!(why.contains(remedy) && why.contains(said.trim()), "{why}");
         }
+    }
+
+    /// The game may outlive its daemon, and then nobody kills what a script started.
+    #[test]
+    fn nothing_that_a_program_leaves_running_outlives_it() {
+        let settings = FenceSettings::default();
+        let (bwrap, limits) = match try_out(&settings) {
+            Ok(found) => found,
+            Err(why) => {
+                assert!(std::env::var_os("CI").is_none(), "{why}");
+                // Past the harness, which keeps to itself what a test prints that goes well.
+                let _ = writeln!(std::io::stderr(), "SKIPPED, not tested here: {why}");
+                return;
+            }
+        };
+        let view = View::of_programs();
+        let root = Path::new("/");
+        let mut command = command(&bwrap, &view, limits, &settings, root, Path::new("sh")).unwrap();
+        let ended = command
+            .args([
+                "-c",
+                "setsid sh -c 'sleep 5; echo lives on' & echo up; exit 3",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&ended.stdout), "up\n");
+        assert_eq!(ended.status.code(), Some(3));
     }
 
     /// A daemon that waited for ever would not host either.
