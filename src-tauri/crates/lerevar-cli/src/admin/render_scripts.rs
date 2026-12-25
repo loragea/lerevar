@@ -9,6 +9,7 @@ use lerevar_core::admin::{
     AdminScriptVersion, AdminServerScript, AdminServerScripts,
 };
 use lerevar_core::admin_client::host_words;
+use lerevar_core::server_scripts::recipe::is_script_name;
 use serde_json::{Map, Value};
 
 type Out<'a> = &'a mut dyn Write;
@@ -86,11 +87,14 @@ pub fn scripts(has: &AdminServerScripts, address: &str, out: Out) -> Result<(), 
             out,
             "Take the script out, or go back to the scripts from before:"
         );
-        say!(
-            out,
-            "{}",
-            command(address, &format!("scripts remove {script}"))
-        );
+        // This is copied into a shell, and a hijacked host sends any name.
+        if is_script_name(&script) {
+            say!(
+                out,
+                "{}",
+                command(address, &format!("scripts remove {script}"))
+            );
+        }
         say!(out, "{}", command(address, "scripts back"));
         say!(out, "and then restart the game:");
         say!(out, "{}", command(address, "restart"));
