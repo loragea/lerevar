@@ -5,6 +5,7 @@ mod manifest;
 mod manifest_compare;
 mod mo2_modlist;
 mod official_files;
+mod one_spelling;
 mod openmw_cfg;
 mod paths;
 mod progress;
