@@ -283,8 +283,8 @@ mod tests {
         }
     }
 
-    /// Tries a server whose program is `program`, in shell.
-    fn tried(program: &str, limits: Limits) -> Option<Ended> {
+    /// A fence, and a folder with a server whose program is `program`, in shell.
+    fn server(program: &str) -> Option<(Fence, Scratch)> {
         let fence = Fence::try_out(Some(FenceSettings::default()));
         if let Some(why) = fence.why_not() {
             assert!(std::env::var_os("CI").is_none(), "{why}");
@@ -310,20 +310,75 @@ mod tests {
             .arg(at("friday/tes3mp/tes3mp-server"))
             .status();
         assert!(made.unwrap().success());
+        Some((fence, scratch))
+    }
+
+    fn try_in(fence: &Fence, folder: &Path, limits: Limits) -> Ended {
         let own = TrialFolders {
-            data: at("data"),
-            profile: at("profile"),
-            cfg: at("cfg"),
+            data: folder.join("data"),
+            profile: folder.join("profile"),
+            cfg: folder.join("cfg"),
         };
         let ended = try_server(
-            &fence,
-            &at("friday"),
-            &at("lua"),
+            fence,
+            &folder.join("friday"),
+            &folder.join("lua"),
             &own,
             ("st", "arted"),
             limits,
         );
-        ended.unwrap()
+        ended.unwrap().unwrap()
+    }
+
+    fn tried(program: &str, limits: Limits) -> Option<Ended> {
+        let (fence, scratch) = server(program)?;
+        Some(try_in(&fence, &scratch.0, limits))
+    }
+
+    /// Nothing else would end it: a host that is killed ends nothing itself.
+    #[test]
+    fn a_trial_ends_with_the_host_that_began_it() {
+        const HOST: &str = "LEREVAR_TEST_HOST_OF_A_TRIAL";
+        const PATIENCE: Duration = Duration::from_secs(60);
+        // This test once more, in the place of the host.
+        if let Some(folder) = std::env::var_os(HOST) {
+            let limits = Limits {
+                to_start: 2 * PATIENCE,
+                ..Limits::default()
+            };
+            let fence = Fence::try_out(Some(FenceSettings::default()));
+            try_in(&fence, Path::new(&folder), limits);
+            return;
+        }
+        // It holds the pipe open for as long as it runs.
+        let Some((_, scratch)) = server("exec 3> server/data/pipe; echo up >&3; sleep 120") else {
+            return;
+        };
+        let pipe = scratch.0.join("data/pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let (tell, told) = sync_channel(2);
+        std::thread::spawn(move || {
+            let mut pipe = BufReader::new(std::fs::File::open(pipe).unwrap());
+            for _ in 0..2 {
+                let mut line = String::new();
+                pipe.read_line(&mut line).unwrap();
+                let _ = tell.send(line);
+            }
+        });
+        let name = "process_manager::trial::tests::a_trial_ends_with_the_host_that_began_it";
+        let mut host = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(HOST, &scratch.0)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let up = told.recv_timeout(PATIENCE);
+        host.kill().unwrap();
+        host.wait().unwrap();
+        assert_eq!(up.as_deref(), Ok("up\n"));
+        // The end of the pipe.
+        assert_eq!(told.recv_timeout(PATIENCE).as_deref(), Ok(""));
     }
 
     /// Whatever it does then is ended by the limit that it is about, and none of the others.

@@ -68,7 +68,7 @@ pub(super) struct View {
     /// What is seen in a place where something else is.
     instead: BTreeMap<PathBuf, PathBuf>,
     links: BTreeMap<PathBuf, PathBuf>,
-    without_network: bool,
+    for_a_trial: bool,
 }
 
 impl View {
@@ -145,7 +145,7 @@ impl View {
         exe: &Path,
         own: &TrialFolders,
     ) -> Result<(), String> {
-        self.without_network = true;
+        self.for_a_trial = true;
         self.shown
             .values_mut()
             .for_each(|writable| *writable = false);
@@ -262,8 +262,11 @@ impl View {
             arguments.push(option.into());
             arguments.extend(paths.iter().map(|path| path.as_os_str().to_owned()));
         };
-        if self.without_network {
+        if self.for_a_trial {
             add("--unshare-net", &[]);
+            // With the thread that starts it, which waits for its end. So a host that is
+            // killed leaves none behind.
+            add("--die-with-parent", &[]);
         }
         // First, since a server may lie in there.
         if with_scratch {
