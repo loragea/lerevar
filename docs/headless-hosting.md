@@ -1516,7 +1516,7 @@ from, and co-admins choose from that:
 
 ```
 lerevar-cli admin --host $H scripts available          # what there is, and what it does
-lerevar-cli admin --host $H scripts add kanaHousing    # with all that it needs
+lerevar-cli admin --host $H scripts add noteWriting    # with all that it needs
 lerevar-cli admin --host $H restart                    # from here on it counts
 lerevar-cli admin --host $H scripts                    # what the server has
 ```
@@ -1546,7 +1546,7 @@ A script can still fail later, with players in the game, and then the game stops
 again. `scripts` then begins with the name of the script, its error and what to do:
 
 ```
-lerevar-cli admin --host $H scripts remove kanaHousing # take it out,
+lerevar-cli admin --host $H scripts remove noteWriting # take it out,
 lerevar-cli admin --host $H scripts back               # or go back to the choice from before
 lerevar-cli admin --host $H restart
 lerevar-cli admin --host $H scripts dismiss            # or keep it, and put the message away

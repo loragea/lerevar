@@ -5,7 +5,7 @@
     "path": "tes3mp-server 0.8.0/server/scripts/custom/periodicCellResets.lua",
     "place": "periodicCellResets.lua",
     "module": "custom.periodicCellResets",
-    "about": "Looted places fill up again after some hours: cells that nobody is in are reset. What players left lying there is gone then, unless the cell is on the script's list of exceptions.",
+    "about": "Looted places fill up again after some hours: cells that nobody is in are reset. What players left lying there is gone then, in a bought house too. Its setting resetExteriorCellsOnly keeps all rooms as they are.",
     "tried": "db408eaf90e30f062d28e632149c4898f71cd733"
   },
   {
@@ -47,34 +47,8 @@
     "place": "kanaHousing.lua",
     "module": "custom.kanaHousing",
     "global": "kanaHousing",
-    "needs": [
-      "kanaFurniture"
-    ],
-    "about": "Players buy houses and live in them. An admin of the game says first which cells are houses and what they cost.",
+    "about": "Players buy houses and live in them. An admin of the game says first which cells are houses and what they cost. If the server also has periodicCellResets, set resetExteriorCellsOnly of that script to true, or what is in the houses vanishes.",
     "tried": "1a8920d2cec3416ad31eef5dd247cf9f23d22e90"
-  },
-  {
-    "name": "kanaFurniture",
-    "source": "https://github.com/Atkana/tes3mp-scripts",
-    "path": "0.7/kanaFurniture/kanaFurniture.lua",
-    "place": "kanaFurniture.lua",
-    "module": "custom.kanaFurniture",
-    "global": "kanaFurniture",
-    "needs": [
-      "decorateHelp"
-    ],
-    "about": "Players buy furniture and put it where they like.",
-    "tried": "45ff752b3cbbcdb935070d98ce7540f8dfa32424"
-  },
-  {
-    "name": "decorateHelp",
-    "source": "https://github.com/Atkana/tes3mp-scripts",
-    "path": "0.7/decorateHelp.lua",
-    "place": "decorateHelp.lua",
-    "module": "custom.decorateHelp",
-    "global": "decorateHelp",
-    "about": "Players move, turn and scale the things that they have put down.",
-    "tried": "0bc913de2a3d7caaafe7b9cc327382fb0ef0c477"
   },
   {
     "name": "VisualHarvesting",
@@ -85,7 +59,7 @@
     "needs": [
       "DataManager"
     ],
-    "about": "Plants vanish when they are picked and grow again later. Picking puts the ingredients straight into the bag.",
+    "about": "Plants vanish when they are picked, and grow again after 30 days of the game in which nobody came by. Picking puts the ingredients straight into the bag.",
     "tried": "0589a850e77089e0dbd8c62e1735769adeb09afd"
   },
   {
@@ -107,7 +81,7 @@
     "needs": [
       "DataManager"
     ],
-    "about": "Every level gives the same attribute bonus, so that nobody has to count skill increases. It also has a highest level and another rule for health.",
+    "about": "Every level gives the same attribute bonus, so that nobody has to count skill increases. It also has another rule for health.",
     "tried": "1d6790c8082162c3c14bae388e88ae5213550552"
   },
   {
@@ -160,15 +134,6 @@
     },
     "about": "New characters choose from a list where they begin. For this it turns off the starting place that each new player has for themselves.",
     "tried": "0fe0e4718325d3e7ac1fd65b4482c38653776d67"
-  },
-  {
-    "name": "companionShare",
-    "source": "https://github.com/Nkfree/-TES3MP-Cooperative",
-    "path": "0.8.1/companionShare",
-    "place": "companionShare/",
-    "module": "custom.companionShare.main",
-    "about": "What companions carry is the same for all players, also when two of them look at it at the same time.",
-    "tried": "435068a8ecc588649815b3a74eeede8daeb2be06"
   },
   {
     "name": "inspectPlayerEquipment",

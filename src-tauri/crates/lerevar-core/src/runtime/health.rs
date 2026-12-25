@@ -316,6 +316,8 @@ fn check_linux_runtime(_install_dir: &Path) -> RuntimeHealth {
 
 #[cfg(unix)]
 fn check_linux_runtime(install_dir: &Path) -> RuntimeHealth {
+    // The client is started in its own folder, where a relative path leads elsewhere.
+    let install_dir = &std::path::absolute(install_dir).unwrap_or_else(|_| install_dir.into());
     if !install_dir.is_dir() {
         return RuntimeHealth::not_checked(format!(
             "there is no runtime directory at {}",
@@ -1612,6 +1614,22 @@ mod tests {
             assert_eq!(health.version.as_deref(), Some("OpenMW version 0.47.0"));
             assert!(health.missing_libraries.is_empty());
             assert!(health.summary().contains("0.47.0"), "{health:?}");
+        }
+
+        /// `runtime-check` is given its folder by hand, often from the one above it.
+        #[test]
+        fn a_folder_named_from_the_current_one_is_checked_as_well() {
+            let dir = scratch("relative");
+            // Deeper than the current folder: the way up from there does not end at the root,
+            // where it would lead to the right place by accident.
+            let up = std::env::current_dir().unwrap().components().count() - 1;
+            let deep = dir.path().join("d/".repeat(up + 1));
+            fs::create_dir_all(&deep).unwrap();
+            fake_runtime(&deep, "#!/bin/sh\necho 'OpenMW version 0.47.0'\nexit 0\n");
+            let relative = Path::new(&"../".repeat(up)).join(deep.strip_prefix("/").unwrap());
+
+            let health = probe_until_not_busy(&relative);
+            assert_eq!(health.status, RuntimeHealthStatus::Healthy, "{health:?}");
         }
 
         /// The whole point of the exercise: a client that dies the way a
