@@ -162,5 +162,7 @@ jobs:
 
       - run: pnpm typecheck
 
+      - run: pnpm test
+
       - name: Check that the committed ts-rs bindings are up to date
         run: git diff --exit-code -- src/types
