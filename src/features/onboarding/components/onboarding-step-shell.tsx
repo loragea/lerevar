@@ -65,7 +65,7 @@ export function OnboardingProgress({
               <span
                 className={cn(
                   "hidden font-display text-[0.75rem] tracking-[0.3em] uppercase sm:inline",
-                  isCurrent ? "text-accent font-bold" : "text-foreground/55",
+                  isCurrent ? "text-accent font-bold" : "text-foreground/65",
                 )}
               >
                 {step.label}

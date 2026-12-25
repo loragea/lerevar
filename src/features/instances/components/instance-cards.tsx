@@ -263,7 +263,7 @@ export function DashboardUpdateAvailableCard({
               " flex size-10 items-center justify-center rounded-xl border-2 border-accent"
             }
           >
-            <Sparkles className="size-5 stroke-[2.5] text-emerald-500" />
+            <Sparkles className="size-5 stroke-[2.5] text-success" />
           </div>
           <span className={cn(dashboardGoldLabelClass, "text-lg font-bold ")}>
             {version ? `Update to v${version}` : "Update Available!"}

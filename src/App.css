@@ -48,9 +48,16 @@
   --color-destructive: hsl(var(--destructive));
   --color-destructive-foreground: hsl(var(--destructive-foreground));
   --color-destructive-border: var(--destructive-border);
+  /* Something runs or went well. A leaf green: the main button is teal, and the
+     two must not be taken for each other. */
+  --color-success: hsl(var(--success));
+  /* Something waits for the user. */
+  --color-warning: hsl(var(--warning));
   /* `text-destructive` only. As a fill the colour carries light text on it; as
      text it is read on the page background, which needs a lighter red. */
   --text-color-destructive: hsl(var(--destructive-text));
+  /* The same for `text-primary`: teal words need a lighter teal on the dark. */
+  --text-color-primary: hsl(var(--primary-text));
 
   --color-sidebar: hsl(var(--sidebar));
   --color-sidebar-foreground: hsl(var(--sidebar-foreground));
@@ -91,35 +98,38 @@
   --elevate-2: rgba(0, 0, 0, 0.08);
 
   /* Morrowind light theme */
-  --background: 36 28% 93%;
-  --foreground: 0 28% 14%;
-  --border: 34 22% 72%;
-  --input: 34 18% 80%;
-  --ring: 34 48% 42%;
+  --background: 38 34% 93%;
+  --foreground: 20 50% 7%;
+  --border: 34 22% 70%;
+  --input: 34 18% 76%;
+  --ring: 176 52% 32%;
 
-  --card: 36 22% 88%;
-  --card-foreground: 0 28% 14%;
+  --card: 38 26% 88%;
+  --card-foreground: 20 50% 7%;
   --card-border: 34 25% 65%;
 
-  --popover: 36 22% 96%;
-  --popover-foreground: 0 28% 14%;
+  --popover: 38 30% 96%;
+  --popover-foreground: 20 50% 7%;
   --popover-border: 34 25% 65%;
 
-  --primary: 0 48% 32%;
-  --primary-foreground: 36 55% 95%;
+  --primary: 177 58% 23%;
+  --primary-foreground: 40 70% 94%;
 
-  --secondary: 25 22% 82%;
-  --secondary-foreground: 0 30% 18%;
+  --secondary: 34 24% 82%;
+  --secondary-foreground: 20 40% 14%;
 
-  --muted: 36 18% 84%;
-  --muted-foreground: 0 18% 32%;
+  --muted: 36 20% 84%;
+  --muted-foreground: 22 22% 26%;
 
-  --accent: 34 52% 38%;
-  --accent-foreground: 36 55% 98%;
+  --accent: 32 68% 27%;
+  --accent-foreground: 40 70% 96%;
 
-  --destructive: 0 55% 38%;
-  --destructive-text: 0 55% 38%;
-  --destructive-foreground: 36 80% 98%;
+  --destructive: 2 62% 38%;
+  --destructive-text: 2 65% 34%;
+  --primary-text: 177 62% 21%;
+  --success: 104 52% 24%;
+  --warning: 26 82% 29%;
+  --destructive-foreground: 40 80% 97%;
 
   --lerevar-glow: 36 45% 75%;
   --lerevar-bg-end: 36 22% 88%;
@@ -211,6 +221,11 @@
   html {
     @apply font-sans;
   }
+  /* The ones that the browser draws itself. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: hsl(var(--ring));
+  }
 }
 
 @layer utilities {
@@ -236,7 +251,7 @@
     border: 1px solid hsl(var(--border));
   }
 
-  .glow-red {
+  .glow-teal {
     box-shadow:
       0 0 20px hsl(var(--primary) / 0.3),
       0 0 40px hsl(var(--primary) / 0.1);
@@ -246,6 +261,11 @@
     box-shadow:
       0 0 16px hsl(var(--accent) / 0.4),
       0 0 32px hsl(var(--accent) / 0.15);
+  }
+
+  /* The light under the cap of the mark. */
+  .mark-glow {
+    filter: drop-shadow(0 6px 14px hsl(36 85% 55% / 0.35));
   }
 
   .dashboard-nav-card {
@@ -269,7 +289,7 @@
     border-color: hsl(var(--accent) / 0.42);
     background: linear-gradient(
       145deg,
-      hsl(var(--accent) / 0.2),
+      hsl(var(--accent) / 0.17),
       hsl(var(--card) / 0.94) 42%,
       hsl(var(--accent) / 0.12)
     );
@@ -282,7 +302,7 @@
     background: hsl(var(--accent) / 0.1);
     border: 2px solid hsl(var(--accent) / 0.32);
     color: hsl(var(--accent));
-    box-shadow: inset 0 1px 0 hsl(var(--accent-foreground) / 0.08);
+    box-shadow: inset 0 1px 0 hsl(var(--foreground) / 0.08);
   }
 
   .dashboard-nav-card-label {
@@ -291,11 +311,7 @@
   }
 
   .dashboard-nav-card-label-accent {
-    background: linear-gradient(
-      135deg,
-      hsl(var(--accent)),
-      hsl(var(--accent) / 0.75)
-    );
+    background: linear-gradient(135deg, hsl(var(--accent)), hsl(30 68% 23%));
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;
@@ -310,7 +326,7 @@
     );
     border-color: hsl(var(--accent) / 0.32);
     box-shadow:
-      0 1px 0 hsl(var(--accent-foreground) / 0.06) inset,
+      0 1px 0 hsl(var(--foreground) / 0.06) inset,
       0 8px 28px hsl(0 0% 0% / 0.35);
   }
 
@@ -323,7 +339,7 @@
       hsl(var(--accent) / 0.14)
     );
     box-shadow:
-      0 1px 0 hsl(var(--accent-foreground) / 0.08) inset,
+      0 1px 0 hsl(var(--foreground) / 0.08) inset,
       0 10px 32px hsl(var(--accent) / 0.12),
       0 8px 24px hsl(0 0% 0% / 0.4);
   }
@@ -341,9 +357,9 @@
   .dark .dashboard-nav-card-label-accent {
     background: linear-gradient(
       135deg,
-      hsl(34 65% 68%),
-      hsl(34 55% 48%),
-      hsl(34 70% 72%)
+      hsl(36 80% 70%),
+      hsl(34 62% 53%),
+      hsl(38 82% 74%)
     );
     -webkit-background-clip: text;
     background-clip: text;
@@ -353,9 +369,9 @@
   .text-gradient-gold {
     background: linear-gradient(
       135deg,
-      hsl(34 70% 60%),
-      hsl(34 62% 42%),
-      hsl(34 70% 65%)
+      hsl(34 72% 31%),
+      hsl(30 68% 23%),
+      hsl(34 72% 32%)
     );
     -webkit-background-clip: text;
     background-clip: text;
@@ -395,8 +411,8 @@
   .ember-fire-glow {
     background: radial-gradient(
       ellipse 130% 40% at 50% 100%,
-      hsl(34 70% 45% / 0.28),
-      hsl(0 60% 25% / 0.12) 40%,
+      hsl(36 75% 45% / 0.24),
+      hsl(174 60% 28% / 0.14) 42%,
       transparent 72%
     );
   }
@@ -404,8 +420,8 @@
   :root:not(.dark) .ember-fire-glow {
     background: radial-gradient(
       ellipse 120% 30% at 50% 100%,
-      hsl(25 75% 35% / 0.18),
-      hsl(34 60% 40% / 0.08) 50%,
+      hsl(34 75% 42% / 0.18),
+      hsl(174 50% 35% / 0.09) 50%,
       transparent 70%
     );
   }
@@ -413,9 +429,9 @@
   .dark .text-gradient-gold {
     background: linear-gradient(
       135deg,
-      hsl(34 65% 68%),
-      hsl(34 55% 48%),
-      hsl(34 70% 72%)
+      hsl(36 80% 70%),
+      hsl(34 62% 53%),
+      hsl(38 82% 74%)
     );
     -webkit-background-clip: text;
     background-clip: text;
@@ -531,35 +547,38 @@
   --elevate-2: rgba(255, 255, 255, 0.09);
 
   /* Morrowind dark theme */
-  --background: hsl(0 28% 5%);
-  --foreground: 36 45% 92%;
-  --border: 34 22% 24%;
-  --input: 34 22% 20%;
-  --ring: 34 48% 52%;
+  --background: 18 28% 6%;
+  --foreground: 40 55% 94%;
+  --border: 30 22% 24%;
+  --input: 30 20% 21%;
+  --ring: 168 45% 50%;
 
-  --card: 0 32% 9%;
-  --card-foreground: 36 45% 92%;
-  --card-border: 34 30% 28%;
+  --card: 18 28% 9%;
+  --card-foreground: 40 55% 94%;
+  --card-border: 32 28% 28%;
 
-  --popover: 0 32% 9%;
-  --popover-foreground: 36 45% 92%;
-  --popover-border: 34 30% 28%;
+  --popover: 18 28% 10%;
+  --popover-foreground: 40 55% 94%;
+  --popover-border: 32 28% 28%;
 
-  --primary: 0 55% 24%;
-  --primary-foreground: 34 60% 78%;
+  --primary: 176 56% 25%;
+  --primary-foreground: 40 72% 89%;
 
-  --secondary: 25 28% 13%;
-  --secondary-foreground: 34 60% 78%;
+  --secondary: 24 26% 14%;
+  --secondary-foreground: 38 60% 80%;
 
-  --muted: 0 25% 12%;
-  --muted-foreground: 34 28% 68%;
+  --muted: 20 22% 13%;
+  --muted-foreground: 34 28% 70%;
 
-  --accent: 34 52% 58%;
-  --accent-foreground: 36 55% 96%;
+  --accent: 35 62% 60%;
+  --accent-foreground: 20 45% 8%;
 
-  --destructive: 0 60% 32%;
-  --destructive-text: 0 80% 70%;
-  --destructive-foreground: 36 80% 92%;
+  --destructive: 2 62% 34%;
+  --destructive-text: 4 85% 73%;
+  --primary-text: 168 46% 60%;
+  --success: 98 46% 56%;
+  --warning: 40 90% 64%;
+  --destructive-foreground: 40 80% 94%;
 
   --lerevar-glow: 0 40% 14%;
   --lerevar-bg-end: 0 28% 3%;

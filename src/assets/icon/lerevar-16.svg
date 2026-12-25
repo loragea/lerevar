@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <title>Lerevar</title>
+  <path d="M0 8C0 3 3 0 8 0S16 3 16 8V10H15V16H1V10H0Z" fill="#14262b"/>
+  <path d="M2 10H5V15H2ZM6 10H10V15H6ZM11 10H14V15H11Z" fill="#f3e0ba"/>
+  <path d="M1 8H15V9H1Z" fill="#f4b04a"/>
+  <path d="M1 8C1 4 4 1 8 1S15 4 15 8Z" fill="#35a390"/>
+  <path d="M1 8C1 4 4 1 8 1C5 2.500 4 5 4 8Z" fill="#6ed0b8"/>
+</svg>

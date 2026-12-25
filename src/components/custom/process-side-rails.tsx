@@ -55,7 +55,7 @@ function ProcessSideRail({ role, side }: ProcessSideRailProps) {
           className={cn(
             "size-2 rounded-full",
             state.running
-              ? "bg-emerald-500 animate-pulse"
+              ? "bg-success animate-pulse"
               : state.launching
                 ? "bg-accent animate-pulse"
                 : hasSession
@@ -68,13 +68,13 @@ function ProcessSideRail({ role, side }: ProcessSideRailProps) {
             "size-3.5 shrink-0",
             active
               ? "text-accent"
-              : "text-foreground/45 group-hover:text-foreground/70",
+              : "text-foreground/65 group-hover:text-foreground/70",
           )}
         />
         <span
           className={cn(
             "font-display text-[0.6rem] leading-none tracking-[0.18em] uppercase whitespace-nowrap [writing-mode:vertical-rl]",
-            active ? "text-foreground/85" : "text-foreground/45",
+            active ? "text-foreground/85" : "text-foreground/65",
           )}
         >
           {label}

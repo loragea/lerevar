@@ -307,14 +307,14 @@ function InspectionSummary({ state }: { state: InspectionState }) {
   return (
     <div className="flex flex-col gap-1 text-left font-mono text-xs text-foreground/70">
       <p className="flex items-start gap-2">
-        <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />
+        <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-success" />
         <span>
           TES3MP runtime — OpenMW {inspection.versionDisplay}
           {roles ? ` · ${roles}` : ""}
         </span>
       </p>
       {inspection.warnings.map((warning) => (
-        <p key={warning} className="pl-5 text-foreground/55">
+        <p key={warning} className="pl-5 text-foreground/65">
           {warning}
         </p>
       ))}

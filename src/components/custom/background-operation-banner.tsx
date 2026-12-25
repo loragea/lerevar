@@ -50,7 +50,7 @@ export function BackgroundOperationBanner() {
         status === "error"
           ? "border-destructive/30 bg-destructive/10"
           : status === "success"
-            ? "border-emerald-500/30 bg-emerald-500/10"
+            ? "border-success/30 bg-success/10"
             : "border-border/40 bg-card/85",
       )}
     >
@@ -72,7 +72,7 @@ export function BackgroundOperationBanner() {
         </div>
 
         {percent !== undefined && status === "running" ? (
-          <span className="shrink-0 font-mono text-[0.65rem] text-foreground/55">
+          <span className="shrink-0 font-mono text-[0.65rem] text-foreground/65">
             {percent}%
           </span>
         ) : null}
@@ -97,7 +97,7 @@ export function BackgroundOperationBanner() {
       ) : null}
 
       {progress?.currentItem && status === "running" ? (
-        <p className="truncate pl-6 font-mono text-[0.65rem] text-foreground/55 sm:pl-7">
+        <p className="truncate pl-6 font-mono text-[0.65rem] text-foreground/65 sm:pl-7">
           {progress.currentItem}
         </p>
       ) : null}
@@ -112,7 +112,7 @@ function StatusIcon({ status }: { status: "running" | "success" | "error" }) {
     return <Loader2 className="size-3.5 shrink-0 animate-spin text-accent" />;
   }
   if (status === "success") {
-    return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />;
+    return <CheckCircle2 className="size-3.5 shrink-0 text-success" />;
   }
   return <XCircle className="size-3.5 shrink-0 text-destructive" />;
 }

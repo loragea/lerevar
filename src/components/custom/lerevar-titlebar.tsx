@@ -1,3 +1,4 @@
+import smallMark from "@/assets/icon/lerevar-32.svg";
 import { cn } from "@/lib/utils";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -37,9 +38,12 @@ function LerevarTitlebar() {
           data-tauri-drag-region
           className="flex min-w-0 flex-1 items-center gap-2"
         >
-          <span className="flex size-6 items-center justify-center rounded bg-primary font-display text-[0.65rem] font-bold text-primary-foreground">
-            L
-          </span>
+          <img
+            src={smallMark}
+            alt=""
+            draggable={false}
+            className="pointer-events-none size-6 shrink-0"
+          />
           <span className="truncate font-display text-[0.85rem] tracking-[0.2em] font-semibold text-accent uppercase">
             Lerevar
           </span>

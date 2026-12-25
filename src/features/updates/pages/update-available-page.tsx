@@ -77,7 +77,9 @@ export function UpdateAvailablePage() {
     if (!release) return;
     setInstalling(true);
     try {
-      await invoke("download_and_run_lerevar_update", { releaseId: release.id });
+      await invoke("download_and_run_lerevar_update", {
+        releaseId: release.id,
+      });
     } catch (error) {
       toast.error(String(error));
       setInstalling(false);
@@ -133,7 +135,7 @@ export function UpdateAvailablePage() {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-lg border border-border/50 bg-background/20 px-4 py-3">
-              <p className="font-display text-xs tracking-[0.15em] text-foreground/55 uppercase">
+              <p className="font-display text-xs tracking-[0.15em] text-foreground/65 uppercase">
                 Current version
               </p>
               <p className="mt-1 font-mono text-lg text-foreground">
@@ -181,11 +183,7 @@ export function UpdateAvailablePage() {
 
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <Button variant="outline" asChild>
-                  <a
-                    href={release.htmlUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
+                  <a href={release.htmlUrl} target="_blank" rel="noreferrer">
                     <ExternalLink data-icon="inline-start" />
                     View on GitHub
                   </a>
@@ -226,8 +224,8 @@ export function UpdateAvailablePage() {
                 </p>
               ) : (
                 <p className="font-serif text-sm text-foreground/60">
-                  Installed from a distribution package? Update it there
-                  (<code>apt</code>, <code>dnf</code> or <code>pacman</code>)
+                  Installed from a distribution package? Update it there (
+                  <code>apt</code>, <code>dnf</code> or <code>pacman</code>)
                   rather than from the release page — see{" "}
                   <code>docs/installing.md</code>.
                 </p>
