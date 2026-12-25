@@ -144,8 +144,8 @@ where
         Err(ProbeError::Other(message)) => Err(message),
         Err(ProbeError::Unreachable { cause, .. }) => Err(format!(
             "Failed to reach Lerevar server: could not connect to {first_base} ({first_cause}) or {fallback} ({cause}). \
-             Ensure Lerevar is running and the sync server is listening on port {}. \
-             If the host sits behind a reverse proxy, enter its full URL instead (https://…, with any port or path it uses).",
+             Check the address. If it is right, ask whoever runs the server whether it is on, whether TCP port {} is open to you, \
+             and whether there is a full URL (https://…) to enter instead.",
             sync_port(host, port).unwrap_or(port),
         )),
     }

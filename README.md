@@ -137,10 +137,9 @@ rest of that guide covers the details, other distributions, HTTPS and co-admins.
 ### Co-admins
 
 The owner of such a server can let others change its mods. Each of them gets a
-token, and does the rest in the app. Where Lerevar is new on a computer, its
-first setup ends with [joining a server](#your-first-server), so do that first:
+token, and does the rest in the app. It takes no Morrowind on their computer:
 
-1. Open the server under **Synced instances** and follow **Change the server's mods** at the bottom of its page. Someone who has not joined finds **Change its mods from here** under the list of synced instances, then **Add a server**, and types the server's address.
+1. Open the server under **Synced instances** and follow **Change the server's mods** at the bottom of its page. Someone who has not joined finds **Change its mods from here** under the list of synced instances, and on the first page where Lerevar is new. Press **Add a server** there and type the server's address.
 2. Look at the address the token will be sent to, paste the token and press **Save and open**. Lerevar remembers it on this computer.
 3. Upload mod archives, turn packages and plugins on and off, move them, or remove them. All of this waits on the host, and players notice nothing yet. The page lists what would change.
 4. **Apply for all players**, or throw the changes away. Players get the new mods at their next sync.
@@ -188,7 +187,7 @@ It can be a name or an IP address (`mw.example.org`), one with a port (`mw.examp
 
 Lerevar says what is wrong and what you can do. If that does not help, send its message to whoever invited you. If Lerevar itself is at fault, [report it](https://github.com/loragea/lerevar/issues/new): what you did, what you saw, Windows or which Linux, and these files if you can. Look through them for addresses and names that you do not want to be public.
 
-- **Lerevar's log,** `Lerevar.log`, in `~/.local/share/io.github.loragea.lerevar/logs` on Linux and in `%LOCALAPPDATA%\io.github.loragea.lerevar\logs` on Windows.
+- **Lerevar's log,** `Lerevar.log`, in `~/.local/share/io.github.loragea.lerevar/logs` on Linux and in `%LOCALAPPDATA%\io.github.loragea.lerevar\logs` on Windows. If there is a `Lerevar_….log` beside it, that is the part before it.
 - **The game's log,** the newest `tes3mp-client-….log`. Press **Instance folder** on the server's page and look in `profile`, `config`, `openmw`. For official TES3MP 0.8.1 on Windows it is in `Documents\My Games\OpenMW`.
 
 ### Trusted runtime sources
@@ -203,7 +202,7 @@ When a server suggests a build from a repository you already trust, joining asks
 
 ### Runtime health check
 
-Every runtime install ends with two checks: that the expected files landed, and — on Linux — that the client actually starts, by running it once with `--version`. A Linux build can have every file in place and still fail to launch because the distribution is missing a shared library it links against, which otherwise shows up much later as a client that exits immediately. When that happens **Launch client** names the missing libraries and the package to install for each on Debian/Ubuntu, Fedora and Arch. Install those, for example with `sudo apt install <packages>`, and launch again. A failed check never undoes the install — the files are fine, the machine is missing something. `lerevar-cli runtime-check <install-dir>` runs the same check on its own.
+Every runtime install ends with two checks: that the expected files landed, and — on Linux — that the client actually starts, by running it once with `--version`. A Linux build can have every file in place and still fail to launch because the distribution is missing a shared library it links against, which otherwise shows up much later as a client that exits immediately. When that happens the server's page in Lerevar names the packages to install on Debian and Ubuntu, on Fedora and on Arch, until they are there or you put the notice away. Install them, for example with `sudo apt install <packages>`, and press **Check again**. Names can differ a little between releases of a distribution: if one is not found, search for it. A failed check never undoes the install — the files are fine, the machine is missing something. `lerevar-cli runtime-check <install-dir>` runs the same check on its own.
 
 ---
 

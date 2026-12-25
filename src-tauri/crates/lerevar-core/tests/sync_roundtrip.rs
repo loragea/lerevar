@@ -226,12 +226,13 @@ async fn host_client_sync_roundtrip() {
         .expect("a reachable bare host resolves");
     assert_eq!(resolved.host, host);
     assert_eq!(resolved.summary.package_count, 2);
-    // A 401 on the summary is reported as before, not retried over HTTPS.
+    // A 401 on the summary tells the player about the password, and is not
+    // retried over HTTPS.
     assert_eq!(
         resolve_reachable_address(host, port, None)
             .await
             .unwrap_err(),
-        "Sync password required or incorrect"
+        "The password is missing or wrong. Whoever runs the server can tell you the right one."
     );
     assert_eq!(summary.total_download_bytes, expected_total_bytes);
     // The advertised runtime reaches the client through the summary, intact.

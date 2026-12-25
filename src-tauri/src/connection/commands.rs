@@ -31,7 +31,8 @@ use lerevar_core::config::lerevar_config::{
 };
 use lerevar_core::connection::runtime_switch::{switch_instance_runtime, RuntimeChoice};
 use lerevar_core::runtime::{
-    self, RuntimeMismatch, RuntimeSource, TargetPlatform, TrustedRuntimeRepos,
+    self, check_runtime_health, RuntimeHealth, RuntimeMismatch, RuntimeSource, TargetPlatform,
+    TrustedRuntimeRepos,
 };
 
 /// The first contact the New Connection page and the join flow make: finds
@@ -312,6 +313,22 @@ pub async fn choose_instance_runtime(
         operation_id,
     )
     .await
+}
+
+/// Whether this instance's TES3MP can start on this machine.
+///
+/// It is found out anew each time, since what is missing is not part of the instance: a
+/// library may have been installed since, or removed with a system update.
+#[tauri::command]
+pub async fn check_instance_runtime(
+    state: State<'_, Mutex<AppState>>,
+    instance_id: String,
+) -> Result<RuntimeHealth, String> {
+    let (instance, _, _) = resolve_instance_for_sync(&state, &instance_id)?;
+    let installed = instance_tes3mp_dir(Path::new(&instance.path));
+    tokio::task::spawn_blocking(move || check_runtime_health(&installed, TargetPlatform::current()))
+        .await
+        .map_err(|error| format!("TES3MP could not be checked: {error}"))
 }
 
 #[tauri::command]

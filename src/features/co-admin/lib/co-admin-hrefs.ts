@@ -16,3 +16,7 @@ export const serverHref = (hostId: string, server: string) =>
   server
     ? `${serversHref(hostId)}/${encodeURIComponent(server)}`
     : `${hostHref(hostId)}/first`;
+
+/** Whether `path` is one of the co-admin's pages. */
+export const isCoAdminPage = (path: string) =>
+  path === "/co-admin" || path.startsWith("/co-admin/");

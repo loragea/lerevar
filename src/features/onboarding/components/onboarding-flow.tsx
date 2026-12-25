@@ -21,6 +21,7 @@ import {
   exampleDataDirPath,
   exampleMorrowindDataFilesPath,
 } from "@/lib/platform";
+import type { MorrowindCandidate } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
@@ -101,7 +102,7 @@ export function OnboardingFlow({
               <SelectDataDirStep onNext={goNext} onBack={onLeavePath} />
             )}
             {stage === "morrowind-installation" && (
-              <MorrowindInstallationStep onNext={goNext} />
+              <MorrowindInstallationStep onNext={goNext} onBack={goBack} />
             )}
             {stage === "select-sync-port" && (
               <SelectSyncPortStep onNext={goNext} onBack={goBack} />
@@ -119,7 +120,13 @@ export function OnboardingFlow({
   );
 }
 
-function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
+function MorrowindInstallationStep({
+  onNext,
+  onBack,
+}: {
+  onNext: () => void;
+  onBack: () => void;
+}) {
   const [openMWConfigValid, setOpenMWConfigValid] = useState<boolean>(false);
   const [hasRunInitialCheck] = useState<boolean>(false);
   const [morrowindInstallationPath, setMorrowindInstallationPath] =
@@ -170,6 +177,12 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
     if (!hasRunInitialCheck) {
       validateOpenMWConfig();
     }
+    // Filled in where Lerevar finds the game itself; Browse still changes it.
+    void invoke<MorrowindCandidate[]>("find_morrowind_installations")
+      .then(([found]) => {
+        if (found) setMorrowindInstallationPath((path) => path || found.path);
+      })
+      .catch(() => undefined);
   }, []);
 
   return (
@@ -272,9 +285,9 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
         )}
       </CardContent>
       <StepActions
+        onBack={onBack}
         onPrimary={onNext}
         primaryLabel="Continue"
-        showBack={false}
         nextDisabled={!openMWConfigValid}
       />
     </OnboardingStepCard>
@@ -291,6 +304,12 @@ function SelectDataDirStep({
 }) {
   const config = useConfig();
   const [dataDir, setDataDir] = useState<string>(config?.rootPath || "");
+
+  useEffect(() => {
+    void invoke<string>("default_player_data_directory")
+      .then((dir) => setDataDir((chosen) => chosen || dir))
+      .catch(() => undefined);
+  }, []);
 
   const handleBrowse = async () => {
     const path = await invoke<string>("open_directory_picker");

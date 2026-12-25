@@ -15,6 +15,7 @@ import { SyncProgressPanel } from "@/features/instances/components/sync-progress
 import { InstanceEditSection } from "@/features/instances/components/instance-edit-section";
 import { DownloadPageSection } from "@/features/instances/components/download-page-section";
 import { RuntimeHintSection } from "@/features/instances/components/runtime-hint-section";
+import { RuntimeHealthNotice } from "@/features/instances/components/runtime-health-notice";
 import { RuntimeMismatchNotice } from "@/features/instances/components/runtime-mismatch-notice";
 import { DeleteInstanceSection } from "@/features/instances/components/delete-instance-section";
 import { useConfig } from "@/features/config/context/config-context-provider";
@@ -346,6 +347,8 @@ function OwnedInstanceDetail({ instance }: { instance: InstanceConfig }) {
       kindLabel="Owned"
       instance={instance}
     >
+      <RuntimeHealthNotice instanceId={instance.id} />
+
       <OwnedPlaySection instance={instance} />
 
       <Separator className="bg-border/60" />
@@ -509,6 +512,8 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
           onUpdated={sync.setRuntimeMismatch}
         />
       ) : null}
+
+      <RuntimeHealthNotice instanceId={instance.id} />
 
       <ClientPlayControls
         instanceId={instance.id}

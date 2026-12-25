@@ -5,6 +5,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { CoAdminHostsLink } from "@/features/co-admin/components/co-admin-links";
 import { OnboardingStepCard } from "@/features/onboarding/components/onboarding-step-shell";
 import { ChevronRight, Play, Server } from "lucide-react";
 
@@ -82,6 +83,9 @@ export function OnboardingPathChoice({
             ))}
           </CardContent>
         </OnboardingStepCard>
+        <div className="mt-5">
+          <CoAdminHostsLink />
+        </div>
       </div>
     </div>
   );

@@ -10,9 +10,13 @@ path:
 - hosting: the original flow (data directory, Morrowind, sync port, guide),
   which ends by marking onboarding complete
 
+The co-admin pages are open before that, since looking after somebody else's
+server takes neither Morrowind nor a folder. Leaving them leads back here.
+
 */
 
 import { LerevarBackgroundShell } from "@/components/custom/lerevar-background-shell";
+import { isCoAdminPage } from "@/features/co-admin/lib/co-admin-hrefs";
 import { useConfig } from "@/features/config/context/config-context-provider";
 import { JoinFlow } from "@/features/onboarding/components/join-flow";
 import {
@@ -24,6 +28,7 @@ import {
   type OnboardingPath,
 } from "@/features/onboarding/components/onboarding-path-choice";
 import { useState } from "react";
+import { useLocation } from "wouter";
 
 export function OnboardingManager({
   children,
@@ -33,6 +38,7 @@ export function OnboardingManager({
   onComplete: () => void;
 }) {
   const config = useConfig();
+  const [location] = useLocation();
   const [path, setPath] = useState<OnboardingPath | null>(null);
   const [stage, setStage] = useState<OnboardingStage>("select-data-dir");
 
@@ -46,11 +52,9 @@ export function OnboardingManager({
     );
   }
 
-  if (
-    config.onboardingComplete &&
-    config.rootPath &&
-    config.rootPath.length > 0
-  ) {
+  const setUp =
+    config.onboardingComplete && config.rootPath && config.rootPath.length > 0;
+  if (setUp || isCoAdminPage(location)) {
     return (
       <LerevarBackgroundShell className="min-h-full">
         {children}
@@ -63,7 +67,7 @@ export function OnboardingManager({
       {path === null ? (
         <OnboardingPathChoice onChoose={setPath} />
       ) : path === "join" ? (
-        <JoinFlow onFinish={onComplete} />
+        <JoinFlow onFinish={onComplete} onLeavePath={() => setPath(null)} />
       ) : (
         <OnboardingFlow
           stage={stage}

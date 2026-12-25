@@ -69,6 +69,7 @@ use lerevar_core::runtime::{
 use std::sync::{Arc, Mutex};
 use tauri::State;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri_plugin_log::RotationStrategy;
 use tokio::sync::watch;
 
 #[tauri::command]
@@ -307,12 +308,19 @@ fn unique_synced_instance_name(
     ))
 }
 
+/// How large `Lerevar.log` grows before a new one is started. The one before it is
+/// kept beside it, so a fault from earlier in the evening is still there to be
+/// reported, and the two take up at most twice this.
+const LONGEST_LOG: u128 = 5 * 1024 * 1024;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
+                .max_file_size(LONGEST_LOG)
+                .rotation_strategy(RotationStrategy::KeepSome(1))
                 .build(),
         )
         .setup(|app| {
@@ -486,6 +494,7 @@ pub fn run() {
             connection::instance_edit::set_instance_download_page,
             connection::commands::update_instance_runtime,
             connection::commands::choose_instance_runtime,
+            connection::commands::check_instance_runtime,
             connection::instance_delete::delete_instance,
             port_conflict::check_port_conflicts,
             port_conflict::kill_port_process,
