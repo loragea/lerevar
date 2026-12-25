@@ -29,6 +29,7 @@ import type {
   ServerScripts,
 } from "@/features/co-admin/hooks/use-server-scripts";
 import { keyOf, type ServerPlace } from "@/features/co-admin/lib/co-admin-api";
+import type { EarlierScripts as EarlierSet } from "@/features/co-admin/lib/earlier-scripts";
 import {
   addedThatNeed,
   isEmpty,
@@ -47,11 +48,7 @@ import {
   timeOf,
   versionName,
 } from "@/features/co-admin/lib/script-words";
-import type {
-  AdminScriptSet,
-  AdminServerScript,
-  AdminServerScripts,
-} from "@/types";
+import type { AdminServerScript, AdminServerScripts } from "@/types";
 import { FlaskConical, Loader2, Plus, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -693,7 +690,14 @@ function EarlierScripts({
   }, [scripts.action]);
   if (now.earlier.length === 0) return null;
 
-  const row = ({ set, at, by, scripts: names }: AdminScriptSet) => (
+  const row = ({
+    set,
+    at,
+    by,
+    scripts: names,
+    stoppedTheGame,
+    cannotChooseBecause,
+  }: EarlierSet) => (
     <li
       key={set}
       className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/30 pb-3 last:border-b-0"
@@ -705,32 +709,48 @@ function EarlierScripts({
         <p className={`break-words ${QUIET_TEXT_CLASS}`}>
           Chosen by {by} on {timeOf(at)}
         </p>
+        {stoppedTheGame ? (
+          <p className="font-serif text-sm text-destructive">
+            A script stopped the game with these.
+          </p>
+        ) : null}
+        {cannotChooseBecause ? (
+          <p className={`break-words ${QUIET_TEXT_CLASS}`}>
+            {cannotChooseBecause}
+          </p>
+        ) : null}
       </div>
-      <ConfirmButton
-        title="Use these scripts again?"
-        description={`From the next restart on, the server has ${
-          listed(names) || "no scripts"
-        } again, in the versions and with the settings of that time. What was changed since then can be found in this list as well. The world stays as it is.${
-          isEmpty(scripts.draft)
-            ? ""
-            : " Your changes that you have not sent are forgotten."
-        }`}
-        confirm="Use these again"
-        onConfirm={() => {
-          setAsked(set);
-          void scripts.back(set);
-        }}
-        trigger={
-          <Button size="sm" variant="outline" disabled={disabled}>
-            {asked === set && scripts.action === "back" ? (
-              <Loader2 className="animate-spin" data-icon="inline-start" />
-            ) : (
-              <Undo2 data-icon="inline-start" />
-            )}
-            Use these again
-          </Button>
-        }
-      />
+      {cannotChooseBecause ? null : (
+        <ConfirmButton
+          title="Use these scripts again?"
+          description={`From the next restart on, the server has ${
+            listed(names) || "no scripts"
+          } again, in the versions and with the settings of that time.${
+            stoppedTheGame
+              ? " A script stopped the game with these before, and it can do so again."
+              : ""
+          } What was changed since then can be found in this list as well. The world stays as it is.${
+            isEmpty(scripts.draft)
+              ? ""
+              : " Your changes that you have not sent are forgotten."
+          }`}
+          confirm="Use these again"
+          onConfirm={() => {
+            setAsked(set);
+            void scripts.back(set);
+          }}
+          trigger={
+            <Button size="sm" variant="outline" disabled={disabled}>
+              {asked === set && scripts.action === "back" ? (
+                <Loader2 className="animate-spin" data-icon="inline-start" />
+              ) : (
+                <Undo2 data-icon="inline-start" />
+              )}
+              Use these again
+            </Button>
+          }
+        />
+      )}
     </li>
   );
 

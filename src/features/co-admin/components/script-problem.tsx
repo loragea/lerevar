@@ -11,6 +11,7 @@ import {
   leaving,
   withRemoved,
 } from "@/features/co-admin/lib/script-draft";
+import { toGoBackTo } from "@/features/co-admin/lib/earlier-scripts";
 import { listed, timeOf } from "@/features/co-admin/lib/script-words";
 import { Loader2, PowerOff, Undo2 } from "lucide-react";
 
@@ -40,7 +41,7 @@ export function ScriptProblem({
   const others = [
     ...leaving(now.scripts, withRemoved(NO_CHANGES, script)),
   ].filter((name) => name !== script);
-  const before = now.earlier[0];
+  const before = toGoBackTo(now.earlier);
   const blocked = disabled || action !== null;
 
   const then = async (done: Promise<boolean>) => {
@@ -87,9 +88,13 @@ export function ScriptProblem({
         {before ? (
           <ConfirmButton
             title="Back to the scripts from before?"
-            description={`The server gets back what it had until the last change: ${
+            description={`The server gets back what was chosen on ${timeOf(before.at)}: ${
               listed(before.scripts) || "no scripts"
             }, with the settings of that time. ${
+              before === now.earlier[0]
+                ? ""
+                : "What was chosen after that is passed over, because a script stopped the game with it or it cannot be chosen any more. "
+            }${
               isEmpty(scripts.draft)
                 ? ""
                 : "Your changes that you have not sent are forgotten. "

@@ -941,7 +941,7 @@ these scripts** sends it, the host tries the scripts apart from the server that 
 on, and what works counts from the next restart. If somebody else has changed the scripts
 meanwhile, the page shows who it was and what they did, and keeps the co-admin's own changes to send again.
 When a script stops the game, the page says so on top, with the error and two ways out: to
-turn that script off, or to go back to the scripts from before.
+turn that script off, or to go back to the last scripts with which no script stopped it.
 
 On the list, or at the bottom of the one server's page, **New server**
 [makes another one](#making-a-server), if you have [opened ports for
