@@ -36,16 +36,39 @@ const MAX_REPLY_BYTES: usize = 8 * 1024 * 1024;
 
 const CONNECT_TIME_LIMIT: Duration = Duration::from_secs(15);
 
-/// For a request that the host answers from what it has at hand. A host from
-/// before uploads ran beside other changes answers only when one is over.
-const QUICK_TIME_LIMIT: Duration = Duration::from_secs(45);
+/// How long the host may take for something, by the limits that it sets itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    /// It answers from what it has at hand. A host from before uploads ran beside other
+    /// changes answers only when one is over.
+    Moments,
+    /// It reads its copies of script sources with a few calls of `git`, each up to 20 seconds.
+    Reading,
+    /// It starts a game server. A trial of scripts is over in 170 seconds at most, and a
+    /// restart in 22, with a copy of the world before it if there are other scripts.
+    AStart,
+    /// It copies and reads mods, for which it has no limit, and so nobody gives up on it.
+    Copying,
+}
+
+impl Takes {
+    fn at_most(self) -> Option<Duration> {
+        let seconds = match self {
+            Self::Moments => 45,
+            Self::Reading => 90,
+            Self::AStart => 180,
+            Self::Copying => return None,
+        };
+        Some(Duration::from_secs(seconds))
+    }
+}
 
 /// A host's `/admin` routes, and the token to reach them with.
 pub struct AdminClient {
     base: String,
     token: String,
     http: reqwest::Client,
-    quick_time_limit: Option<Duration>,
+    has_time_limits: bool,
 }
 
 /// One answer from the host: what it said, and how it said it.
@@ -137,14 +160,14 @@ impl AdminClient {
                 .connect_timeout(CONNECT_TIME_LIMIT)
                 .build()
                 .map_err(|error| format!("Failed to build the HTTP client: {error}"))?,
-            quick_time_limit: None,
+            has_time_limits: false,
         })
     }
 
-    /// Gives up on a request that should be answered at once and is not, so
-    /// that a page does not wait for ever.
-    pub fn with_time_limit(mut self) -> Self {
-        self.quick_time_limit = Some(QUICK_TIME_LIMIT);
+    /// Gives up on a request when the host must be done with it, so that a page
+    /// does not wait for ever.
+    pub fn with_time_limits(mut self) -> Self {
+        self.has_time_limits = true;
         self
     }
 
@@ -155,10 +178,12 @@ impl AdminClient {
     }
 
     pub async fn get(&self, path: &str) -> Result<Response, AdminProblem> {
-        self.send(self.quick(self.http.get(self.url(path)))).await
+        let request = self.http.get(self.url(path));
+        self.send(self.limited(request, Takes::Moments)).await
     }
 
-    /// A GET with a question after its path, each value percent-encoded.
+    /// A GET with a question about script sources after its path, each value
+    /// percent-encoded.
     pub async fn get_asking(
         &self,
         path: &str,
@@ -169,7 +194,8 @@ impl AdminClient {
             .map(|(name, value)| format!("{name}={}", urlencoding::encode(value)))
             .collect();
         let url = format!("{}?{}", self.url(path), asked.join("&"));
-        self.send(self.quick(self.http.get(url))).await
+        let request = self.http.get(url);
+        self.send(self.limited(request, Takes::Reading)).await
     }
 
     /// See [`AdminClient::post`] for `revision`.
@@ -178,26 +204,25 @@ impl AdminClient {
         path: &str,
         revision: Option<&str>,
     ) -> Result<Response, AdminProblem> {
-        let request = self.quick(self.http.delete(self.url(path)));
+        let request = self.limited(self.http.delete(self.url(path)), Takes::Moments);
         self.send(expecting(request, revision)).await
     }
 
     /// A POST with no body. With a `revision`, the host does it only if it is
     /// still at that one.
     pub async fn post(&self, path: &str, revision: Option<&str>) -> Result<Response, AdminProblem> {
-        let request = self.quick(self.http.post(self.url(path)));
-        self.send(expecting(request, revision)).await
+        self.post_long(path, revision, Takes::Moments).await
     }
 
-    /// [`AdminClient::post`] for an apply or a restart, which take as long as
-    /// they take.
+    /// [`AdminClient::post`] for what the host does not do at once.
     pub async fn post_long(
         &self,
         path: &str,
         revision: Option<&str>,
+        takes: Takes,
     ) -> Result<Response, AdminProblem> {
-        self.send(expecting(self.http.post(self.url(path)), revision))
-            .await
+        let request = self.limited(self.http.post(self.url(path)), takes);
+        self.send(expecting(request, revision)).await
     }
 
     /// See [`AdminClient::post`] for `revision`.
@@ -207,17 +232,20 @@ impl AdminClient {
         body: &impl serde::Serialize,
         revision: Option<&str>,
     ) -> Result<Response, AdminProblem> {
-        let request = self.quick(self.http.post(self.url(path))).json(body);
+        let request = self.limited(self.http.post(self.url(path)), Takes::Moments);
+        let request = request.json(body);
         self.send(expecting(request, revision)).await
     }
 
-    /// [`AdminClient::post_json`] for making a server, which takes as long as it takes.
+    /// [`AdminClient::post_json`] for what the host does not do at once.
     pub async fn post_json_long(
         &self,
         path: &str,
         body: &impl serde::Serialize,
+        takes: Takes,
     ) -> Result<Response, AdminProblem> {
-        self.send(self.http.post(self.url(path)).json(body)).await
+        let request = self.limited(self.http.post(self.url(path)), takes);
+        self.send(request.json(body)).await
     }
 
     /// `PUT` with a file as the body, streamed off disk: a mod archive can be
@@ -264,8 +292,8 @@ impl AdminClient {
         format!("{}/{}", self.base, encoded.join("/"))
     }
 
-    fn quick(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        match self.quick_time_limit {
+    fn limited(&self, request: reqwest::RequestBuilder, takes: Takes) -> reqwest::RequestBuilder {
+        match takes.at_most().filter(|_| self.has_time_limits) {
             Some(limit) => request.timeout(limit),
             None => request,
         }

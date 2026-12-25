@@ -584,7 +584,7 @@ fn first_name(servers: &HostServers) -> Option<String> {
 
 fn client_for(address: &str, token: &str) -> Result<AdminClient, AdminProblem> {
     AdminClient::new(address, 0, token.to_string())
-        .map(AdminClient::with_time_limit)
+        .map(AdminClient::with_time_limits)
         .map_err(AdminProblem::local)
 }
 

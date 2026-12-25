@@ -13,7 +13,7 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
-use super::client::{AdminClient, Response};
+use super::client::{AdminClient, Response, Takes};
 use super::host_text::{host_name, host_words, is_shown_as, with_clean_names};
 use super::load_order::{order_after_apply, plugin_order, LoadOrderEdit, Names};
 use super::problem::{AdminProblem, AdminProblemKind};
@@ -525,7 +525,7 @@ pub async fn remove_package(
 pub async fn apply_changes_seen(client: &AdminClient, seen: &str) -> Result<Made, AdminProblem> {
     let revision = still_there(client, seen).await?;
     client
-        .post_long("/admin/apply", revision)
+        .post_long("/admin/apply", revision, Takes::Copying)
         .await?
         .into_success()?;
     Ok(read_server(client).await)
@@ -560,7 +560,7 @@ async fn still_there<'a>(
 /// Restarts the game server, which throws everyone out of it. At once.
 pub async fn restart_server(client: &AdminClient) -> Result<Made, AdminProblem> {
     client
-        .post_long("/admin/restart", None)
+        .post_long("/admin/restart", None, Takes::AStart)
         .await?
         .into_success()?;
     Ok(read_server(client).await)

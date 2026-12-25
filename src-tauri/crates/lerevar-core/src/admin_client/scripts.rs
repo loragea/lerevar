@@ -1,7 +1,7 @@
 //! The server scripts that co-admins choose. What the host sends is shown to them, and the
 //! names in it become parts of paths and texts here, never of a file or a program.
 
-use super::client::AdminClient;
+use super::client::{AdminClient, Takes};
 use super::host_text::{host_lines, host_name, host_words};
 use super::problem::{AdminProblem, AdminProblemKind};
 use crate::admin::{
@@ -111,24 +111,26 @@ pub async fn change_scripts(
     server: &AdminClient,
     change: &AdminScriptsChange,
 ) -> Result<AdminServerScripts, AdminProblem> {
-    let reply = server.post_json_long(SCRIPTS_ROUTE, change).await?;
+    let reply = server
+        .post_json_long(SCRIPTS_ROUTE, change, Takes::AStart)
+        .await?;
     Ok(cleaned(reply.into_success()?.parse()?))
 }
 
-/// Has an earlier choice count again.
+/// Has an earlier choice count again. The host waits for a trial that is under way.
 pub async fn take_back(
     server: &AdminClient,
     back: &AdminScriptsBack,
 ) -> Result<AdminServerScripts, AdminProblem> {
     let route = format!("{SCRIPTS_ROUTE}/back");
-    let reply = server.post_json(&route, back, None).await?;
+    let reply = server.post_json_long(&route, back, Takes::AStart).await?;
     Ok(cleaned(reply.into_success()?.parse()?))
 }
 
 /// Forgets why the game stopped.
 pub async fn dismiss_problem(server: &AdminClient) -> Result<AdminServerScripts, AdminProblem> {
     let route = format!("{SCRIPTS_ROUTE}/dismiss");
-    let reply = server.post(&route, None).await?;
+    let reply = server.post_long(&route, None, Takes::AStart).await?;
     Ok(cleaned(reply.into_success()?.parse()?))
 }
 

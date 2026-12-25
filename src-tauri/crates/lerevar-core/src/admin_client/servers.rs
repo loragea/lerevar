@@ -13,7 +13,7 @@ use reqwest::Url;
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::client::AdminClient;
+use super::client::{AdminClient, Takes};
 use super::host_text::{host_name, host_words};
 use super::problem::{AdminProblem, AdminProblemKind};
 use crate::admin::{AdminNewServer, AdminServer, AdminServerDeleted, AdminServers};
@@ -135,7 +135,9 @@ pub async fn make_server(
     new: &AdminNewServer,
 ) -> Result<HostServer, AdminProblem> {
     check_server_name(&new.name).map_err(AdminProblem::local)?;
-    let reply = host.post_json_long(SERVERS_ROUTE, new).await?;
+    let reply = host
+        .post_json_long(SERVERS_ROUTE, new, Takes::Copying)
+        .await?;
     Ok(HostServer::of(
         reply.into_success()?.parse()?,
         host.base_url(),
@@ -154,7 +156,7 @@ pub async fn remove_server(host: &AdminClient, name: &str) -> Result<HostServer,
 /// Starts a server again that was removed, or that could not be started.
 pub async fn restore_server(host: &AdminClient, name: &str) -> Result<HostServer, AdminProblem> {
     let route = format!("{}/restore", route(name)?);
-    let reply = host.post_long(&route, None).await?;
+    let reply = host.post_long(&route, None, Takes::Copying).await?;
     Ok(HostServer::of(
         reply.into_success()?.parse()?,
         host.base_url(),
@@ -164,7 +166,8 @@ pub async fn restore_server(host: &AdminClient, name: &str) -> Result<HostServer
 /// Deletes a removed server for good. Returns what is left of it, if anything.
 pub async fn purge_server(host: &AdminClient, name: &str) -> Result<Option<String>, AdminProblem> {
     let route = format!("{}/purge", route(name)?);
-    let reply = host.post_long(&route, None).await?.into_success()?;
+    let reply = host.post_long(&route, None, Takes::Copying).await?;
+    let reply = reply.into_success()?;
     let deleted: AdminServerDeleted = reply.parse()?;
     Ok(deleted.note.as_deref().map(host_words))
 }

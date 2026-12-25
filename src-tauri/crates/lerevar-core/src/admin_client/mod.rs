@@ -18,7 +18,7 @@ pub mod settings;
 pub mod upload;
 
 pub use archive::package_name_from_archive;
-pub use client::{AdminClient, Response};
+pub use client::{AdminClient, Response, Takes};
 pub use host_text::host_words;
 pub use problem::{AdminProblem, AdminProblemKind};
 pub use saved_hosts::{AdminAddress, FoundAddress, JoinedServer, SavedHost, SavedHosts};

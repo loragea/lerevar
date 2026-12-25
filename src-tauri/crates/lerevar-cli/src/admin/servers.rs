@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::Path;
 
 use lerevar_core::admin::{AdminNewServer, AdminServer, AdminServerDeleted, AdminServers};
-use lerevar_core::admin_client::AdminClient;
+use lerevar_core::admin_client::{AdminClient, Takes};
 use lerevar_core::hosted_servers::{check_server_name, KEPT_DAYS};
 
 use super::{confirm, parse, raw, render};
@@ -64,7 +64,9 @@ pub async fn run(
         }
         ServerAction::Restore { name } => {
             let route = route(name)?;
-            client.post_long(&format!("{route}/restore"), None).await?
+            client
+                .post_long(&format!("{route}/restore"), None, Takes::Copying)
+                .await?
         }
         ServerAction::Purge { name, yes } => {
             let route = route(name)?;
@@ -75,7 +77,9 @@ pub async fn run(
             if !yes && !confirm(&question)? {
                 return cancelled(out);
             }
-            client.post_long(&format!("{route}/purge"), None).await?
+            client
+                .post_long(&format!("{route}/purge"), None, Takes::Copying)
+                .await?
         }
     }
     .into_success()?;
