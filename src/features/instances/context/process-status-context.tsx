@@ -1,5 +1,9 @@
 import { anotherCopyMayHelp } from "@/features/instances/components/game-files-notice";
 import { chooseMorrowindCopy } from "@/features/instances/lib/morrowind-picker";
+import {
+  withLine,
+  type ProcessLine,
+} from "@/features/instances/lib/process-lines";
 import type {
   GameFilesProblem,
   GameFilesProblemEvent,
@@ -21,12 +25,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 
-export type ProcessLine = {
-  id: string;
-  stream: "stdout" | "stderr";
-  text: string;
-  at: number;
-};
+export type { ProcessLine };
 
 type RoleState = {
   instanceId: string | null;
@@ -114,15 +113,7 @@ export function ProcessStatusProvider({
       const appendLine = (prev: RoleState): RoleState => ({
         ...prev,
         instanceId,
-        lines: [
-          ...prev.lines,
-          {
-            id: `${prev.lines.length}-${Date.now()}-${line}`,
-            stream,
-            text: line,
-            at: Date.now(),
-          },
-        ],
+        lines: withLine(prev.lines, stream, line),
       });
 
       if (role === "client") {
@@ -142,15 +133,11 @@ export function ProcessStatusProvider({
           launching: false,
         };
         if (!running && exitCode != null) {
-          next.lines = [
-            ...prev.lines,
-            {
-              id: `exit-${exitCode}-${Date.now()}`,
-              stream: "stderr",
-              text: `Process exited with code ${exitCode}`,
-              at: Date.now(),
-            },
-          ];
+          next.lines = withLine(
+            prev.lines,
+            "stderr",
+            `Process exited with code ${exitCode}`,
+          );
         }
         return next;
       };

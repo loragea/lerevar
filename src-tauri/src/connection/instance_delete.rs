@@ -13,7 +13,10 @@ use crate::AppState;
 /// "Architecture"): all logic moved into `lerevar_core::connection::instance_delete::delete_instance`. This
 /// residue just resolves Tauri's `State`/`AppHandle` wrappers into the plain
 /// references and `Arc<dyn EventSink>` the core fn takes.
-#[tauri::command]
+///
+/// `async`, since the window stands still while any other command runs, and gigabytes of
+/// mods take a while to delete.
+#[tauri::command(async)]
 pub fn delete_instance(
     app: AppHandle,
     state: State<'_, Mutex<AppState>>,

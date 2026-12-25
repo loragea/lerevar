@@ -1,18 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
+  "description": "What the main window may ask of Tauri itself, which is only what the interface uses",
   "windows": ["main"],
   "permissions": [
-    "core:default",
-    "opener:default",
-    "log:default",
-    "core:window:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
     "core:window:allow-close",
-    "core:window:allow-maximize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-minimize",
-    "core:window:allow-start-resize-dragging"
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://*" }]
+    }
   ]
 }
