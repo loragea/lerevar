@@ -299,7 +299,12 @@ impl Harness {
         }
     }
 
-    fn teardown(self) {
+    fn teardown(self) {}
+}
+
+/// Also when a test fails.
+impl Drop for Harness {
+    fn drop(&mut self) {
         self.server.abort();
         let _ = std::fs::remove_dir_all(&self.root);
     }
