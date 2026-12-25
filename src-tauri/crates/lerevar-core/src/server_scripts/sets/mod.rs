@@ -6,7 +6,8 @@
 //! - `set.json`: the number, when, by whom, and each script with its recipe and commit
 //! - `files/<script>/`: its files as they are in its repository, `lua/` those that are loaded
 //!   and `data/` those for `server/data/custom`
-//! - `lua/`: what TES3MP is shown ([`loader`])
+//! - `lua/`: what TES3MP is shown ([`loader`]), with what co-admins have set in the scripts
+//! - `defaults/`, `settings/` and `before/`: the scripts' settings files ([`settings`])
 //!
 //! So a server starts without the copies of the repositories, and keeps its scripts when the
 //! owner of the host takes an approval back.
@@ -24,6 +25,7 @@ mod aftercare;
 mod change;
 mod choice;
 mod loader;
+mod settings;
 mod start;
 mod trial;
 
@@ -31,6 +33,7 @@ pub(crate) use change::{
     change_scripts, copy_current_set, dismiss_problem, show, take_back, NotChanged, Reason, Server,
 };
 pub(crate) use loader::{LUA_PATH, PLACE};
+pub(crate) use settings::show_settings;
 use start::started;
 pub(crate) use start::StartWith;
 
@@ -39,8 +42,8 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
+use super::settings::{files_to_run, KeptSettings};
 use super::{Recipe, ScriptFile};
 use crate::hosted_servers::{delete, MakingFolder};
 use crate::instance_data::{lerevar_dir, replace_file};
@@ -72,9 +75,16 @@ pub(crate) struct SetScript {
     pub tag: Option<String>,
     /// It is there because another needs it, and goes with the last of those.
     pub added_unasked: bool,
-    /// What co-admins have set, by [`crate::admin::AdminScriptSetting::key`].
     #[serde(default)]
-    pub settings: Map<String, Value>,
+    pub settings: KeptSettings,
+}
+
+impl Set {
+    fn script(&self, name: &str) -> Option<&SetScript> {
+        self.scripts
+            .iter()
+            .find(|script| script.recipe.name == name)
+    }
 }
 
 /// A script's files as they are in its repository.
@@ -241,9 +251,9 @@ impl Unfinished {
         self.place.join("set")
     }
 
-    /// What the trial start writes to.
-    fn trial(&self) -> PathBuf {
-        self.place.join("trial")
+    /// What a run of the trial start writes to.
+    fn trial(&self, run: &str) -> PathBuf {
+        self.place.join(run)
     }
 
     /// Writes the files of `scripts`, which are in their order.
@@ -264,6 +274,9 @@ impl Unfinished {
             let own = set.join("files").join(&script.recipe.name);
             for file in &files.lua {
                 write_new(&own.join("lua").join(&file.path), &file.contents)?;
+            }
+            let running = files_to_run(&script.recipe, &files.lua, &script.settings);
+            for file in running.map_err(Error::other)? {
                 write_new(&lua.join("custom").join(&file.path), &file.contents)?;
             }
             for file in &files.data {
@@ -362,7 +375,7 @@ mod tests {
             date: String::new(),
             tag: None,
             added_unasked: false,
-            settings: Map::new(),
+            settings: KeptSettings::default(),
         };
         let file = |path: &str| ScriptFile {
             path: path.to_string(),

@@ -11,8 +11,8 @@ use chrono::Utc;
 use serde::Serialize;
 
 use super::choice::Given;
-use super::trial::try_out;
-use super::{aftercare, Files, Set, SetScript, Sets, VERSION};
+use super::trial::{try_out, Run};
+use super::{aftercare, settings, Files, Set, SetScript, Sets, VERSION};
 use crate::admin::{
     AdminScriptSet, AdminScriptSettingsKind, AdminScriptsBack, AdminScriptsChange,
     AdminServerScript, AdminServerScripts, ADMIN_SCRIPTS_EVENT,
@@ -86,7 +86,7 @@ struct AdminScriptsEvent<'a> {
 }
 
 impl Server<'_> {
-    fn sets(&self) -> Sets {
+    pub(super) fn sets(&self) -> Sets {
         Sets::of(self.data_dir)
     }
 
@@ -127,7 +127,7 @@ impl Server<'_> {
     }
 
     /// Nothing is guessed about a list that cannot be read. The next choice writes it anew.
-    fn current(&self) -> Option<Set> {
+    pub(super) fn current(&self) -> Option<Set> {
         self.sets().current().unwrap_or_else(|error| {
             log::error!("{}{error}", self.ctx.log_label);
             None
@@ -170,7 +170,8 @@ pub(crate) fn show(server: Server) -> AdminServerScripts {
     let sets = server.sets();
     let current = server.current();
     let number = current.as_ref().map_or(0, |set| set.number);
-    let has = current.map(|set| set.scripts).unwrap_or_default();
+    let has = current.as_ref().map(|set| &*set.scripts);
+    let has = has.unwrap_or_default();
     let approved = server.approved();
     let sources = server.ctx.approved_scripts.as_ref();
     let because = server.why_none().or_else(|| {
@@ -203,8 +204,11 @@ pub(crate) fn show(server: Server) -> AdminServerScripts {
                 sources.newer(&recipe.source, commit, &recipe.path)
             }),
             source_approved,
-            // Where the settings of scripts come in, as in `choice.rs`.
-            settings: AdminScriptSettingsKind::None,
+            settings: current
+                .as_ref()
+                .map_or(AdminScriptSettingsKind::None, |set| {
+                    sets.settings_kind(set, script)
+                }),
         }
     });
     let earlier = sets.numbers().into_iter().filter(|other| *other != number);
@@ -271,17 +275,38 @@ pub(crate) fn change_scripts(
         sources: &**sources,
         instance_root: server.instance_root,
     };
-    let scripts = given.choose(&change.scripts)?;
+    let mut scripts = given.choose(&change.scripts)?;
+    let changes = settings::begin(&mut scripts, current.as_ref(), &change.scripts)?;
     let made = sets.make()?;
     made.write(&scripts)?;
-    let limits = Limits::default();
-    try_out(
-        manager.fence(),
-        server.instance_root,
-        &made,
-        &scripts,
-        limits,
+    let run = |scripts: &[(SetScript, Files)], run| {
+        let fence = manager.fence();
+        let limits = Limits::default();
+        try_out(fence, server.instance_root, &made, scripts, run, limits)
+    };
+    // Each script makes the settings file of its version.
+    let first = run(&scripts, Run::WithoutSettings)?;
+    let constants = |scripts: &[(SetScript, Files)]| {
+        let constants = scripts.iter().map(|(script, _)| &script.settings.constants);
+        constants.cloned().collect::<Vec<_>>()
+    };
+    let tried = constants(&scripts);
+    let files = settings::after_first_run(
+        server,
+        current.as_ref(),
+        changes,
+        &mut scripts,
+        &first.custom,
+        &first.said,
     )?;
+    if constants(&scripts) != tried {
+        std::fs::remove_dir_all(made.set())?;
+        made.write(&scripts)?;
+    }
+    if first.left_out_settings || !files.is_empty() {
+        run(&scripts, Run::With(&files))?;
+    }
+    made.write_settings(&files)?;
     let scripts = scripts.into_iter().map(|(script, _)| script).collect();
     server.count(&made, scripts, by)?;
     Ok(show(server))
@@ -316,6 +341,7 @@ pub(crate) fn take_back(
     sets.clear_left_behind();
     let made = sets.make()?;
     made.write(&with_files(&sets, &set)?)?;
+    made.copy_settings(&sets, set.number)?;
     server.count(&made, set.scripts, by)?;
     Ok(show(server))
 }
@@ -347,6 +373,7 @@ pub(crate) fn copy_current_set(from: &Path, place: &Path, by: &str) -> Result<()
         let own = Sets::of(place);
         let made = own.make()?;
         made.write(&with_files(&sets, &set)?)?;
+        made.copy_settings(&sets, set.number)?;
         let set = Set {
             at: Utc::now().to_rfc3339(),
             by: by.to_string(),

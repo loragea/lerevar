@@ -25,16 +25,26 @@ fn map(value: Value) -> Map<String, Value> {
 }
 
 fn begin(lua: &str, before: &KeptSettings, changes: Value) -> Result<SettingsChange, String> {
-    let files = vec![file("shop.lua", lua)];
-    SettingsChange::begin(&one_file(), files, before, false, &map(changes))
+    let files = [file("shop.lua", lua)];
+    SettingsChange::begin(&one_file(), &files, before, false, &map(changes))
 }
 
-fn lua_of(change: &SettingsChange) -> String {
-    String::from_utf8(change.files()[0].contents.clone()).unwrap()
+fn running(change: &SettingsChange, lua: &str) -> Vec<ScriptFile> {
+    files_to_run(&one_file(), &[file("shop.lua", lua)], change.kept()).unwrap()
 }
 
-fn shown_of(change: &SettingsChange) -> AdminScriptSettings {
-    shown(&one_file(), change.files(), change.kept(), None, None)
+fn lua_of(change: &SettingsChange, lua: &str) -> String {
+    String::from_utf8(running(change, lua).remove(0).contents).unwrap()
+}
+
+fn shown_of(change: &SettingsChange, lua: &str) -> AdminScriptSettings {
+    shown(
+        &one_file(),
+        &running(change, lua),
+        change.kept(),
+        None,
+        None,
+    )
 }
 
 const SHOP: &str = "local config = {}\r\nconfig.price = 0x10 -- What it costs\r\n\
@@ -47,8 +57,8 @@ fn a_constant_is_changed_and_shown_with_what_the_version_has() {
     let expected = SHOP
         .replace("0x10", "20")
         .replace("'hello'", r#"'it\'s "open"\n'"#);
-    assert_eq!(lua_of(&change), expected);
-    let settings = shown_of(&change);
+    assert_eq!(lua_of(&change, SHOP), expected);
+    let settings = shown_of(&change, SHOP);
     assert_eq!(settings.kind, AdminScriptSettingsKind::Constants);
     let entry = |at: usize| serde_json::to_value(&settings.entries[at]).unwrap();
     assert_eq!(
@@ -65,13 +75,13 @@ fn what_was_set_goes_along_to_a_version_that_has_it() {
     let first = begin(SHOP, &KeptSettings::default(), changes).unwrap();
     let next = "config.price = 5 -- What it costs\nconfig.greeting = 3 -- Which one\n";
     let second = begin(next, first.kept(), json!({})).unwrap();
-    assert_eq!(lua_of(&second), next.replace("= 5", "= 20"));
-    let settings = shown_of(&second);
+    assert_eq!(lua_of(&second, next), next.replace("= 5", "= 20"));
+    let settings = shown_of(&second, next);
     assert_eq!(settings.dropped, ["config.greeting", "config.open"]);
     assert_eq!(settings.entries[0].default, json!(5));
     // The version's own value again.
     let third = begin(next, second.kept(), json!({"config.price": null})).unwrap();
-    assert_eq!(lua_of(&third), next);
+    assert_eq!(lua_of(&third, next), next);
     assert!(third.kept().constants.is_empty() && third.kept().dropped.is_empty());
 }
 
@@ -101,15 +111,16 @@ fn a_change_of_another_type_or_of_nothing_is_refused() {
 #[test]
 fn constants_of_other_files_have_the_file_in_their_key() {
     let recipe = recipe("shop/", "custom.shop.main");
-    let files = vec![
+    let files = [
         file("shop/goods.lua", "config.price = 1 -- Each"),
         file("shop/main.lua", "config.price = 2 -- Each"),
         file("shop/price.json", "{}"),
     ];
     let changes = map(json!({"goods.lua:config.price": 3}));
-    let change = SettingsChange::begin(&recipe, files, &KeptSettings::default(), false, &changes);
+    let change = SettingsChange::begin(&recipe, &files, &KeptSettings::default(), false, &changes);
     let change = change.unwrap();
-    let settings = shown(&recipe, change.files(), change.kept(), None, None);
+    let files = files_to_run(&recipe, &files, change.kept()).unwrap();
+    let settings = shown(&recipe, &files, change.kept(), None, None);
     let keys: Vec<_> = settings
         .entries
         .iter()
@@ -147,13 +158,7 @@ fn a_file_gets_the_new_defaults_the_servers_values_and_the_change() {
         text,
         "{\n  \"names\":[\"x\",\"y\"],\n  \"price\":9,\n  \"new\":true\n}"
     );
-    let settings = shown(
-        &one_file(),
-        change.files(),
-        change.kept(),
-        Some(MADE),
-        Some(&contents),
-    );
+    let settings = shown(&one_file(), &[], change.kept(), Some(MADE), Some(&contents));
     assert_eq!(settings.kind, AdminScriptSettingsKind::File);
     assert_eq!(settings.dropped, ["/gone"]);
     let price = settings.entries.last().unwrap();
@@ -184,7 +189,7 @@ fn a_script_that_now_has_a_file_loses_its_constants() {
     let first = begin(SHOP, &KeptSettings::default(), changes).unwrap();
     let mut second = begin(SHOP, first.kept(), json!({})).unwrap();
     after_run(&mut second, "{").unwrap();
-    assert_eq!(lua_of(&second), SHOP);
+    assert_eq!(lua_of(&second, SHOP), SHOP);
     assert!(second.kept().constants.is_empty() && second.kept().own.is_empty());
     // And the server's file was none that TES3MP can read.
     let dropped = ["config.price", "__config_Shop.json"];

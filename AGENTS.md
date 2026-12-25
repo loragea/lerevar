@@ -35,7 +35,9 @@ Tauri 2 application, three parts:
     that starts a headless host's dead game server again (`game_server.rs`), the server
     scripts that co-admins choose (`server_scripts/sets/`: a set is written once, tried by
     `trial.rs` in `process_manager/trial.rs`, and counts from the next start of the game;
-    `loader.lua` is what TES3MP loads, and `choice.rs` what makes a set of a choice), config (`config/`), the client-pulled
+    `loader.lua` is what TES3MP loads, and `choice.rs` what makes a set of a choice;
+    `server_scripts/settings/` finds what can be set in a script without running it, and
+    `sets/settings.rs` keeps that with a set), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
     build comes from — a release of any GitHub repository over the releases
     API (`github_getters.rs`; official `tes3mp/tes3mp` by default), a

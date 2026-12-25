@@ -30,6 +30,9 @@ const DEADLINE: Duration = Duration::from_secs(60);
 const SOURCE: &str = "https://example.org/scripts";
 const OTHER_SOURCE: &str = "https://example.org/more";
 
+/// One choice after the other, as this many hosts never are on one machine.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 const STAND_IN: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
 echo "LUA_PATH is $LUA_PATH"
@@ -245,8 +248,6 @@ impl Server {
 
     /// Asks for these scripts, each with its version.
     async fn choose(&self, seen: u32, scripts: &[(&str, u8)]) -> (u16, Value) {
-        // One after the other, as this many hosts never are on one machine.
-        static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _turn = TURN.lock().await;
         let scripts: Vec<_> = scripts
             .iter()
@@ -501,6 +502,146 @@ async fn a_list_that_cannot_be_read_stops_the_server_until_a_co_admin_chooses() 
     }
 }
 
+/// Keeps its settings as DataManager does: it makes the file with its own defaults if there is
+/// none, and takes the one that is there as it is.
+fn keeps_a_file(name: &str, defaults: &str) -> String {
+    format!(
+        "f=server/data/custom/__config_The_{name}.json\n\
+         echo '[Lerevar] settings of {name}: The_{name}'\n\
+         [ -f $f ] || echo '{defaults}' > $f\n\
+         echo \"{name} has $(tr -d ' \\n' < $f)\""
+    )
+}
+
+impl Server {
+    async fn settings_of(&self, name: &str) -> Value {
+        let (status, settings) = self.ask(None, &format!("/{name}/settings")).await;
+        assert_eq!(status, 200, "{settings}");
+        settings
+    }
+
+    /// Each entry as its key, its value and the version's own.
+    async fn values_of(&self, name: &str) -> Value {
+        let settings = self.settings_of(name).await;
+        let entries = settings["entries"].as_array().unwrap().iter();
+        entries
+            .map(|entry| json!([entry["key"], entry["value"], entry["default"]]))
+            .collect()
+    }
+
+    async fn set(&self, seen: u32, name: &str, version: u8, settings: Value) -> (u16, Value) {
+        let script = json!({
+            "name": name, "source": SOURCE, "commit": commit(version), "settings": settings,
+        });
+        let change = json!({"set": seen, "scripts": [script]});
+        let _turn = TURN.lock().await;
+        self.ask(Some(change), "").await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settings_file_goes_from_version_to_version_with_what_was_changed() {
+    let Some(fence) = fence() else { return };
+    let server = Server::start(fence).await;
+    let first = r#"{"price":1,"rank":1,"old":1}"#;
+    server
+        .copies
+        .publish("shop", 1, &keeps_a_file("shop", first));
+    let (status, shown) = server.set(0, "shop", 1, json!({"/price": 5})).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(shown["scripts"][0]["settings"], "file");
+    let file = server.world().join("custom/__config_The_shop.json");
+    // Not before the game is started with it.
+    assert!(!file.exists());
+    let expected = json!([["/old", 1, 1], ["/price", 5, 1], ["/rank", 1, 1]]);
+    assert_eq!(server.values_of("shop").await, expected);
+    server.restart().await.unwrap();
+    server
+        .until_the_game_says(r#"shop has {"price":5,"rank":1,"old":1}"#)
+        .await;
+
+    // Somebody sets something in the game, and then there is a new version.
+    std::fs::write(&file, r#"{"price":5,"rank":3,"old":2}"#).unwrap();
+    assert_eq!(server.values_of("shop").await[2], json!(["/rank", 3, 1]));
+    // It ends the server when it does not find what it looks for.
+    let second = keeps_a_file("shop", r#"{"price":2,"rank":2,"new":7}"#);
+    let second = format!("{second}\ngrep -q new $f || exit 134");
+    server.copies.publish("shop", 2, &second);
+    let (status, shown) = server.set(1, "shop", 2, json!({})).await;
+    assert_eq!(status, 200, "{shown}");
+    let settings = server.settings_of("shop").await;
+    assert_eq!(settings["dropped"], json!(["/old"]));
+    let expected = json!([["/new", 7, 7], ["/price", 5, 2], ["/rank", 3, 2]]);
+    assert_eq!(server.values_of("shop").await, expected);
+
+    // Another choice before the restart, and something that is set in the game meanwhile.
+    let (status, shown) = server.set(2, "shop", 2, json!({"/new": 8})).await;
+    assert_eq!(status, 200, "{shown}");
+    std::fs::write(&file, r#"{"price":6,"rank":3,"old":2}"#).unwrap();
+    server.restart().await.unwrap();
+    server
+        .until_the_game_says(r#"shop has {"price":6,"rank":3,"new":8}"#)
+        .await;
+
+    // It is the script's from then on.
+    std::fs::write(&file, r#"{"price":6,"rank":4,"new":8}"#).unwrap();
+    server.restart().await.unwrap();
+    server
+        .until_the_game_says(r#"shop has {"price":6,"rank":4,"new":8}"#)
+        .await;
+
+    // The first choice again, with its settings.
+    let (status, shown) = server.ask(Some(json!({"set": 3, "to": 1})), "/back").await;
+    assert_eq!(status, 200, "{shown}");
+    server.restart().await.unwrap();
+    let expected = json!([["/old", 1, 1], ["/price", 5, 1], ["/rank", 1, 1]]);
+    assert_eq!(server.values_of("shop").await, expected);
+    assert!(server.is_tidy());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_constant_in_a_script_is_changed_in_what_runs_and_kept_for_the_next_version() {
+    let Some(fence) = fence() else { return };
+    let server = Server::start(fence).await;
+    server.copies.publish("shop", 1, &shell_and_lua(1));
+    server.copies.publish("shop", 2, &shell_and_lua(2));
+    let (status, refused) = server
+        .set(0, "shop", 1, json!({"price": "1; exit 1"}))
+        .await;
+    assert_eq!(status, 400, "{refused}");
+    let (status, refused) = server.set(0, "shop", 1, json!({"/price": 5})).await;
+    assert_eq!(status, 400, "{refused}");
+    let (status, shown) = server.set(0, "shop", 1, json!({"price": 5})).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(shown["scripts"][0]["settings"], "constants");
+    assert_eq!(server.values_of("shop").await, json!([["price", 5, 1]]));
+    let settings = server.settings_of("shop").await;
+    assert_eq!(settings["entries"][0]["explanation"], "What it costs");
+
+    let (status, shown) = server.set(1, "shop", 2, json!({})).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(server.values_of("shop").await, json!([["price", 5, 2]]));
+    server.restart().await.unwrap();
+    server.until_the_game_says("shop is a price = 5 --").await;
+
+    let (_, shown) = server.set(2, "shop", 2, json!({"price": null})).await;
+    assert_eq!(
+        server.values_of("shop").await,
+        json!([["price", 2, 2]]),
+        "{shown}"
+    );
+    assert_eq!(server.ask(None, "/other/settings").await.0, 404);
+}
+
+/// A comment and a constant to Lua. The shell prints the line of the constant.
+fn shell_and_lua(price: u8) -> String {
+    format!(
+        "--[[ 2> /dev/null; echo \"shop is a $(grep '^price' /lerevar/scripts/custom/shop.lua)\"\n\
+         : ]]\n\n\
+         price = {price} -- What it costs\n"
+    )
+}
+
 const HELPER: &str = r#"
 local helper = {}
 function helper.greet() return "greetings from the helper" end
@@ -583,4 +724,48 @@ async fn the_real_server_loads_scripts_and_names_the_one_that_fails() {
         assert!(server.is_tidy());
     }
     assert!(server.is_running());
+}
+
+/// Like the script of that name, in what it does with settings.
+const DATA_MANAGER: &str = r#"
+DataManager = {}
+function DataManager.loadConfiguration(name, default)
+    local path = "custom/__config_" .. name .. ".json"
+    local config = jsonInterface.load(path) or default
+    jsonInterface.save(path, config)
+    return config
+end
+return DataManager
+"#;
+
+const SHOP: &str = r#"
+local color = "red" -- Of what it says
+local config = DataManager.loadConfiguration("The Shop", {price = 1, names = {"a"}, deep = {on = true}})
+print("the shop: " .. config.price .. config.names[1] .. tostring(config.deep.on))
+"#;
+
+/// As above.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a TES3MP 0.8.1 at $LEREVAR_TES3MP"]
+async fn the_real_server_tells_where_a_script_keeps_its_settings() {
+    let real = std::env::var_os("LEREVAR_TES3MP").expect("$LEREVAR_TES3MP is set");
+    let fence = fence().expect("there is a fence");
+    let server = Server::start_with(fence, Some(real.into())).await;
+    server.copies.publish("DataManager", 1, DATA_MANAGER);
+    server.copies.publish("shop", 1, SHOP);
+    let settings = json!({"/price": 7.5, "/names": ["é \"b\""]});
+    let script = |name: &str, settings: Value| json!({"name": name, "source": SOURCE, "commit": commit(1), "settings": settings});
+    let scripts = [script("DataManager", json!({})), script("shop", settings)];
+    let change = json!({"set": 0, "scripts": scripts});
+    let (status, shown) = server.ask(Some(change), "").await;
+    assert_eq!(status, 200, "{shown}");
+    let expected = json!([
+        ["/deep/on", true, true],
+        ["/names", ["é \"b\""], ["a"]],
+        ["/price", 7.5, 1]
+    ]);
+    assert_eq!(server.values_of("shop").await, expected);
+    server.restart().await.unwrap();
+    server.until_the_game_says("the shop: 7.5é \"b\"true").await;
+    assert_eq!(server.values_of("shop").await, expected);
 }

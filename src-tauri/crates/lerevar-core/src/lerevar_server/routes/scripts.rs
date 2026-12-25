@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{Extension, State};
+use axum::extract::{Extension, Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 
 use super::admin::{
     authenticate, blocking, error_response, hosted_instance, require_capability, write_lock,
@@ -18,13 +19,14 @@ use super::admin::{
 use crate::admin::{AdminScriptsBack, AdminScriptsChange, AdminServerScripts, Capability};
 use crate::lerevar_server::state::ServerContext;
 use crate::server_scripts::sets::{
-    change_scripts, dismiss_problem, show, take_back, NotChanged, Reason, Server,
+    change_scripts, dismiss_problem, show, show_settings, take_back, NotChanged, Reason, Server,
 };
 
 pub fn router(ctx: Arc<ServerContext>) -> Router {
     let needs = |capability| middleware::from_fn_with_state(capability, require_capability);
     let looking = Router::new()
         .route("/admin/scripts", get(show_scripts))
+        .route("/admin/scripts/{name}/settings", get(show_script_settings))
         .route_layer(needs(Capability::Status));
     let changing = Router::new()
         .route("/admin/scripts", post(change))
@@ -39,6 +41,13 @@ pub fn router(ctx: Arc<ServerContext>) -> Router {
 
 async fn show_scripts(State(ctx): State<Arc<ServerContext>>) -> Response {
     answer(ctx, |server| Ok(show(server))).await
+}
+
+async fn show_script_settings(
+    State(ctx): State<Arc<ServerContext>>,
+    UrlPath(name): UrlPath<String>,
+) -> Response {
+    answer(ctx, move |server| show_settings(server, &name)).await
 }
 
 /// `POST /admin/scripts`. Answered when the trial start is over.
@@ -95,9 +104,9 @@ async fn answer_alone(
     answer(ctx.clone(), work).await
 }
 
-async fn answer(
+async fn answer<T: Serialize + Send + 'static>(
     ctx: Arc<ServerContext>,
-    work: impl FnOnce(Server) -> Result<AdminServerScripts, NotChanged> + Send + 'static,
+    work: impl FnOnce(Server) -> Result<T, NotChanged> + Send + 'static,
 ) -> Response {
     let hosted = match hosted_instance(&ctx) {
         Ok(hosted) => hosted,
@@ -111,7 +120,7 @@ async fn answer(
         }))
     });
     match answered.await {
-        Ok(Ok(scripts)) => Json(scripts).into_response(),
+        Ok(Ok(answer)) => Json(answer).into_response(),
         Ok(Err(NotChanged { reason, message })) => {
             let status = match reason {
                 Reason::BadRequest => StatusCode::BAD_REQUEST,

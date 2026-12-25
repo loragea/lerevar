@@ -8,13 +8,13 @@
 //! **When a set is chosen,** for each script a [`SettingsChange`]:
 //!
 //! 1. [`SettingsChange::begin`] with the files of the version as they are in the repository.
-//!    Those of [`SettingsChange::files`] are the ones to run.
+//!    [`files_to_run`] gives those that are loaded, from the same files.
 //! 2. The trial start runs with none of the settings files in its `server/data/custom`, so that
 //!    each script makes its own. The loader has [`FILE_NAME_LUA`], and its lines go through
 //!    [`noted_name`]. The first line for a script counts.
 //! 3. [`SettingsChange::after_first_run`] with what the script made ([`file_name`]), with the
 //!    file that the server has, and with the `defaults/` of the set that the server's file
-//!    is from. The files may be others after that.
+//!    is from. [`files_to_run`] may give others after that.
 //! 4. The trial start runs again with [`SettingsChange::file`] in its `server/data/custom`, if a
 //!    script has one. Without any, one run is enough.
 //!
@@ -91,8 +91,6 @@ pub fn noted_name(line: &str) -> Option<(&str, &str)> {
 #[derive(Debug, Clone)]
 pub struct SettingsChange {
     script: String,
-    published: Vec<ScriptFile>,
-    changed: Vec<ScriptFile>,
     kept: KeptSettings,
     /// Changes that name a constant.
     of_constants: Map<String, Value>,
@@ -107,7 +105,7 @@ impl SettingsChange {
     /// An error is a sentence for the co-admin.
     pub fn begin(
         recipe: &Recipe,
-        published: Vec<ScriptFile>,
+        published: &[ScriptFile],
         before: &KeptSettings,
         is_same_version: bool,
         changes: &Map<String, Value>,
@@ -123,8 +121,6 @@ impl SettingsChange {
         let (of_file, of_constants) = tidied.partition(|(key, _)| key.starts_with('/'));
         let mut change = Self {
             script,
-            changed: published.clone(),
-            published,
             kept: KeptSettings::default(),
             of_constants,
             of_file,
@@ -133,12 +129,17 @@ impl SettingsChange {
         if is_same_version {
             change.kept.dropped = before.dropped.clone();
         }
-        change.set_constants(recipe, before)?;
+        change.set_constants(recipe, published, before)?;
         Ok(change)
     }
 
-    fn set_constants(&mut self, recipe: &Recipe, before: &KeptSettings) -> Result<(), String> {
-        let offered = offered_constants(recipe, &self.published, &Map::new());
+    fn set_constants(
+        &mut self,
+        recipe: &Recipe,
+        published: &[ScriptFile],
+        before: &KeptSettings,
+    ) -> Result<(), String> {
+        let offered = offered_constants(recipe, published, &Map::new());
         let of_name = |key: &str| offered.iter().find(|(name, _)| name == key);
         for (key, value) in &before.constants {
             match of_name(key) {
@@ -166,13 +167,7 @@ impl SettingsChange {
                 self.kept.own.insert(key.clone(), constant.default.clone());
             }
         }
-        self.changed = with_constants(recipe, &self.published, &self.kept.constants)?;
-        Ok(())
-    }
-
-    /// The files of the script as they are to run.
-    pub fn files(&self) -> &[ScriptFile] {
-        &self.changed
+        files_to_run(recipe, published, &self.kept).map(drop)
     }
 
     /// `asked` is the name that the script gave to DataManager, if it did, and `made` the file
@@ -202,7 +197,6 @@ impl SettingsChange {
         self.kept.own.clear();
         let mut dropped = std::mem::take(&mut self.kept.dropped);
         dropped.extend(constants.into_iter().map(|(key, _)| key));
-        self.changed.clone_from(&self.published);
 
         let mut value = defaults.clone();
         if let Some(server) = server {
@@ -343,14 +337,15 @@ fn lua_files<'a>(recipe: &Recipe, files: &'a [ScriptFile]) -> Vec<(String, &'a S
     first.chain(others).collect()
 }
 
-fn with_constants(
+/// The Lua that is loaded: `published`, with what co-admins have set.
+pub fn files_to_run(
     recipe: &Recipe,
-    files: &[ScriptFile],
-    values: &Map<String, Value>,
+    published: &[ScriptFile],
+    kept: &KeptSettings,
 ) -> Result<Vec<ScriptFile>, String> {
-    let mut changed = files.to_vec();
-    for (prefix, file) in lua_files(recipe, files) {
-        let of_this = values.iter().filter_map(|(key, value)| {
+    let mut changed = published.to_vec();
+    for (prefix, file) in lua_files(recipe, published) {
+        let of_this = kept.constants.iter().filter_map(|(key, value)| {
             let name = key.strip_prefix(prefix.as_str())?;
             (!name.contains(':')).then_some((name, value))
         });
