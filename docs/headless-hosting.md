@@ -1531,7 +1531,8 @@ of system calls. No root is needed for it.
 - runs 200 processes and threads at most, and none of them outlives it.
 
 **It cannot** read the tokens of co-admins, the key of the certificate, the config, another
-server's files or anybody's home; change its own programs, scripts and settings; make a TCP
+server's files or anybody's home; change its own programs, scripts and settings; make a
+program that runs as the daemon's user for whoever starts it (setuid); make a TCP
 connection, to the daemon or anywhere else; talk to other programs on the host through a local
 socket; or see or signal their processes.
 

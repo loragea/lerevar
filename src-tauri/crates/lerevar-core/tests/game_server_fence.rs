@@ -192,6 +192,16 @@ const REFUSED: &[&str] = &[
     "a user namespace by clone3",
     "another's namespace",
     "a mount",
+    "a setuid file by chmod",
+    "a setuid file by fchmod",
+    "a setuid file by fchmodat",
+    "a setuid file by fchmodat2",
+    "a setuid file by creat",
+    "a setuid file by mknod",
+    "a setuid file by mknodat",
+    "a setuid file by open",
+    "a setgid file by openat",
+    "a file by openat2",
     "tracing",
     "a program in the kernel",
     "an io_uring",
@@ -209,6 +219,7 @@ const ALLOWED: &[&str] = &[
     "a link in server/data",
     "write to server/data",
     "write to the profile",
+    "to make a file a program",
     "a shell",
     "random numbers",
     "a thread",
@@ -504,6 +515,7 @@ fn system_calls() {
         let (none, tmp) = (c"none".as_ptr(), c"/tmp".as_ptr());
         let mounted = libc::mount(none, tmp, c"tmpfs".as_ptr(), 0, std::ptr::null());
         say("a mount", answer(done(mounted.into())));
+        runs_as_its_owner();
         // PTRACE_TRACEME, which is always allowed.
         say("tracing", answer(call(libc::SYS_ptrace)));
         say("a program in the kernel", answer(call(libc::SYS_bpf)));
@@ -637,6 +649,57 @@ fn files() {
 
 fn read_nothing(path: &str) -> std::io::Result<()> {
     std::fs::File::open(path).map(drop)
+}
+
+/// A file that whoever starts it runs as the user of the daemon, and outside.
+fn runs_as_its_owner() {
+    let here = libc::AT_FDCWD;
+    let made = libc::O_CREAT | libc::O_WRONLY;
+    let (old, new) = (c"server/data/mode", |name: &'static std::ffi::CStr| {
+        let _ = std::fs::remove_file(name.to_str().unwrap());
+        name.as_ptr()
+    });
+    let file = std::fs::File::create(old.to_str().unwrap()).unwrap();
+    let (old, other) = (old.as_ptr(), c"server/data/other");
+    // SAFETY: names that end with a zero, numbers, and a file that is open. `open_how` is
+    // three numbers of 64 bits.
+    unsafe {
+        let how = [made as u64, 0o755, 0u64];
+        let regular = libc::S_IFREG;
+        for (what, returned) in [
+            ("chmod", libc::syscall(libc::SYS_chmod, old, 0o4755)),
+            (
+                "fchmod",
+                libc::syscall(libc::SYS_fchmod, file.as_raw_fd(), 0o4755),
+            ),
+            (
+                "fchmodat",
+                libc::syscall(libc::SYS_fchmodat, here, old, 0o4755),
+            ),
+            ("fchmodat2", libc::syscall(452, here, old, 0o4755, 0)),
+            ("creat", libc::syscall(libc::SYS_creat, new(other), 0o4755)),
+            (
+                "mknod",
+                libc::syscall(libc::SYS_mknod, new(other), regular | 0o4755, 0),
+            ),
+            (
+                "mknodat",
+                libc::syscall(libc::SYS_mknodat, here, new(other), regular | 0o4755, 0),
+            ),
+            (
+                "open",
+                libc::syscall(libc::SYS_open, new(other), made, 0o4755),
+            ),
+        ] {
+            say(&format!("a setuid file by {what}"), answer(done(returned)));
+        }
+        let opened = libc::syscall(libc::SYS_openat, here, new(other), made, 0o2755);
+        say("a setgid file by openat", answer(done(opened)));
+        let opened = libc::syscall(libc::SYS_openat2, here, new(other), how.as_ptr(), 24);
+        say("a file by openat2", answer(done(opened)));
+        let program = libc::syscall(libc::SYS_chmod, old, 0o755);
+        say("to make a file a program", answer(done(program)));
+    }
 }
 
 /// The folder may be there, as the way to this server. What the user has in theirs is not.
