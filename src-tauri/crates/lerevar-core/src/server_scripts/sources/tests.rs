@@ -432,6 +432,38 @@ fn a_git_that_was_killed_keeps_no_later_one_out() {
     assert!(!left.iter().any(|left| repository.join(left).exists()));
 }
 
+#[test]
+fn a_branch_may_be_called_like_a_file_that_git_leaves() {
+    let Some(host) = host("tmp") else { return };
+    let author = host.author();
+    let commit = author.publish(&[("a.lua", "1")], "day 1");
+    author.set("refs/heads/tmp_work", &commit);
+    author.git(&["update-ref", "-d", "refs/heads/main"]);
+    let sources = host.sources();
+    sources.approve(ADDRESS, None, None).unwrap();
+    assert!(sources.version(ADDRESS, &commit, "a.lua").is_ok());
+}
+
+/// A git that a repository got the better of can write to the copy, and nowhere else. The
+/// host must not do it for it.
+#[test]
+fn a_link_in_a_copy_leads_the_host_to_no_other_files() {
+    let Some(host) = host("links") else { return };
+    let author = host.author();
+    author.publish(&[("a.lua", "1")], "day 1");
+    let sources = host.sources();
+    sources.approve(ADDRESS, None, None).unwrap();
+    let repository = sources.copy(ADDRESS).repository();
+    let others = host.root.join("others");
+    std::fs::create_dir_all(&others).unwrap();
+    std::fs::write(others.join("world.lock"), "").unwrap();
+    let folder = repository.join("refs");
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::os::unix::fs::symlink(&others, &folder).unwrap();
+    let _ = sources.approve(ADDRESS, None, None);
+    assert!(others.join("world.lock").exists());
+}
+
 /// It would be read whole for each list of versions.
 #[test]
 fn a_mailmap_of_the_author_is_not_read() {

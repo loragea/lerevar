@@ -6,7 +6,6 @@
 //! else who gets the address later is noticed if they do not go on from the old history.
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -124,14 +123,14 @@ impl Copy {
             ))?;
         }
         self.clear_what_is_unfinished();
-        let packs = self.packs();
+        let objects = self.objects();
         let waiting = self.refs(git, &["refs/new"])?;
         let brought = self
             .bring(git, from, limit)
             .and_then(|()| self.look_through(git, from, limit));
         self.clear_what_is_unfinished();
         if brought.is_err() {
-            self.undo(git, &packs, &waiting);
+            self.undo(git, &objects, &waiting);
         }
         brought?;
         self.take_in(git, matches!(from, From::File(_)))
@@ -150,15 +149,31 @@ impl Copy {
         Ok(())
     }
 
-    fn packs(&self) -> HashSet<OsString> {
-        let packs = std::fs::read_dir(self.repository().join("objects/pack"));
-        let packs = packs.into_iter().flatten().flatten();
-        packs.map(|entry| entry.file_name()).collect()
+    /// Every file of the repository. No link is followed: a git that a repository got the
+    /// better of could have left one that leads to other files of the host.
+    fn files(&self) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut ahead = vec![self.repository()];
+        while let Some(folder) = ahead.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    true => ahead.push(entry.path()),
+                    false => files.push(entry.path()),
+                }
+            }
+        }
+        files
+    }
+
+    fn objects(&self) -> HashSet<PathBuf> {
+        let folder = self.repository().join("objects");
+        let files = self.files().into_iter();
+        files.filter(|file| file.starts_with(&folder)).collect()
     }
 
     /// Takes away what a fetch brought that is not to be had. It may have been whole when it
     /// was found to be too large, and would count for the size from then on.
-    fn undo(&self, git: &Git, packs: &HashSet<OsString>, waiting: &Refs) {
+    fn undo(&self, git: &Git, objects: &HashSet<PathBuf>, waiting: &Refs) {
         let repository = self.repository();
         let names = ["for-each-ref", "--format=%(refname)", "refs/new"];
         let Ok(names) = git.ask(Call::reading(&repository, names)) else {
@@ -179,8 +194,8 @@ impl Copy {
                 return;
             }
         }
-        for name in self.packs().difference(packs) {
-            let _ = std::fs::remove_file(repository.join("objects/pack").join(name));
+        for file in self.objects().difference(objects) {
+            let _ = std::fs::remove_file(file);
         }
     }
 
@@ -234,18 +249,12 @@ impl Copy {
     /// What git was at when it was stopped: files that would count for the size from then on,
     /// and locks that would keep every later one out. Only one is at work on a copy at a time.
     fn clear_what_is_unfinished(&self) {
-        let repository = self.repository();
-        let mut ahead = vec![repository.join("refs"), repository.join("objects/pack")];
-        let _ = std::fs::remove_file(repository.join("packed-refs.lock"));
-        while let Some(folder) = ahead.pop() {
-            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    ahead.push(entry.path());
-                } else if name.starts_with("tmp_") || name.ends_with(".lock") {
-                    let _ = std::fs::remove_file(entry.path());
-                }
+        let objects = self.repository().join("objects");
+        for file in self.files() {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            // A branch may be called `tmp_1`, and none ends with `.lock`.
+            if name.ends_with(".lock") || (name.starts_with("tmp_") && file.starts_with(&objects)) {
+                let _ = std::fs::remove_file(&file);
             }
         }
     }
