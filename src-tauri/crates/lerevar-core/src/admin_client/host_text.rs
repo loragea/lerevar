@@ -29,6 +29,21 @@ pub fn host_name(text: &str) -> String {
     cleaned_text(text, MAX_NAME)
 }
 
+/// Text of several lines, such as a difference between two versions of a program. What would
+/// reorder a line on the screen is written out, so that nobody reads another program than the
+/// one that runs.
+pub fn host_lines(text: &str) -> String {
+    let mut lines = String::with_capacity(text.len());
+    for c in text.chars() {
+        if changes_direction(c) {
+            lines.push_str(&format!("[U+{:04X}]", u32::from(c)));
+        } else if c == '\n' || c == '\t' || !c.is_control() {
+            lines.push(c);
+        }
+    }
+    lines
+}
+
 fn cleaned_text(text: &str, length: usize) -> String {
     text.chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
@@ -74,5 +89,13 @@ mod tests {
         );
         let long = host_words(&"a".repeat(100_000));
         assert_eq!(long.chars().count(), MAX_WORDS + 1);
+    }
+
+    #[test]
+    fn a_program_is_shown_in_the_order_in_which_it_is_written() {
+        assert_eq!(
+            host_lines("+\tif a\r\n-\u{202e}b\u{1b}[2J"),
+            "+\tif a\n-[U+202E]b[2J"
+        );
     }
 }
