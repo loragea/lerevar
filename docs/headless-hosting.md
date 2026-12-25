@@ -37,6 +37,7 @@ own copy of Morrowind. Everything after this part is for looking things up.
 library that a fresh system lacks, `libluajit-5.1-2`:
 
 ```sh
+sudo apt update
 sudo apt install ./lerevar-host_<version>_amd64.deb libluajit-5.1-2 curl
 ```
 
@@ -154,6 +155,7 @@ Every release publishes a Debian package of the daemon and a plain tarball:
 <https://github.com/loragea/lerevar/releases>.
 
 ```sh
+sudo apt update
 sudo apt install ./lerevar-host_<version>_amd64.deb
 ```
 
@@ -264,7 +266,12 @@ Unpack a TES3MP release into `tes3mp/`. Of the
 [official releases](https://github.com/TES3MP/TES3MP/releases), take the archive with
 `tes3mp-server` in its name. It is the same build as the one that players get, and of what a
 fresh Debian or Ubuntu lacks it needs only `libluajit-5.1-2`. The full archive has the game
-in it too, whose libraries (Qt and OpenGL among them) its server also asks for.
+in it too, whose libraries (Qt and OpenGL among them) its server also asks for. All of it has to
+belong to the daemon's user, which writes in there:
+
+```sh
+sudo -u lerevar tar -xz -C /srv/lerevar/mundus/tes3mp < tes3mp-server-*.tar.gz
+```
 
 Any layout works as long as
 `tes3mp-server`, `tes3mp-server-default.cfg` and `server/data/` are somewhere
@@ -312,10 +319,10 @@ machine can: co-admins have no way to change it.
 One directory per package under `data/`, each shaped like a Morrowind data
 directory (loose `meshes/`, `textures/`, `.esp`/`.esm` files at the package
 root, and so on) — exactly what the app's data manager builds. Copy them in
-however you like:
+however you like, so that they belong to the user of the daemon. With `rsync`:
 
 ```sh
-sudo -u lerevar rsync -a --delete "Better Bodies/" /srv/lerevar/mundus/data/"Better Bodies"/
+sudo rsync -a --delete --chown=lerevar:lerevar "Better Bodies/" /srv/lerevar/mundus/data/"Better Bodies"/
 ```
 
 Do not put base-game data files in a package — see the mod-redistribution notice
@@ -349,7 +356,9 @@ setting when it starts, so restart it after a change.
 `/etc/lerevar/config.json`, the service-account default the daemon looks for
 when `--config` is not given (a desktop user's per-user GUI config is checked
 first — see [Run it](#run-it)). The daemon **never creates it**: unlike the app,
-there is no onboarding to walk you through.
+there is no onboarding to walk you through. Write it as root, with
+`sudo nano /etc/lerevar/config.json` for example. The user of the daemon has to be able to read
+it.
 
 ```json
 {
@@ -1571,6 +1580,10 @@ So install scripts from people you trust, all the same.
 `--check` tries it, and so does the daemon at its start. Run the check as the user of the
 daemon, since root may be allowed more:
 
+```sh
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json --check
+```
+
 ```
   fence:          works, game servers run away from the rest of the host
 ```
@@ -1592,8 +1605,9 @@ What is in the way, as a rule:
 | A container | Docker's usual settings do not allow namespaces. LXC with nesting does. |
 | Another processor than x86-64 | There is no filter for it yet, and so no fence. |
 
-Restart the daemon after a change. Once the fence has worked at its start, the daemon starts no
-game server without it.
+Restart the daemon after a change. What the service itself found, with the limits of its unit,
+is in its log: `journalctl -u lerevar-host | grep fence`. Once the fence has worked at its start,
+the daemon starts no game server without it.
 
 ### Scripts of your own that need more
 
@@ -1675,7 +1689,7 @@ paths at a directory you own, then `systemctl --user daemon-reload && systemctl
 **Add or update mods.** Copy the package directories in, rescan, restart:
 
 ```sh
-sudo -u lerevar rsync -a "New Mod/" /srv/lerevar/mundus/data/"New Mod"/
+sudo rsync -a --chown=lerevar:lerevar "New Mod/" /srv/lerevar/mundus/data/"New Mod"/
 sudo -u lerevar lerevar-host --config /etc/lerevar/config.json --scan --check
 sudo systemctl restart lerevar-host
 ```
