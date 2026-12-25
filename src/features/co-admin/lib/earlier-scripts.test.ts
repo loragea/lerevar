@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { toGoBackTo, type EarlierScripts } from "./earlier-scripts.ts";
+import type { AdminScriptSet } from "@/types";
+import { toGoBackTo } from "./earlier-scripts.ts";
 
 const earlier = (
   set: number,
-  more: Partial<EarlierScripts> = {},
-): EarlierScripts => ({
+  more: Partial<AdminScriptSet> = {},
+): AdminScriptSet => ({
   set,
   at: "2024-01-01T00:00:00Z",
   by: "ada",

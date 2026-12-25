@@ -42,6 +42,7 @@ fn cleaned(mut scripts: AdminServerScripts) -> AdminServerScripts {
     for set in &mut scripts.earlier {
         set.by = host_name(&set.by);
         names(&mut set.scripts);
+        set.cannot_go_back_because.iter_mut().for_each(words);
     }
     if let Some(problem) = &mut scripts.problem {
         words(&mut problem.error);
@@ -232,6 +233,22 @@ pub async fn fetch_sources(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn why_nobody_can_go_back_cannot_rearrange_the_screen() {
+        let set = json!({
+            "set": 1, "at": "2024-01-01T00:00:00Z", "by": "a\u{202e}b", "scripts": ["c\u{202e}d"],
+            "cannotGoBackBecause": "\u{202e}Not allowed.",
+        });
+        let has = json!({
+            "set": 2, "scripts": [], "earlier": [set], "canChange": true,
+            "waitForRestart": false, "ownFiles": 0, "worldCopies": [],
+        });
+        let has = cleaned(serde_json::from_value(has).unwrap());
+        let shown = serde_json::to_string(&has).unwrap();
+        assert!(!shown.contains('\u{202e}'), "{shown}");
+        assert!(shown.contains("Not allowed."), "{shown}");
+    }
 
     /// The names in a recipe are shown as those of what comes along.
     #[test]

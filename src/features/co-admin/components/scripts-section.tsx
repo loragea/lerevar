@@ -29,7 +29,6 @@ import type {
   ServerScripts,
 } from "@/features/co-admin/hooks/use-server-scripts";
 import { keyOf, type ServerPlace } from "@/features/co-admin/lib/co-admin-api";
-import type { EarlierScripts as EarlierSet } from "@/features/co-admin/lib/earlier-scripts";
 import {
   addedThatNeed,
   isEmpty,
@@ -48,7 +47,11 @@ import {
   timeOf,
   versionName,
 } from "@/features/co-admin/lib/script-words";
-import type { AdminServerScript, AdminServerScripts } from "@/types";
+import type {
+  AdminScriptSet,
+  AdminServerScript,
+  AdminServerScripts,
+} from "@/types";
 import { FlaskConical, Loader2, Plus, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -697,7 +700,7 @@ function EarlierScripts({
     scripts: names,
     stoppedTheGame,
     cannotGoBackBecause,
-  }: EarlierSet) => (
+  }: AdminScriptSet) => (
     <li
       key={set}
       className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/30 pb-3 last:border-b-0"
