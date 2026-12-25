@@ -576,6 +576,20 @@ async fn a_made_server_shares_no_file_with_the_one_it_is_made_from() {
         "friday/tes3mp/server/scripts/own.lua",
         "-- friday's",
     );
+    let script = json!({
+        "recipe": {"name": "hello", "source": "https://example.org/hello", "path": "hello.lua",
+                   "place": "hello.lua", "module": "custom.hello"},
+        "commit": "0", "date": "", "tag": null, "addedUnasked": false,
+    });
+    let set = json!({"version": 1, "set": 4, "at": "", "by": "ada", "scripts": [script]});
+    let scripts = "data/.lerevar/scripts";
+    for (path, contents) in [
+        ("scripts.json", r#"{"version": 1, "current": 4}"#),
+        ("sets/4/set.json", set.to_string().as_str()),
+        ("sets/4/files/hello/lua/hello.lua", "-- hello"),
+    ] {
+        write(&daemon.root, &format!("friday/{scripts}/{path}"), contents);
+    }
     let bare = with(
         new_server("bare"),
         json!({"copyOf": "friday", "withMods": false, "maxPlayers": null}),
@@ -589,6 +603,8 @@ async fn a_made_server_shares_no_file_with_the_one_it_is_made_from() {
     let bare = daemon.root.join("bare");
     assert!(bare.join("tes3mp/server/scripts/own.lua").is_file());
     assert!(!bare.join("data/ModB").exists());
+    let copied = bare.join(scripts).join("sets/1/lua/custom/hello.lua");
+    assert_eq!(std::fs::read_to_string(copied).unwrap(), "-- hello");
     let cfg = std::fs::read_to_string(bare.join("tes3mp/tes3mp-server-default.cfg")).unwrap();
     assert!(cfg.contains("maximumPlayers = 7\n"), "{cfg}");
 }

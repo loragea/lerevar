@@ -1046,6 +1046,8 @@ with the name behind it, `https://mw.example.org/friday`.
   one puts there could lead to any file of the host. A script that needs a file of its own in
   there does not find it in the new server, and the owner has to put it there. A script that
   writes to a full path writes there for both.
+- The [server scripts](#changing-the-server-scripts) that co-admins have chosen for the other
+  server.
 - With `withMods`, a copy of the other server's mods, its load order and its settings.
   Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
   their path in the load order (`baseGameData`) and never copied.
