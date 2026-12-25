@@ -648,6 +648,10 @@ fn git_sees_one_repository_and_nothing_else_of_the_host() {
         let asked = ["-c", "protocol.https.allow=always", "ls-remote", &address];
         let mut call = Call::reading(&repository, asked);
         call.network = network;
+        // The filter of system calls refuses TCP by itself, so this is seen from outside.
+        let command = git.command(&call).unwrap();
+        let has_none = command.get_args().any(|word| word == "--unshare-net");
+        assert_eq!(has_none, !network);
         // Nobody answers there.
         call.time = Duration::from_secs(2);
         assert!(git.run(call).is_err());

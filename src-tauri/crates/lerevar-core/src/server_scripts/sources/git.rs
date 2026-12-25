@@ -187,7 +187,7 @@ impl Git {
         self.fence.is_some()
     }
 
-    fn command(&self, call: &Call) -> Result<Command, String> {
+    pub(super) fn command(&self, call: &Call) -> Result<Command, String> {
         let mut command = match &self.fence {
             Some(fence) => {
                 let reads: Vec<_> = call.reads.into_iter().collect();
