@@ -443,3 +443,41 @@ async fn only_real_progress_earns_more_tries() {
     assert!(error.err().unwrap().starts_with("Lost the connection"));
     assert_eq!(host.asked().len(), 3);
 }
+
+#[tokio::test]
+async fn nothing_is_asked_for_that_does_not_fit_on_the_disk() {
+    let file = mod_file(1, 5000);
+    let host = Host::new(|_, _| status("500 Internal Server Error"));
+    let player = Player::new();
+    let mut manifest = lists(&file);
+    manifest.packages[0].files[0].size = 1 << 60;
+    let run = |manifest: LerevarManifest| {
+        let (sink, folder) = (player.sink.clone(), player.folder.clone());
+        let (cancel, port) = (Arc::new(AtomicBool::new(false)), host.port);
+        async move {
+            let at = "127.0.0.1";
+            download_with_pauses(
+                sink,
+                "test",
+                at,
+                port,
+                None,
+                &folder,
+                &manifest,
+                false,
+                cancel,
+                &[],
+            )
+            .await
+        }
+    };
+    let error = run(manifest.clone()).await.err().unwrap();
+    assert!(error.contains("not enough room"), "{error}");
+    assert!(host.asked().is_empty());
+
+    // One that is there already takes no room, whatever its size.
+    fs::write(player.folder.join("Sky/Textures/sky.dds"), &file).unwrap();
+    manifest.packages[0].files[0].size = file.len() as u64;
+    assert_eq!(transferred(run(manifest).await), 0);
+    assert!(host.asked().is_empty());
+}

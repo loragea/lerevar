@@ -9,6 +9,7 @@ mod one_file;
 mod part_file;
 pub mod progress;
 pub mod resolve;
+mod room;
 pub mod shared_files;
 pub mod sync;
 pub mod sync_state;

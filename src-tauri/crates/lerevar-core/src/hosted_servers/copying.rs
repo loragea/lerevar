@@ -14,6 +14,7 @@ use std::ffi::OsString;
 use std::fs::{self, Metadata};
 use std::path::{Component, Path, PathBuf};
 
+use crate::disk_space::free_bytes;
 use crate::instance_data::is_official_game_file;
 
 /// Room that is left on the disk whatever is copied, since worlds grow.
@@ -319,27 +320,6 @@ fn link(leads_to: &Path, at: &Path) -> std::io::Result<()> {
 /// Only a host on Linux makes servers.
 #[cfg(not(unix))]
 fn link(_: &Path, _: &Path) -> std::io::Result<()> {
-    Err(std::io::ErrorKind::Unsupported.into())
-}
-
-/// How much this user may still write on the disk of `folder`.
-#[cfg(unix)]
-fn free_bytes(folder: &Path) -> std::io::Result<u64> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
-    // SAFETY: all zeroes is a valid `statvfs`, which is plain numbers.
-    let mut about: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` ends in a NUL and `about` is of the type that is written to, and
-    // both outlive the call.
-    if unsafe { libc::statvfs(path.as_ptr(), &mut about) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    #[allow(clippy::unnecessary_cast)] // Not 64 bits wide everywhere.
-    Ok((about.f_bavail as u64).saturating_mul(about.f_frsize as u64))
-}
-
-#[cfg(not(unix))]
-fn free_bytes(_: &Path) -> std::io::Result<u64> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 

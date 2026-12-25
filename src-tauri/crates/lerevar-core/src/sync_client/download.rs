@@ -16,6 +16,7 @@ use super::host_address::base_url;
 use super::one_file::{download_one_file, PAUSES};
 use super::part_file::{kept_bytes, may_be_taken_for_a_part, part_path, remove_other_parts};
 use super::progress::emit_sync_progress;
+use super::room::{refuse_without_room, Wanted};
 use super::sync_state::{
     adopt_existing_files_into_state, clear_sync_state, count_verified_in_manifest, is_verified_in,
     SharedSyncState,
@@ -109,6 +110,8 @@ fn maybe_emit_progress(
 
 pub(super) struct DownloadJob {
     pub(super) package_id: String,
+    /// The mod folder it goes to.
+    folder: PathBuf,
     pub(super) file_entry: ManifestFileEntry,
     pub(super) dest: PathBuf,
     pub(super) url: String,
@@ -198,6 +201,7 @@ fn collect_download_jobs(
 
             jobs.push(DownloadJob {
                 package_id: package.id.clone(),
+                folder: package_dir.clone(),
                 file_entry: file_entry.clone(),
                 dest,
                 url,
@@ -457,6 +461,19 @@ async fn download_with_pauses(
             bytes_transferred: 0,
         });
     }
+
+    let wanted = jobs.iter().map(|job| Wanted {
+        folder: job.folder.clone(),
+        missing: job.file_entry.size.saturating_sub(job.kept),
+        replaces: std::fs::symlink_metadata(&job.dest).map_or(0, |about| {
+            if about.is_file() {
+                about.len()
+            } else {
+                0
+            }
+        }),
+    });
+    refuse_without_room(wanted, MAX_CONCURRENT_DOWNLOADS)?;
 
     let client = sync_download_client()?;
     let worker_count = MAX_CONCURRENT_DOWNLOADS.min(jobs.len());
