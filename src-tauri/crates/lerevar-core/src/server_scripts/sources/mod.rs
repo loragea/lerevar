@@ -275,6 +275,13 @@ impl ScriptSources {
         // First, so that nothing is chosen from it any more.
         write_list(&self.lerevar_dir, list)?;
         let _lock = self.lock_copies()?;
+        // Whoever approved it anew meanwhile has written it down again.
+        let mut list = self.approvals()?;
+        let before = list.len();
+        list.retain(|source| !is_same_address(&source.address, &address));
+        if list.len() != before {
+            write_list(&self.lerevar_dir, list)?;
+        }
         self.copy(&address).delete()?;
         Ok(true)
     }

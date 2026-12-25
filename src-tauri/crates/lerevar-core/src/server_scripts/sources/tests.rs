@@ -894,6 +894,31 @@ fn what_is_withdrawn_is_gone() {
     assert!(!sources.copy(ADDRESS).repository().exists());
 }
 
+/// The fetch for an approval takes minutes, and the approval is written after it.
+#[test]
+fn what_is_withdrawn_while_it_is_approved_is_not_approved() {
+    let name = format!("lerevar-sources-while-{}", std::process::id());
+    let host = Host {
+        root: std::env::temp_dir().join(name),
+    };
+    let sources = host.sources();
+    let source = ApprovedSource {
+        address: ADDRESS.to_string(),
+        approved_at: now(),
+        limit_mb: None,
+    };
+    write_list(&sources.lerevar_dir, vec![source.clone()]).unwrap();
+    let lock = sources.lock_copies().unwrap();
+    std::thread::scope(|scope| {
+        let withdrawn = scope.spawn(|| host.sources().withdraw(ADDRESS));
+        until("the first step", || sources.approvals() == Ok(Vec::new()));
+        write_list(&sources.lerevar_dir, vec![source]).unwrap();
+        drop(lock);
+        assert_eq!(withdrawn.join().unwrap(), Ok(true));
+    });
+    assert_eq!(sources.approvals(), Ok(Vec::new()));
+}
+
 /// Nothing is guessed from a list that this build does not know.
 #[test]
 fn a_list_that_cannot_be_used_approves_nothing() {
