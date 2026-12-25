@@ -634,3 +634,39 @@ fn many_files_that_name_each_other_do_not_take_long() {
     found(&files);
     assert!(start.elapsed() < Duration::from_secs(300));
 }
+
+/// Few bytes, and more to look up than there is time for, if each is looked up by itself. It
+/// takes seconds, and the limit is far from what a slow machine needs.
+#[test]
+fn many_files_that_are_looked_up_often_do_not_take_long() {
+    let many = |count: usize, of: &dyn Fn(usize) -> String| (0..count).map(of).collect::<String>();
+    // Each script needs all the others, and only later.
+    let uses = many(200, &|n| format!("g{n}.x() "));
+    let later = (0..400).map(|n| {
+        let code = format!("g{n} = {{}} {HOOKS} function f{n}() {uses} end");
+        (format!("s{n}.lua"), code)
+    });
+    // Each description is about each file.
+    let line = "require(\"custom.a\") ".repeat(90);
+    let told = (0..200).map(|n| (format!("x{n}/a.lua"), String::new()));
+    let told = told.chain((0..195).map(|n| (format!("README{n}.md"), line.clone())));
+    // None of the files that the code asks for is there, and thousands of others are.
+    let asks = many(200, &|n| format!("\"custom/q{n}.x\" "));
+    let asking = (0..390).map(|n| (format!("s{n}.lua"), format!("{HOOKS}{asks}")));
+    let asking = asking.chain((0..8_000).map(|n| (format!("j{n}.json"), String::new())));
+
+    let shapes: [Vec<(String, String)>; 3] = [later.collect(), told.collect(), asking.collect()];
+    for (at, files) in shapes.into_iter().enumerate() {
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let files: Vec<_> = files
+                .iter()
+                .map(|(path, text)| (&**path, &**text))
+                .collect();
+            tell.send(found(&files).scripts.len())
+        });
+        // The thread ends with the tests.
+        let scripts = told.recv_timeout(Duration::from_secs(300));
+        assert!(scripts.is_ok_and(|scripts| scripts >= 200), "shape {at}");
+    }
+}

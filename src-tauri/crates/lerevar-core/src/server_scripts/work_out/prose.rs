@@ -118,13 +118,12 @@ pub fn needs(line: &str) -> Option<(BTreeSet<String>, BTreeSet<String>)> {
 /// The part of a description that is about `name`: from the heading that has it to the next
 /// one of the same kind.
 pub fn section(text: &str, name: &str) -> Option<String> {
-    let bare = |text: &str| -> String {
+    fn bare(text: &str) -> impl Iterator<Item = char> + '_ {
         let letters = text.chars().filter(|c| c.is_alphanumeric());
-        letters.flat_map(char::to_lowercase).collect()
-    };
+        letters.flat_map(char::to_lowercase)
+    }
     let depth = |line: &str| line.bytes().take_while(|b| *b == b'#').count();
-    let name = bare(name);
-    let mut all = lines(text).skip_while(|line| depth(line) == 0 || bare(line) != name);
+    let mut all = lines(text).skip_while(|line| depth(line) == 0 || !bare(line).eq(bare(name)));
     let heading = depth(all.next()?);
     let own = all.take_while(|line| depth(line) == 0 || depth(line) > heading);
     Some(own.collect::<Vec<_>>().join("\n"))

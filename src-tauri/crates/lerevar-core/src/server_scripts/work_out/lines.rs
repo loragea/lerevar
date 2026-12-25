@@ -42,11 +42,9 @@ fn requires(line: &str) -> impl Iterator<Item = (&str, &str)> {
         let after = after.strip_prefix('(').unwrap_or(after).trim_start();
         let quote = after.chars().next().filter(|c| ['"', '\''].contains(c))?;
         let inside: &str = &after[1..];
-        let inside = match inside.char_indices().nth(LONGEST_MODULE + 1) {
-            Some((end, _)) => &inside[..end],
-            None => inside,
-        };
-        let (given, _) = inside.split_once(quote)?;
+        // None is longer, and a stranger may have left out the end.
+        let mut start = inside.bytes().take(LONGEST_MODULE + 1);
+        let given = &inside[..start.position(|b| char::from(b) == quote)?];
         (!before.ends_with(is_name)).then_some((before, given))
     })
 }

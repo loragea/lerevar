@@ -39,6 +39,8 @@ pub struct Repository {
     pub descriptions: Vec<Description>,
     /// The other files, by their names.
     others: HashMap<String, Vec<String>>,
+    /// Those names, by themselves in small letters.
+    others_by_small: HashMap<String, BTreeSet<String>>,
     /// The Lua files by their names in small letters.
     by_stem: HashMap<String, Vec<usize>>,
 }
@@ -140,6 +142,7 @@ impl Repository {
             lua: Vec::new(),
             descriptions: Vec::new(),
             others: HashMap::new(),
+            others_by_small: HashMap::new(),
             by_stem: HashMap::new(),
         };
         for path in names
@@ -153,6 +156,9 @@ impl Repository {
             }
             let others = repository.others.entry(name.to_string()).or_default();
             others.push(path.clone());
+            let small = name.to_ascii_lowercase();
+            let same = repository.others_by_small.entry(small).or_default();
+            same.insert(name.to_string());
         }
         for (path, text) in texts {
             let (folders, name) = split(path);
@@ -292,8 +298,8 @@ impl Repository {
     /// How a file is written here whose name has other capital letters in the code. Windows
     /// takes the two for one, and Linux does not.
     pub fn written_otherwise(&self, name: &str) -> Option<&String> {
-        let mut all = self.others.keys();
-        all.find(|own| *own != name && own.eq_ignore_ascii_case(name))
+        let mut same = self.others_by_small.get(&name.to_ascii_lowercase())?.iter();
+        same.find(|own| *own != name)
     }
 
     /// The other files that lie right beside a Lua file.

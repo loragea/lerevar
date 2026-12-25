@@ -98,6 +98,8 @@ struct Work<'a> {
     modules: Vec<Vec<Named>>,
     /// The files that give a global name a value, or are named so and return one.
     makers: HashMap<String, Vec<usize>>,
+    /// Whether a file says that it is loaded as nothing is since TES3MP 0.7.
+    older: Vec<bool>,
 }
 
 fn is_main(stem: &str) -> bool {
@@ -164,6 +166,13 @@ impl<'a> Work<'a> {
                 makers.entry(name).or_default().push(at);
             }
         }
+        let files = repository.lua.iter().enumerate();
+        let older = files.map(|(at, lua)| {
+            let mut above = repository.descriptions_of(at).into_iter();
+            lines::is_loaded_from_elsewhere(&lua.code.comments, &lua.stem)
+                || above.any(|above| lines::is_loaded_from_elsewhere(&above.text, &lua.stem))
+        });
+        let older = older.collect();
         Self {
             repository,
             source,
@@ -171,6 +180,7 @@ impl<'a> Work<'a> {
             scripts: BTreeMap::new(),
             modules,
             makers,
+            older,
         }
     }
 
@@ -220,7 +230,7 @@ impl<'a> Work<'a> {
         }
         told.retain(|(at, _)| {
             let lua = &self.repository.lua[*at];
-            lua.code.has_hooks || !(is_example(&lua.stem) || self.is_older(*at))
+            lua.code.has_hooks || !(is_example(&lua.stem) || self.older[*at])
         });
         for (at, line) in told {
             if let Some(script) = self.scripts.get_mut(&at) {
@@ -238,14 +248,6 @@ impl<'a> Work<'a> {
             };
             self.scripts.insert(at, script);
         }
-    }
-
-    /// Whether it says that it is loaded as nothing is since TES3MP 0.7.
-    fn is_older(&self, file: usize) -> bool {
-        let lua = &self.repository.lua[file];
-        let mut above = self.repository.descriptions_of(file).into_iter();
-        lines::is_loaded_from_elsewhere(&lua.code.comments, &lua.stem)
-            || above.any(|above| lines::is_loaded_from_elsewhere(&above.text, &lua.stem))
     }
 
     /// What a folder is called on a server: as the code in it says, or its scripts, or as here.
@@ -277,7 +279,7 @@ impl<'a> Work<'a> {
     /// The module of a file whose author wrote no line, or why it is not taken for a script.
     fn module_of(&self, file: usize) -> Result<Vec<String>, String> {
         let lua = &self.repository.lua[file];
-        if !lua.code.has_hooks && self.is_older(file) {
+        if !lua.code.has_hooks && self.older[file] {
             return Err("It is for a TES3MP before 0.7, which loaded scripts otherwise.".into());
         }
         if is_example(&lua.stem) {
@@ -336,7 +338,7 @@ impl<'a> Work<'a> {
                 }
                 Ok(module) => {
                     let mut script = Script::found(module);
-                    script.is_unsure = self.is_older(file);
+                    script.is_unsure = self.older[file];
                     self.scripts.insert(file, script);
                 }
             }
@@ -428,7 +430,7 @@ impl<'a> Work<'a> {
         }
         let mut script = Script::found(named.to_vec());
         script.only_for_others = true;
-        script.is_unsure = self.is_older(file);
+        script.is_unsure = self.older[file];
         self.scripts.insert(file, script);
         file
     }
@@ -508,7 +510,7 @@ impl<'a> Work<'a> {
         let mut script = Script::found(module);
         script.global = global;
         script.only_for_others = true;
-        script.is_unsure = self.is_older(file);
+        script.is_unsure = self.older[file];
         self.scripts.insert(file, script);
         file
     }
@@ -583,6 +585,18 @@ struct Told {
     about: String,
 }
 
+impl Told {
+    /// No more than are shown, as a stranger's text can give any number.
+    fn note(&mut self, note: impl FnOnce() -> String) {
+        if self.notes.len() < MOST_NOTES {
+            let note = note();
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
+    }
+}
+
 /// Where a file for `server/data` goes, by what is behind `data/custom` in a line or behind
 /// `custom` in the code.
 fn is_right_in_custom(line: &str) -> Option<bool> {
@@ -621,6 +635,16 @@ impl Work<'_> {
         let folder = |name: &str| {
             format!("It wants {name} in server/data. The app puts files right into custom there.")
         };
+        // Each name is looked up once, however often a stranger wrote it.
+        let mut looked_up: HashMap<String, Option<&String>> = HashMap::new();
+        let mut other_file = |name: &str| match looked_up.get(name) {
+            Some(path) => *path,
+            None => {
+                let path = self.repository.other_file(name, file);
+                looked_up.insert(name.to_string(), path);
+                path
+            }
+        };
         let mut placed = BTreeSet::new();
         let texts = shown.parts.iter().flat_map(|part| {
             let code = &self.repository.lua[*part].code;
@@ -629,7 +653,7 @@ impl Work<'_> {
         for text in texts {
             let (below, name) = text.rsplit_once('/').unwrap_or(("", text));
             let here = match text.strip_suffix(name).is_some_and(|_| name.contains('.')) {
-                true => self.repository.other_file(name, file),
+                true => other_file(name),
                 false => None,
             };
             match (below, here) {
@@ -673,28 +697,32 @@ impl Work<'_> {
             .chain(self.known.iter().map(|known| known.name.clone()))
             .map(|name| (name.to_ascii_lowercase(), name))
             .collect();
-        let has = |needs: &BTreeSet<Need>, name: &String| {
-            needs.iter().any(|need| self.name_of(need) == *name)
-        };
+        let shown_needs = shown.needs.iter().chain(&shown.welcome);
+        let shown_needs: BTreeSet<String> = shown_needs.map(|need| self.name_of(need)).collect();
         let of_older = |word: &str| tes3mp::CORE_FILES.contains(&word);
         for line in prose::lines(&own).filter(|line| !line.is_empty()) {
-            for word in prose::words(line).filter(|word| word.contains('.')) {
-                let Some(path) = self.repository.other_file(word, file) else {
+            let mut seen = BTreeSet::new();
+            let mut files = prose::words(line).filter(|word| word.contains('.'));
+            let is_right = is_right_in_custom(line);
+            while let Some(word) = files.find(|word| seen.insert(*word)) {
+                let Some(path) = other_file(word) else {
                     if of_older(word)
                         && self
                             .repository
                             .loaded(&[word.replace(".lua", "")], file)
                             .is_none()
                     {
-                        told.notes.push(format!(
-                            "Its description speaks of TES3MP's own file {word}, which the app \
-                             does not change: \"{}\"",
-                            prose::quoted(line)
-                        ));
+                        told.note(|| {
+                            format!(
+                                "Its description speaks of TES3MP's own file {word}, which the \
+                                 app does not change: \"{}\"",
+                                prose::quoted(line)
+                            )
+                        });
                     }
                     continue;
                 };
-                match is_right_in_custom(line) {
+                match is_right {
                     Some(true) => told.data.insert(path.clone()),
                     Some(false) if !placed.contains(word) => {
                         told.obstacle = Some(folder(word));
@@ -705,10 +733,10 @@ impl Work<'_> {
                 placed.insert(word.to_string());
             }
             if line.contains("config.lua") && !line.contains("customScripts") {
-                let quoted = prose::quoted(line);
-                told.notes.push(format!(
-                    "Its description speaks of TES3MP's config.lua: \"{quoted}\""
-                ));
+                told.note(|| {
+                    let quoted = prose::quoted(line);
+                    format!("Its description speaks of TES3MP's config.lua: \"{quoted}\"")
+                });
             }
             if let Some((needed, welcome)) = prose::needs(line) {
                 let mut is_known = false;
@@ -719,7 +747,7 @@ impl Work<'_> {
                         };
                         is_known = true;
                         told.named.insert(name.clone());
-                        if is_needed && !has(&shown.needs, name) && !has(&shown.welcome, name) {
+                        if is_needed && !shown_needs.contains(name) {
                             told.maybe.insert(name.clone());
                         }
                     }
@@ -727,24 +755,21 @@ impl Work<'_> {
                 asked(&needed, true);
                 asked(&welcome, false);
                 if !is_known && prose::begins_with_a_need(line) {
-                    told.notes
-                        .push(format!("Its description says: \"{}\"", prose::quoted(line)));
+                    told.note(|| format!("Its description says: \"{}\"", prose::quoted(line)));
                 }
             } else if prose::tells_how_to_load(line) {
                 let words = prose::words(line).flat_map(|word| word.split('.'));
                 let words = words.map(str::to_ascii_lowercase);
                 told.named
                     .extend(words.filter_map(|word| names.get(&word).cloned()));
-            } else if is_right_in_custom(line) == Some(true) && line.contains("folder called") {
+            } else if is_right == Some(true) && line.contains("folder called") {
                 told.obstacle = Some(folder("a folder in custom"));
             }
         }
         for path in self.repository.beside(file) {
             let name = path.rsplit('/').next().unwrap_or(path);
             if name.ends_with(".json") && !placed.contains(name) && told.obstacle.is_none() {
-                told.notes.push(format!(
-                    "Beside it lies {name}, and nothing says what it is for."
-                ));
+                told.note(|| format!("Beside it lies {name}, and nothing says what it is for."));
             }
         }
         told
@@ -893,24 +918,31 @@ impl Work<'_> {
 /// Of two scripts that need each other, the one that only uses the other's name later does
 /// without. Otherwise neither could be loaded first.
 fn without_circles(mut shown: BTreeMap<usize, Shown>) -> BTreeMap<usize, Shown> {
-    let files: Vec<usize> = shown.keys().copied().collect();
-    for file in files {
-        for need in shown[&file].unsure.clone() {
-            let Need::File(first) = need else { continue };
-            let (mut seen, mut left) = (BTreeSet::new(), vec![first]);
-            while let Some(next) = left.pop() {
-                if seen.insert(next) {
-                    let needs = shown.get(&next).into_iter().flat_map(|shown| &shown.needs);
-                    left.extend(needs.filter_map(|need| match need {
-                        Need::File(file) => Some(*file),
-                        Need::Known(_) => None,
-                    }));
+    let mut users: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (file, of_file) in &shown {
+        for need in &of_file.needs {
+            if let Need::File(need) = need {
+                users.entry(*need).or_default().insert(*file);
+            }
+        }
+    }
+    for (file, of_file) in &mut shown {
+        // All that need this one, by way of others too.
+        let (mut above, mut left) = (BTreeSet::new(), vec![*file]);
+        while let Some(next) = left.pop() {
+            for user in users.get(&next).into_iter().flatten() {
+                if above.insert(*user) {
+                    left.push(*user);
                 }
             }
-            if let Some(shown) = shown.get_mut(&file).filter(|_| seen.contains(&file)) {
-                shown.unsure.remove(&need);
-                shown.needs.remove(&need);
-                shown.welcome.insert(need);
+        }
+        for need in of_file.unsure.clone() {
+            let Need::File(first) = need else { continue };
+            if above.contains(&first) {
+                of_file.unsure.remove(&need);
+                of_file.needs.remove(&need);
+                of_file.welcome.insert(need);
+                users.entry(first).or_default().remove(file);
             }
         }
     }
