@@ -2,6 +2,7 @@ mod admin;
 mod by_name;
 mod health;
 mod host_admin;
+mod script_sources;
 mod settings;
 mod sync;
 
