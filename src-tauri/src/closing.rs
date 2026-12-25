@@ -29,7 +29,7 @@ fn answer(manager: &ProcessManager) -> Answer {
     Answer::Close
 }
 
-fn server_runs(manager: &ProcessManager) -> bool {
+pub fn server_runs(manager: &ProcessManager) -> bool {
     matches!(
         manager.running_instance_for_role(ProcessRole::Server),
         Ok(Some(_))

@@ -57,7 +57,7 @@ Tauri 2 application, three parts:
     handlers, app/window wiring, GUI-only glue that must stay off of core
     (`file_actions.rs` for native file dialogs, `mo2_plugin.rs`,
     `app_update.rs` for self-update, `only_start.rs` for a second start of the app,
-    `closing.rs` for its end, `co_admin.rs` for the co-admin page in
+    `closing.rs` for its end, `session_end.rs` for that of Windows, `co_admin.rs` for the co-admin page in
     `src/features/co-admin/`, `TauriEventSink`).
   - `crates/lerevar-host` (`lerevar-host`) — headless daemon: hosts one owned
     instance (manifest rebuild, sync server, TES3MP dedicated server), and the

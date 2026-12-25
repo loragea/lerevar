@@ -11,6 +11,7 @@ mod mo2_plugin;
 mod only_start;
 mod port_conflict;
 mod reporter;
+mod session_end;
 mod sync_client;
 mod sync_host;
 
@@ -403,6 +404,7 @@ pub fn run() {
             app.manage(Arc::new(SyncCoordinator::new()));
             app.manage(ModListTurn::default());
             app.manage(Arc::new(ProcessManager::new()));
+            session_end::end_the_server_first(app);
             app.manage(SavedHosts::beside(&config::lerevar_config_file_path()));
             app.manage(AdminUploads::default());
             if let Err(err) = lerevar_core::openmw_ini_importer::restore_interrupted_openmw_launch()
