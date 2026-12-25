@@ -167,12 +167,13 @@ fn approve(
             }
         }
     }
+    let at_once = match done {
+        0 => "",
+        _ => " Co-admins see it at once.",
+    };
     say(
         notes,
-        &format!(
-            "{done} of {} done. Co-admins see it at once.",
-            addresses.len()
-        ),
+        &format!("{done} of {} done.{at_once}", addresses.len()),
     )?;
     Ok(if done == addresses.len() { 0 } else { 1 })
 }
@@ -190,7 +191,7 @@ fn list(
     out: &mut dyn Write,
     notes: &mut dyn Write,
 ) -> Result<i32, String> {
-    let listed = sources.list()?.sources;
+    let listed = sources.states()?;
     if listed.is_empty() {
         say(
             notes,
