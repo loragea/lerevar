@@ -189,7 +189,8 @@ mod tests {
         for folder in [
             "/".into(),
             "/proc/self".into(),
-            "shared".into(),
+            // There is such a folder, wherever the daemon was started.
+            ".".into(),
             at("nowhere"),
             at("host/config.json"),
             at("host"),
@@ -200,6 +201,8 @@ mod tests {
         ] {
             assert!(open(folder.clone()).is_err(), "{}", folder.display());
         }
+        let why = parsed(json!({"write": ["/"]})).unwrap_err();
+        assert!(why.contains("whole host"), "{why}");
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(at("servers"), at("link")).unwrap();
