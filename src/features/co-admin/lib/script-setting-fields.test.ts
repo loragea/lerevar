@@ -5,6 +5,7 @@ import {
   parsedValue,
   settingGroups,
   typedValue,
+  UNEXPLAINED,
   wordsOf,
 } from "./script-setting-fields.ts";
 
@@ -54,10 +55,16 @@ test("settings are in the tables of their file", () => {
   const constants = settingGroups("constants", [
     entry("menu"),
     entry("days", "How often"),
+    entry("lib/menus.lua:color", "Of the frame"),
+    entry("lib/menus.lua:id"),
   ]);
   assert.deepEqual(
-    constants.map(({ fields }) => fields[0].name),
-    ["days", "menu"],
+    constants.map(({ title, fields }) => [title, fields.map((f) => f.name)]),
+    [
+      ["", ["days"]],
+      ["lib/menus.lua", ["color"]],
+      [UNEXPLAINED, ["menu", "id"]],
+    ],
   );
 });
 

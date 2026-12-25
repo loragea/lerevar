@@ -62,7 +62,13 @@ export function useScriptSources(
     try {
       const next = await coAdminApi.fetchScriptSources({ hostId, address });
       setSources(next);
-      if (!next.sources.some(({ state }) => state === "fetching")) onNews();
+      if (!next.sources.some(({ state }) => state === "fetching")) {
+        onNews();
+        toast.info(
+          "The host has looked there within the last ten minutes. It does not look more often.",
+          { duration: READABLE_FOR_MS },
+        );
+      }
     } catch (error) {
       toast.error(problemOf(error).message, { duration: READABLE_FOR_MS });
     } finally {

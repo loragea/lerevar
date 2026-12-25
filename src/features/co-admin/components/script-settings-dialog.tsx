@@ -23,6 +23,7 @@ import {
   settingGroups,
   shownValue,
   typedValue,
+  UNEXPLAINED,
   wordsOf,
   type SettingField,
 } from "@/features/co-admin/lib/script-setting-fields";
@@ -36,6 +37,8 @@ import { useCallback, useId, useState } from "react";
 
 /** More than one sees at a glance. */
 const MANY_SETTINGS = 15;
+
+const LINK_CLASS = "text-accent underline underline-offset-4";
 
 type Changes = ReadonlyMap<string, unknown>;
 
@@ -183,6 +186,11 @@ function SettingsForm({
       setting={setting}
       name={name}
       edit={edits.get(setting.key)}
+      onUndo={() => {
+        const next = new Map(edits);
+        next.delete(setting.key);
+        onEdits(next);
+      }}
       onEdit={(edit) => {
         const next = new Map(edits);
         const value = valueOf(setting, edit);
@@ -233,7 +241,7 @@ function SettingsForm({
               words.length > 0 || entries.length <= MANY_SETTINGS / 3
             }
           >
-            {kind === "constants" ? (
+            {kind === "constants" && title === UNEXPLAINED ? (
               <p className={QUIET_TEXT_CLASS}>
                 The author has not said what these are for. Some must not be
                 changed, such as the numbers of menus, so leave them if you are
@@ -255,15 +263,33 @@ function Setting({
   name,
   edit,
   onEdit,
+  onUndo,
 }: {
   setting: AdminScriptSetting;
   name: string;
   edit: boolean | string | null | undefined;
   onEdit: (edit: boolean | string | null) => void;
+  onUndo: () => void;
 }) {
   const id = useId();
   const kind = fieldKind(setting);
   const now = valueOf(setting, edit);
+  // One that somebody added to the file can go, but there is nothing to go back to.
+  const isExtra = setting.default === null;
+  if (isExtra && edit === null) {
+    return (
+      <p
+        className={`flex flex-wrap items-baseline gap-x-2 border-b border-border/30 pb-3 last:border-b-0 ${QUIET_TEXT_CLASS}`}
+      >
+        <span className="min-w-0 break-words line-through">
+          {wordsOf(name)}: {shownValue(setting.value)}
+        </span>
+        <button type="button" className={LINK_CLASS} onClick={onUndo}>
+          Keep it
+        </button>
+      </p>
+    );
+  }
   const isDefault = now !== null && isSame(now.value, setting.default);
   const typed =
     typeof edit === "string"
@@ -327,14 +353,16 @@ function Setting({
           className={`flex flex-wrap items-baseline gap-x-2 ${QUIET_TEXT_CLASS}`}
         >
           <span className="min-w-0 break-words">
-            The script comes with: {shownValue(setting.default)}
+            {isExtra
+              ? "Somebody has added this. The script comes without it."
+              : `The script comes with: ${shownValue(setting.default)}`}
           </span>
           <button
             type="button"
-            className="text-accent underline underline-offset-4"
+            className={LINK_CLASS}
             onClick={() => onEdit(null)}
           >
-            Go back to that
+            {isExtra ? "Take it out" : "Go back to that"}
           </button>
         </p>
       )}

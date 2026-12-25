@@ -70,6 +70,9 @@ export function wordsOf(name: string) {
   return text ? text[0].toUpperCase() + text.slice(1) : name;
 }
 
+/** The group of constants whose author has not said what they are for. */
+export const UNEXPLAINED = "Without an explanation";
+
 export type SettingField = {
   setting: AdminScriptSetting;
   /** Its own name, without the way to it. */
@@ -84,7 +87,8 @@ export type SettingGroup = {
 
 /**
  * The settings of a file by the tables they are in, those at the top first. Constants have
- * no tables: those that the author explained come first, and the others are one group.
+ * no tables: those that the author explained come first, by the file they are in, and all
+ * others are one group.
  */
 export function settingGroups(
   kind: AdminScriptSettingsKind,
@@ -101,12 +105,20 @@ export function settingGroups(
         .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
       name = way.pop() ?? setting.key;
       title = way.map(wordsOf).join(" › ");
-    } else if (!setting.explanation) {
-      title = "Without an explanation";
+    } else {
+      // A file beside the script's first one is named in front: "menus.lua:color".
+      const [, file = "", own] = /^(?:(.*):)?([^:]*)$/.exec(name) ?? [];
+      name = own ?? name;
+      title = setting.explanation ? file : UNEXPLAINED;
     }
     const fields = groups.get(title) ?? [];
     fields.push({ setting, name });
     groups.set(title, fields);
+  }
+  const unexplained = groups.get(UNEXPLAINED);
+  if (kind !== "file" && unexplained) {
+    groups.delete(UNEXPLAINED);
+    groups.set(UNEXPLAINED, unexplained);
   }
   return [...groups]
     .map(([title, fields]) => ({ title, fields }))
