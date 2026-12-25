@@ -458,7 +458,8 @@ impl<'a> Work<'a> {
         };
         let own = [script.global.clone(), Some(own_name.clone())];
         let is_returned = lua.code.returns == Some(Some(own_name.clone()));
-        if is_returned && !script.is_told && !lua.code.makes.contains(own_name) {
+        let is_free = !tes3mp::has_global(own_name) && !lua.code.makes.contains(own_name);
+        if is_returned && !script.is_told && is_free {
             // "If you required it in the standard way, it is the global DataManager."
             shown.global = Some(own_name.clone());
         }

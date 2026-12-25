@@ -263,6 +263,15 @@ fn a_global_name_leads_to_the_script_that_makes_it() {
     assert_eq!(recipe(&found, "pets").global.as_deref(), Some("pets"));
 }
 
+/// It would put itself in the place of TES3MP's own, and no server would take it.
+#[test]
+fn a_script_that_is_called_like_a_part_of_tes3mp_gets_no_global_name() {
+    let color = format!("local color = {{}}\n{HOOKS}return color");
+    let found = found(&[("color.lua", &color)]);
+    let expected = ("color.lua", "color.lua", "custom.color", None);
+    assert_eq!(loaded(recipe(&found, "color")), expected);
+}
+
 #[test]
 fn what_nobody_knows_is_asked() {
     let tents =
