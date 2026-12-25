@@ -25,6 +25,9 @@ for the headless host daemon. Every download lives on the
 | A player on Windows                    | `Lerevar_<version>_x64-setup.exe`                |
 | Running a dedicated server             | `lerevar-host_<version>_amd64.deb`, or the tarball |
 
+Installed it? The README goes on from there, step by step:
+[Your first server](../README.md#your-first-server).
+
 The desktop app and the host daemon are separate packages and can be installed
 on the same machine; the app is a GUI that also hosts, the daemon is the same
 hosting with no GUI. Server operators want
@@ -52,8 +55,8 @@ The daemon package is installed the same way:
 sudo apt install ./lerevar-host_<version>_amd64.deb
 ```
 
-See [headless hosting](headless-hosting.md#install-the-package) for what it
-puts where and what to do next.
+What to do next is in
+[From nothing to a running server](headless-hosting.md#from-nothing-to-a-running-server).
 
 ## Fedora and other rpm distributions
 
@@ -74,9 +77,10 @@ There is no rpm of the daemon on the releases page. Build one from
 ## Arch Linux
 
 Two PKGBUILDs live in the repository — one for the desktop app, one for the
-daemon. They build from the release tarball of a tag:
+daemon. They build from the release tarball of a tag, which takes a while:
 
 ```sh
+sudo pacman -S --needed base-devel git
 git clone https://github.com/loragea/lerevar.git
 cd lerevar/packaging/arch/lerevar
 makepkg -si
@@ -95,8 +99,9 @@ chmod +x Lerevar_<version>_amd64.AppImage
 ./Lerevar_<version>_amd64.AppImage
 ```
 
-It carries its own copy of the WebKitGTK stack, so it needs no system
-dependencies beyond a working desktop. It also does not register itself in your
+It carries its own copy of the WebKitGTK stack, so it needs little beyond a
+working desktop. If it says "Cannot mount AppImage", install your distribution's
+`fuse3` package, or start it with `--appimage-extract-and-run`. It does not register itself in your
 application menu — that is what the deb and rpm are for.
 
 ## Windows
@@ -108,7 +113,8 @@ is missing).
 Run `Lerevar_<version>_x64-setup.exe`. It installs for the current user, so it
 needs no administrator rights.
 
-The installer is not signed, so Windows stops it the first time with "Windows
+If the browser holds the file back because it "isn't commonly downloaded", choose
+**Keep**. The installer is not signed, so Windows also stops it the first time with "Windows
 protected your PC". Check that you downloaded it from the
 [releases page](https://github.com/loragea/lerevar/releases), then choose
 **More info** and **Run anyway**.
