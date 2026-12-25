@@ -12,9 +12,11 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use chrono::{DateTime, Duration, Utc};
+
+use crate::instance_setup::OpenFolder;
 
 /// How long a removed server is kept, in days.
 pub const KEPT_DAYS: i64 = 30;
@@ -105,24 +107,48 @@ pub(super) fn may_go(times: Times, now: Now) -> Option<MayGo> {
     })
 }
 
+/// The most files that are looked at for the time when a server was last used.
+const MOST_FILES: usize = 1_000_000;
+
 /// When one of `files` was last written, or anything in the folders among them and
 /// one level further down.
 pub(super) fn last_written(files: &[PathBuf]) -> Option<DateTime<Utc>> {
-    fn newest(path: &Path, levels: u32) -> Option<SystemTime> {
-        let about = std::fs::symlink_metadata(path).ok()?;
-        let own = about.modified().ok();
-        if levels == 0 || !about.is_dir() {
-            return own;
+    last_written_of(files, MOST_FILES)
+}
+
+/// A server with more than `most` files counts as written now, and is kept: nobody
+/// knows what else there is.
+fn last_written_of(files: &[PathBuf], most: usize) -> Option<DateTime<Utc>> {
+    fn newest(folder: &OpenFolder, levels: u32, left: &mut usize) -> Option<DateTime<Utc>> {
+        let mut last = None;
+        for entry in folder.entries().ok()? {
+            let Some(fewer) = left.checked_sub(1) else {
+                return Some(Utc::now());
+            };
+            *left = fewer;
+            last = last.max(entry.modified);
+            if levels > 1 && entry.is_dir {
+                // Scripts write here, and could have put a link there by now.
+                if let Ok(folder) = folder.folder(&entry.name) {
+                    last = last.max(newest(&folder, levels - 1, left));
+                }
+            }
         }
-        let inside = std::fs::read_dir(path).into_iter().flatten().flatten();
-        let inside = inside.filter_map(|entry| newest(&entry.path(), levels - 1));
-        own.into_iter().chain(inside).max()
+        last
     }
-    // The folder itself may be a link.
-    let real = files.iter().filter_map(|path| path.canonicalize().ok());
-    real.filter_map(|path| newest(&path, 2))
-        .max()
-        .map(DateTime::from)
+    let mut left = most;
+    let mut last = None;
+    for path in files {
+        // The folder itself may be a link.
+        let Ok(about) = std::fs::metadata(path) else {
+            continue;
+        };
+        last = last.max(about.modified().ok().map(DateTime::from));
+        if let Ok(folder) = OpenFolder::open(path) {
+            last = last.max(newest(&folder, 2, &mut left));
+        }
+    }
+    last
 }
 
 /// `<rootPath>/.making/`: servers that are not whole, because they are being made or
@@ -197,13 +223,21 @@ pub(super) fn delete(making: &MakingFolder, path: &Path) -> Result<(), String> {
 
 /// Lets this user delete what is in the folders below `folder`: nothing can be
 /// taken out of one that is read-only, and mods are often unpacked like that.
+///
+/// A folder is held before its rights are changed, and what is in it is reached through
+/// that. So a link that is put in its place meanwhile has no other folder opened up.
+#[cfg(target_os = "linux")]
 fn open_up(folder: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
-    }
-    for entry in std::fs::read_dir(folder)? {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+
+    let mut options = std::fs::OpenOptions::new();
+    // One that this user may not read can be held like this too.
+    let flags = libc::O_PATH | libc::O_NOFOLLOW | libc::O_DIRECTORY;
+    let held = options.read(true).custom_flags(flags).open(folder)?;
+    let folder = PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd()));
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
+    for entry in std::fs::read_dir(&folder)? {
         let entry = entry?;
         // Of a link this is the link's own kind.
         if entry.file_type()?.is_dir() {
@@ -211,6 +245,12 @@ fn open_up(folder: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Only a host on Linux deletes servers.
+#[cfg(not(target_os = "linux"))]
+fn open_up(_: &Path) -> std::io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
 }
 
 /// Refuses a folder that another disk is mounted in, whose files are not the
@@ -340,6 +380,36 @@ mod tests {
         assert!(may_go(old, right).unwrap().now);
     }
 
+    /// Its scripts can fill a server's folder with files.
+    #[test]
+    fn a_server_with_too_many_files_counts_as_used_now() {
+        let name = format!("lerevar-last-written-{}", uuid::Uuid::new_v4());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(folder.join("cell")).unwrap();
+        let old: std::time::SystemTime = at("2026-03-01T00:00").into();
+        for file in ["a", "cell/b"] {
+            let file = std::fs::File::create(folder.join(file)).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        let newest: DateTime<Utc> = at("2026-03-02T00:00");
+        let file = std::fs::File::create(folder.join("cell/c")).unwrap();
+        file.set_modified(newest.into()).unwrap();
+        #[cfg(unix)]
+        for path in [folder.join("cell"), folder.clone()] {
+            std::fs::File::open(path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let before = Utc::now();
+        let looked =
+            [4, 3].map(|most| last_written_of(std::slice::from_ref(&folder), most).unwrap());
+        std::fs::remove_dir_all(&folder).unwrap();
+        #[cfg(unix)]
+        assert_eq!(looked[0], newest);
+        assert!(looked[0] < before && looked[1] >= before);
+    }
+
     #[test]
     fn a_mount_in_a_folder_is_found() {
         let mounts = "22 1 0:21 / /proc rw - proc proc rw\n\
@@ -434,6 +504,12 @@ mod tests {
             delete(&making, &place).unwrap();
             assert!(!place.exists());
             // The rights of what a link leads to are left alone too.
+            let kept = std::fs::metadata(folder.0.join("precious")).unwrap();
+            assert_eq!(kept.permissions().mode() & 0o777, 0o500);
+            // Nor if the link was a folder when it was looked at.
+            let link = folder.0.join("link");
+            symlink(folder.0.join("precious"), &link).unwrap();
+            assert!(open_up(&link).is_err());
             let kept = std::fs::metadata(folder.0.join("precious")).unwrap();
             assert_eq!(kept.permissions().mode() & 0o777, 0o500);
             std::fs::set_permissions(folder.0.join("precious"), mode(0o700)).unwrap();

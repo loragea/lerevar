@@ -11,7 +11,7 @@ use crate::instance_data::{
     write_instance_launch_cfg,
 };
 use crate::instance_setup::{
-    build_required_data_files, instance_tes3mp_dir, write_required_data_files,
+    build_required_data_files, folders_to_search, instance_tes3mp_dir, write_required_data_files,
 };
 use crate::openmw_ini_importer::{begin_openmw_launch, lerevar_openmw_scaffold_path};
 use crate::reporter::{emit_event, EventSink};
@@ -127,19 +127,9 @@ pub fn find_executable(root: &Path, names: &[&str], max_depth: u32) -> Option<Pa
         return Some(path);
     }
 
-    if max_depth > 1 {
-        let entries = std::fs::read_dir(root).ok()?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(found) = find_executable(&path, names, max_depth - 1) {
-                    return Some(found);
-                }
-            }
-        }
-    }
-
-    None
+    folders_to_search(root)
+        .iter()
+        .find_map(|folder| find_executable(folder, names, max_depth - 1))
 }
 
 /// The health check's paragraph, when it can explain why a client died on

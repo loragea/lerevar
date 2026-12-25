@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use super::search::find;
 use crate::data::NewInstanceConfig;
 use crate::instance_data::{left_beside, replace_file};
 use log::info;
@@ -56,12 +57,7 @@ pub fn apply_server_defaults(
 }
 
 pub(crate) fn find_server_defaults_cfg(tes3mp_dir: &Path) -> Result<PathBuf, String> {
-    let direct = tes3mp_dir.join(SERVER_DEFAULTS_CFG);
-    if direct.is_file() {
-        return Ok(direct);
-    }
-
-    find_file_by_name(tes3mp_dir, SERVER_DEFAULTS_CFG, 4).ok_or_else(|| {
+    find(tes3mp_dir, SERVER_DEFAULTS_CFG, 4, Path::is_file).ok_or_else(|| {
         format!(
             "Could not find {SERVER_DEFAULTS_CFG} under {}",
             tes3mp_dir.display()
@@ -83,27 +79,6 @@ pub fn clear_beside_server_cfg(tes3mp_dir: &Path) {
             Err(error) => log::error!("Cannot delete {}: {error}", path.display()),
         }
     }
-}
-
-fn find_file_by_name(dir: &Path, file_name: &str, max_depth: u32) -> Option<PathBuf> {
-    if max_depth == 0 {
-        return None;
-    }
-
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some(file_name) {
-            return Some(path);
-        }
-        if path.is_dir() {
-            if let Some(found) = find_file_by_name(&path, file_name, max_depth - 1) {
-                return Some(found);
-            }
-        }
-    }
-
-    None
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -351,6 +326,17 @@ pub(crate) fn written_server_home(tes3mp_dir: &Path) -> Option<PathBuf> {
     cfg_value(&contents, CfgSection::Plugins, "home").map(PathBuf::from)
 }
 
+/// Where the server in `tes3mp_dir` may keep its world and its scripts: what its cfg
+/// says, and then what the scripts of a release expect.
+pub(crate) fn server_homes(tes3mp_dir: &Path) -> Vec<PathBuf> {
+    let cfg = find_server_defaults_cfg(tes3mp_dir).ok();
+    let beside = cfg.as_deref().and_then(Path::parent).unwrap_or(tes3mp_dir);
+    let usual = beside.join("server");
+    let mut homes: Vec<_> = server_home(tes3mp_dir).into_iter().chain([usual]).collect();
+    homes.dedup();
+    homes
+}
+
 fn parse_server_general_settings(contents: &str) -> Result<Tes3mpServerSettings, String> {
     let mut section = CfgSection::None;
     let mut hostname = String::new();
@@ -518,12 +504,7 @@ pub fn write_tes3mp_client_connection(
 }
 
 pub(crate) fn find_client_defaults_cfg(tes3mp_dir: &Path) -> Result<PathBuf, String> {
-    let direct = tes3mp_dir.join(CLIENT_DEFAULTS_CFG);
-    if direct.is_file() {
-        return Ok(direct);
-    }
-
-    find_file_by_name(tes3mp_dir, CLIENT_DEFAULTS_CFG, 4).ok_or_else(|| {
+    find(tes3mp_dir, CLIENT_DEFAULTS_CFG, 4, Path::is_file).ok_or_else(|| {
         format!(
             "Could not find {CLIENT_DEFAULTS_CFG} under {}",
             tes3mp_dir.display()

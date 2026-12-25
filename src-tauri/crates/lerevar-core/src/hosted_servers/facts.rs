@@ -14,9 +14,7 @@ use chrono::{DateTime, Utc};
 use super::deletion::last_written;
 use super::list::own_folders;
 use crate::instance_data::manifest_path;
-use crate::instance_setup::{
-    find_server_defaults_cfg, instance_tes3mp_dir, read_tes3mp_server_settings, server_home,
-};
+use crate::instance_setup::{instance_tes3mp_dir, read_tes3mp_server_settings, server_homes};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -54,9 +52,7 @@ impl Facts {
         let tes3mp = instance_tes3mp_dir(root);
         let data = root.join("data");
         let mut written = vec![manifest_path(&data)];
-        let program = find_server_defaults_cfg(&tes3mp).ok();
-        let usual = program.and_then(|cfg| Some(cfg.parent()?.join("server")));
-        let homes = server_home(&tes3mp).into_iter().chain(usual);
+        let homes = server_homes(&tes3mp).into_iter();
         written.extend(homes.map(|home| home.join("data")));
         Self {
             folder,

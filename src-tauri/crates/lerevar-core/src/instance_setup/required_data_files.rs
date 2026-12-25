@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crc32fast::Hasher;
 
+use super::game_data::OpenFolder;
+use super::search::find;
+use super::server_cfg::server_homes;
 use crate::data::{RequiredDataFileEntry, ResolvedOpenMwConfig};
 use crate::openmw_ini_importer::{is_archive_file, unquote_data_path, PluginIndex};
 
@@ -82,17 +85,19 @@ pub fn build_required_data_files(
     Ok(entries)
 }
 
+/// Writes the list for the server in `tes3mp_dir`, whatever is in its place. The game
+/// server writes in that folder too, and what it puts there is not written to: a link
+/// would have Lerevar overwrite any file of the host.
 pub fn write_required_data_files(
     tes3mp_dir: &Path,
     entries: &[RequiredDataFileEntry],
 ) -> Result<PathBuf, String> {
     let data_dir = find_tes3mp_server_data_dir(tes3mp_dir)?;
-    std::fs::create_dir_all(&data_dir)
-        .map_err(|e| format!("Failed to create {}: {e}", data_dir.display()))?;
-
     let path = data_dir.join(REQUIRED_DATA_FILES);
     let json = format_required_data_files_json(entries);
-    std::fs::write(&path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    OpenFolder::open(&data_dir)
+        .and_then(|folder| folder.replace(REQUIRED_DATA_FILES, json.as_bytes()))
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
     Ok(path)
 }
 
@@ -101,7 +106,7 @@ pub fn write_required_data_files(
 /// doesn't (an unusual hand-assembled tree) falls back to whether the file is
 /// physically there, and failing both is treated as pre-0.48 — the behaviour
 /// before this check existed.
-fn runtime_loads_builtin_omwscripts(tes3mp_dir: &Path) -> bool {
+pub(super) fn runtime_loads_builtin_omwscripts(tes3mp_dir: &Path) -> bool {
     match openmw_runtime_version(tes3mp_dir) {
         Some(version) => {
             let loads = version >= BUILTIN_OMWSCRIPTS_SINCE;
@@ -114,7 +119,7 @@ fn runtime_loads_builtin_omwscripts(tes3mp_dir: &Path) -> bool {
             loads
         }
         None => {
-            let found = find_builtin_omwscripts(tes3mp_dir, 6);
+            let found = find(tes3mp_dir, BUILTIN_OMWSCRIPTS, 6, Path::is_file).is_some();
             log::warn!(
                 "No {VERSION_FILE} under {}: falling back to searching for {BUILTIN_OMWSCRIPTS} \
                  (found: {found})",
@@ -127,7 +132,7 @@ fn runtime_loads_builtin_omwscripts(tes3mp_dir: &Path) -> bool {
 
 /// `(major, minor)` from the first line of the install's `resources/version`.
 pub(crate) fn openmw_runtime_version(tes3mp_dir: &Path) -> Option<(u32, u32)> {
-    let path = find_relative_file(tes3mp_dir, VERSION_FILE, 6)?;
+    let path = find(tes3mp_dir, VERSION_FILE, 6, Path::is_file)?;
     let contents = std::fs::read_to_string(path).ok()?;
     parse_openmw_version(&contents)
 }
@@ -140,89 +145,21 @@ pub(crate) fn parse_openmw_version(contents: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-/// Looks for `<dir>/<relative>` at `dir` and in its subdirectories, bounded by
-/// `max_depth` — the same shape as `find_server_data_dir`, because an install
-/// can sit any number of levels below the instance's `tes3mp/` directory.
-fn find_relative_file(dir: &Path, relative: &str, max_depth: u32) -> Option<PathBuf> {
-    if max_depth == 0 {
-        return None;
-    }
-
-    let direct = dir.join(relative);
-    if direct.is_file() {
-        return Some(direct);
-    }
-
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(found) = find_relative_file(&path, relative, max_depth - 1) {
-                return Some(found);
-            }
-        }
-    }
-
-    None
-}
-
-/// Whether the runtime ships `builtin.omwscripts` in any of its VFS resource
-/// directories (`resources/vfs`, `resources/vfs-mw`, ...).
-fn find_builtin_omwscripts(dir: &Path, max_depth: u32) -> bool {
-    if max_depth == 0 {
-        return false;
-    }
-
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some(BUILTIN_OMWSCRIPTS) {
-            return true;
-        }
-        if path.is_dir() && find_builtin_omwscripts(&path, max_depth - 1) {
-            return true;
-        }
-    }
-
-    false
-}
-
+/// The folder that the server in `tes3mp_dir` keeps its world in, and reads its list of
+/// required files from.
 pub(crate) fn find_tes3mp_server_data_dir(tes3mp_dir: &Path) -> Result<PathBuf, String> {
-    let direct = tes3mp_dir.join(SERVER_DATA_SUBDIR);
-    if direct.is_dir() {
-        return Ok(direct);
-    }
-
-    find_server_data_dir(tes3mp_dir, 5).ok_or_else(|| {
-        format!(
-            "Could not find {SERVER_DATA_SUBDIR} under {}",
-            tes3mp_dir.display()
-        )
-    })
-}
-
-fn find_server_data_dir(dir: &Path, max_depth: u32) -> Option<PathBuf> {
-    if max_depth == 0 {
-        return None;
-    }
-
-    let server_data = dir.join("server/data");
-    if server_data.is_dir() {
-        return Some(server_data);
-    }
-
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(found) = find_server_data_dir(&path, max_depth - 1) {
-                return Some(found);
-            }
-        }
-    }
-
-    None
+    let homes = server_homes(tes3mp_dir).into_iter();
+    homes
+        .map(|home| home.join("data"))
+        .find(|data| data.is_dir())
+        // An install that has no cfg yet.
+        .or_else(|| find(tes3mp_dir, SERVER_DATA_SUBDIR, 5, Path::is_dir))
+        .ok_or_else(|| {
+            format!(
+                "Could not find {SERVER_DATA_SUBDIR} under {}",
+                tes3mp_dir.display()
+            )
+        })
 }
 
 fn parse_data_paths(data_paths: &[String]) -> Vec<PathBuf> {
@@ -314,6 +251,43 @@ mod tests {
         // Nested a level deep, like a real instance: <tes3mp>/TES3MP-server/...
         std::fs::create_dir_all(dir.join("TES3MP-server/resources")).unwrap();
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_list_is_written_through_the_owners_links_and_no_others() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_install("links");
+        let secret = dir.join("secret");
+        let list = dir.join("disk/data").join(REQUIRED_DATA_FILES);
+        std::fs::create_dir_all(dir.join("disk/data")).unwrap();
+        let cfg = "[Plugins]\nhome = ./world\n";
+        let own = |name: &str| {
+            let tes3mp = dir.join(name);
+            std::fs::create_dir_all(&tes3mp).unwrap();
+            std::fs::write(tes3mp.join("tes3mp-server-default.cfg"), cfg).unwrap();
+            tes3mp
+        };
+        symlink(dir.join("disk"), own("home").join("world")).unwrap();
+        std::fs::create_dir_all(own("data").join("world")).unwrap();
+        symlink(dir.join("disk/data"), dir.join("data/world/data")).unwrap();
+        symlink(dir.join("home"), dir.join("whole")).unwrap();
+        let mut seen = Vec::new();
+        for tes3mp in ["home", "data", "whole"] {
+            // A script's.
+            std::fs::write(&secret, "secret").unwrap();
+            let _ = std::fs::remove_file(&list);
+            symlink(&secret, &list).unwrap();
+            let written = write_required_data_files(&dir.join(tes3mp), &[]);
+            let kept = std::fs::read_to_string(&secret).unwrap();
+            seen.push((tes3mp, written.is_ok(), list.is_symlink(), kept));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (tes3mp, written, is_link, kept) in seen {
+            assert!(written && !is_link, "{tes3mp}");
+            assert_eq!(kept, "secret", "{tes3mp}");
+        }
     }
 
     #[test]

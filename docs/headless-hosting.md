@@ -109,7 +109,13 @@ The layout the daemon expects, using `/srv/lerevar/mundus` as the instance root:
 Unpack a TES3MP release into `tes3mp/`. Any layout works as long as
 `tes3mp-server`, `tes3mp-server-default.cfg` and `server/data/` are somewhere
 below it — the daemon searches a few levels deep, so
-`tes3mp/TES3MP-0.8.1/tes3mp-server` is fine.
+`tes3mp/TES3MP-0.8.1/tes3mp-server` is fine. It does not look for them inside
+`server/data/` itself: the server's scripts write there.
+
+If `home` under `[Plugins]` in the cfg names another folder than `./server`, the
+daemon goes by that, for `data/` as for `scripts/config.lua`. That folder, its
+`data/` and the whole of `tes3mp/` may each be a link to another place. Links
+that lie inside `data/` are not followed.
 
 Then edit `tes3mp-server-default.cfg`. This file — not the Lerevar config — is
 the source of truth for the game port, the server password, and the player cap:
@@ -962,9 +968,11 @@ with the name behind it, `https://mw.example.org/friday`.
 **What it gets:**
 
 - The TES3MP of the other server, with its scripts, `config.lua` and ban list. So nothing is
-  downloaded, and nobody brings a program to the host. **It begins with an empty world:** what
-  is in `cell`, `custom`, `map`, `player`, `recordstore` and `world` in `server/data` is not
-  copied, nor is `database.db`. A script that writes to a full path writes there for both.
+  downloaded, and nobody brings a program to the host. **It begins with an empty world:** of
+  `server/data` only `banlist.json` is copied. Scripts write in that folder, and a link that
+  one puts there could lead to any file of the host. A script that needs a file of its own in
+  there does not find it in the new server, and the owner has to put it there. A script that
+  writes to a full path writes there for both.
 - With `withMods`, a copy of the other server's mods, its load order and its settings.
   Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
   their path in the load order (`baseGameData`) and never copied.
@@ -973,16 +981,17 @@ with the name behind it, `https://mw.example.org/friday`.
   It is not listed publicly, and only the owner can change that, in its cfg.
 - The page where players find the TES3MP, if there is one.
 
-Links are copied as what they lead to, so the new server shares no file with the other.
+Links are copied as what they lead to, so the new server shares no file with the other. One
+that leads to something inside `server/data` stays a link or is left out.
 While the mods are copied nobody can change those of the other server. Its players notice
 nothing, and nor does anybody on the rest.
 
 **What is refused,** before anything is written: a name that is taken, also by a removed
 server or another folder in the `rootPath`; a server without a password, unless
 `allowServersWithoutPassword` is set; no port left; mods with a link that leads nowhere, whose
-path is in the log; a server that keeps its world outside its folder; and `507` when there is
-no room for the copy and 2 GiB besides. If it fails later, or the daemon is stopped, nothing
-is left of it.
+path is in the log; a server that keeps its world outside its folder, or whose `banlist.json`
+is a link, no file or larger than 4 MiB; and `507` when there is no room for the copy and
+2 GiB besides. If it fails later, or the daemon is stopped, nothing is left of it.
 
 The password is in the cfg of the server and in its manifest, as with every server, and
 nowhere in the log or an answer. It travels in the request, so use [HTTPS](#https).
@@ -1441,9 +1450,10 @@ and play; `/health` on the sync port is a cheap external liveness check.
 ## Gotchas
 
 - **One TES3MP install per instance.** The daemon writes *inside* the install —
-  `requiredDataFiles.json` on every launch, `server/config.lua` game settings on
-  every manifest build. Two instances sharing one install (or sharing files
-  through hardlinks/symlinks) will fight over those files.
+  `requiredDataFiles.json` on every launch, which replaces a file or link of that
+  name, and the game settings in `server/scripts/config.lua` on every manifest
+  build. Two instances sharing one install (or sharing files through
+  hardlinks/symlinks) will fight over those files.
 - **The daemon never creates or edits the config file.** If it cannot find one
   it exits with the list of paths it tried. `--port` is runtime-only by design.
 - **A missing load order is an error, not an empty mod list.** The daemon

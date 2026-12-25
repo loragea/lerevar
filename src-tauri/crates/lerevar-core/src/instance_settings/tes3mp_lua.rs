@@ -1,44 +1,28 @@
 use std::path::{Path, PathBuf};
 
 use super::types::InstanceSettings;
+use crate::instance_setup::server_homes;
 
 const CONFIG_LUA: &str = "config.lua";
-const SCRIPTS_SUBDIR: &str = "server/scripts";
 
+/// The `config.lua` that the server in `tes3mp_dir` reads, by the `home` in its cfg.
+/// Nothing is searched: the game server's scripts can put a file of that name where a
+/// search comes by.
 pub fn find_tes3mp_config_lua(tes3mp_dir: &Path) -> Result<PathBuf, String> {
-    let direct = tes3mp_dir.join(SCRIPTS_SUBDIR).join(CONFIG_LUA);
-    if direct.is_file() {
-        return Ok(direct);
-    }
-
-    find_file_by_name(tes3mp_dir, CONFIG_LUA, 6).ok_or_else(|| {
-        format!(
-            "Could not find {CONFIG_LUA} under {}/{}",
-            tes3mp_dir.display(),
-            SCRIPTS_SUBDIR
-        )
-    })
-}
-
-fn find_file_by_name(dir: &Path, file_name: &str, max_depth: u32) -> Option<PathBuf> {
-    if max_depth == 0 {
-        return None;
-    }
-
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some(file_name) {
-            return Some(path);
-        }
-        if path.is_dir() {
-            if let Some(found) = find_file_by_name(&path, file_name, max_depth - 1) {
-                return Some(found);
-            }
+    let homes = server_homes(tes3mp_dir).into_iter();
+    let places: Vec<_> = homes
+        .map(|home| home.join("scripts").join(CONFIG_LUA))
+        .collect();
+    match places.iter().find(|path| path.is_file()) {
+        Some(path) => Ok(path.clone()),
+        None => {
+            let places: Vec<_> = places
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            Err(format!("Could not find {}", places.join(" or ")))
         }
     }
-
-    None
 }
 
 pub fn write_tes3mp_game_settings(
@@ -149,6 +133,32 @@ fn escape_lua_string(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::instance_settings::defaults::default_instance_settings;
+
+    #[test]
+    fn config_lua_is_the_one_that_the_home_in_the_cfg_has() {
+        let dir = std::env::temp_dir().join(format!("lerevar-lua-{}", uuid::Uuid::new_v4()));
+        let write = |path: &str, contents: &str| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        };
+        let found = || find_tes3mp_config_lua(&dir).map(|path| path.canonicalize().unwrap());
+        let cfg = "TES3MP/tes3mp-server-default.cfg";
+        write(cfg, "[Plugins]\nhome = ./world\n");
+        write("TES3MP/world/data/config.lua", "a script's");
+        let none = found();
+        write("TES3MP/server/scripts/config.lua", "");
+        write("TES3MP/world/scripts/config.lua", "");
+        let by_the_cfg = found();
+        write(cfg, "[General]\nport = 1\n");
+        let usual = found();
+        let real = dir.canonicalize().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(none.is_err(), "{none:?}");
+        let expected = |home: &str| Ok(real.join("TES3MP").join(home).join("scripts/config.lua"));
+        assert_eq!(by_the_cfg, expected("world"));
+        assert_eq!(usual, expected("server"));
+    }
 
     #[test]
     fn data_files_are_enforced_unless_the_owner_switched_it_off() {

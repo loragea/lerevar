@@ -2,7 +2,9 @@
 //!
 //! The new one gets a copy of the other's TES3MP, so that nothing is downloaded and
 //! its build is one that the owner chose, and of its mods if that is wanted. It does
-//! not get its world, and shares no file with it.
+//! not get its world, and shares no file with it. Of the folder that the other's scripts
+//! write to it gets the ban list alone: a link in there could lead to any file of the
+//! host.
 //!
 //! **What can be refused is refused before anything is written.** Then the server is
 //! put together in `.making/`, which a daemon that starts empties. It is written on
@@ -12,6 +14,7 @@
 //!
 //! **The password** goes into the server's cfg. No message here has it.
 
+use std::io::ErrorKind;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::ops::RangeInclusive;
 use std::path::{Component, Path, PathBuf};
@@ -35,8 +38,8 @@ use crate::instance_data::{
 use crate::instance_settings::{load_instance_settings, save_instance_settings};
 use crate::instance_setup::{
     find_client_defaults_cfg, find_server_defaults_cfg, instance_tes3mp_dir,
-    left_beside_server_cfg, read_tes3mp_server_settings, server_home,
-    write_tes3mp_client_connection, written_server_home, ServerCfg,
+    left_beside_server_cfg, read_tes3mp_server_settings, server_homes,
+    write_tes3mp_client_connection, written_server_home, OpenFolder, ServerCfg,
 };
 use crate::lerevar_server::state::{log_label, ServerContext};
 use crate::openmw_ini_importer::{quote_data_path, unquote_data_path};
@@ -47,8 +50,14 @@ use crate::runtime::{advertised_download_page, save_download_page};
 /// empty in a new install.
 const WORLD: [&str; 6] = ["cell", "custom", "map", "player", "recordstore", "world"];
 
-/// The world of a server that is set to keep it in a database.
-const WORLD_DATABASE: &str = "database.db";
+/// Who may not play, in the same `data`. TES3MP does not start without one.
+const BAN_LIST: &str = "banlist.json";
+
+/// That of a new install.
+const NOBODY_BANNED: &str = r#"{"playerNames":[],"ipAddresses":[]}"#;
+
+/// The most that is read of a ban list, which scripts write too.
+const LONGEST_BAN_LIST: u64 = 4 << 20;
 
 /// The server that a new one is made from.
 struct Source {
@@ -95,6 +104,7 @@ impl HostedServers {
             .map_err(not_yet)?;
         copy.refuse_without_room(&management.root_path)
             .map_err(not_yet)?;
+        let ban_list = ban_list(&instance_tes3mp_dir(&source.root)).map_err(not_yet)?;
 
         // The first server that is made here makes the list this process's own.
         management.own_the_list()?;
@@ -124,6 +134,7 @@ impl HostedServers {
         let own = Own {
             port,
             load_order,
+            ban_list,
             from: &source,
             new: &new,
         };
@@ -367,22 +378,17 @@ impl Management {
                 ));
             }
         }
-        let world = homes(&tes3mp).into_iter().map(|home| home.join("data"));
-        let world: Vec<_> = world.collect();
-        let in_world = |name: &str| world.iter().map(|data| data.join(name)).collect::<Vec<_>>();
-        let emptied = WORLD.iter().flat_map(|name| in_world(name));
-        let emptied: Vec<_> = emptied.filter_map(|path| real(&path).ok()).collect();
-        // With the files that SQLite keeps beside it.
-        let databases =
-            ["", "-journal", "-wal", "-shm"].map(|end| format!("{WORLD_DATABASE}{end}"));
-        let databases = databases.iter().flat_map(|name| in_world(name));
-        let left_out = databases.chain(left_beside_server_cfg(&tes3mp));
+        let written = server_homes(&tes3mp).into_iter();
+        let written: Vec<_> = written
+            .filter_map(|home| real(&home.join("data")).ok())
+            .collect();
+        let left_out = left_beside_server_cfg(&tes3mp).into_iter();
         let left_out: Vec<_> = left_out.filter_map(|path| real(&path).ok()).collect();
 
         let mut copy = Copy::default();
         let rules = Rules {
             keeps_links_within: true,
-            emptied: &emptied,
+            emptied: &written,
             left_out: &left_out,
             without_official_files: false,
             root_path: &root_path,
@@ -400,7 +406,7 @@ impl Management {
             .collect();
         let rules = Rules {
             keeps_links_within: false,
-            emptied: &[],
+            emptied: &written,
             left_out: &base_game,
             without_official_files: true,
             root_path: &root_path,
@@ -422,20 +428,32 @@ impl Management {
     }
 }
 
-/// Where the server in `tes3mp_dir` keeps its world and its scripts: what its cfg
-/// says, and what the scripts of a release expect.
-fn homes(tes3mp_dir: &Path) -> Vec<PathBuf> {
-    let cfg = find_server_defaults_cfg(tes3mp_dir).ok();
-    let usual = cfg.and_then(|cfg| Some(cfg.parent()?.join("server")));
-    let mut homes: Vec<_> = server_home(tes3mp_dir).into_iter().chain(usual).collect();
-    homes.dedup();
-    homes
+/// The ban list of the server in `tes3mp_dir`. One that cannot be read is no reason to
+/// make a server that lets everybody in, and nobody would notice.
+fn ban_list(tes3mp_dir: &Path) -> Result<Vec<u8>, NotCopied> {
+    let home = server_homes(tes3mp_dir).swap_remove(0);
+    let data = home.join("data");
+    let read = OpenFolder::open(&data).and_then(|data| data.read(BAN_LIST, LONGEST_BAN_LIST));
+    match read {
+        Ok(Some(ban_list)) => Ok(ban_list),
+        Ok(None) => Ok(NOBODY_BANNED.into()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(NOBODY_BANNED.into()),
+        Err(error) => {
+            let why = "The host cannot read the ban list of the server to copy.";
+            Err(NotCopied {
+                why: format!("{why} The host's log says why."),
+                log: format!("{why} {}: {error}", data.join(BAN_LIST).display()),
+                disk_is_full: false,
+            })
+        }
+    }
 }
 
 /// What the new server has that the one it is made from has not.
 struct Own<'a> {
     port: u16,
     load_order: LoadOrder,
+    ban_list: Vec<u8>,
     from: &'a Source,
     new: &'a AdminNewServer,
 }
@@ -459,15 +477,13 @@ impl Own<'_> {
         if find_client_defaults_cfg(&tes3mp).is_ok() {
             write_tes3mp_client_connection(&tes3mp, "127.0.0.1", self.port, "")?;
         }
-        let home = homes(&tes3mp).into_iter().next();
-        let world = home
-            .ok_or("Its TES3MP has no folder for a world")?
-            .join("data");
+        let world = server_homes(&tes3mp).swap_remove(0).join("data");
         for part in WORLD {
             let folder = world.join(part);
             std::fs::create_dir_all(&folder)
                 .map_err(|error| format!("Cannot make {}: {error}", folder.display()))?;
         }
+        replace_file(&world.join(BAN_LIST), &self.ban_list)?;
 
         let data_dir = place.join("data");
         std::fs::create_dir_all(&data_dir)
