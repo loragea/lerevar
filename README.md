@@ -99,7 +99,7 @@ You do not need to understand manifests, HTTP, or OpenMW cfg files to use Lereva
 1. **Create an owned instance** from the dashboard (name, game port, password).
 2. **Open the data manager** — scan mod folders, set load order, or import from Mod Organizer 2.
 3. **Save and host your manifest** — this activates sync for that instance and publishes your list to connected players.
-4. **Launch the TES3MP server** from the instance page.
+4. **Launch the TES3MP server** from the instance page. It runs as long as Lerevar is open: closing the app stops it.
 5. **Share** your public IP, Lerevar sync port, TES3MP game port, and password with players.
 
 > **Note:** Generating a manifest from the data manager will take a while depending on the size of your mod list, so be patient. Lerevar syncing works through checking the checksum of files so those checksums have to be generated. Lerevar will do this process in parallel and use all available CPU power but it can still take some time.

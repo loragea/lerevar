@@ -303,6 +303,15 @@ impl ProcessManager {
         Ok(true)
     }
 
+    /// Ends whatever server runs, as [`Self::stop_blocking`] does, for an app that is about
+    /// to go.
+    pub fn stop_server_blocking(&self) -> Result<(), String> {
+        while let Some(instance_id) = self.running_instance_for_role(ProcessRole::Server)? {
+            self.stop_blocking(None, &instance_id, ProcessRole::Server)?;
+        }
+        Ok(())
+    }
+
     /// Also after a panic of somebody who had it: the map is never left half changed.
     fn lock_processes(&self) -> MutexGuard<'_, HashMap<String, ManagedProcess>> {
         self.processes
@@ -1094,6 +1103,21 @@ mod tests {
         assert_eq!(sink.events().len(), 1);
         assert_eq!(sink.events()[0].1["exitCode"], 4);
         wait_until_gone(sleeper);
+    }
+
+    /// Whichever instance it is of. The app does not know.
+    #[cfg(unix)]
+    #[test]
+    fn the_server_ends_in_order_when_the_app_closes() {
+        let dir = Scratch::new("app-closes");
+        let (child, _guard, sleeper) = server(&dir, "read -r _ && echo saved > world");
+        let manager = ProcessManager::new();
+        manager.insert("inst", ProcessRole::Server, child).unwrap();
+
+        assert_eq!(manager.stop_server_blocking(), Ok(()));
+        assert_eq!(dir.written("world").as_deref(), Some("saved"));
+        wait_until_gone(sleeper);
+        assert_eq!(manager.stop_server_blocking(), Ok(()));
     }
 
     #[cfg(unix)]
