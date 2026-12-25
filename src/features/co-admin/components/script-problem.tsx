@@ -7,6 +7,7 @@ import { ProgramText } from "@/features/co-admin/components/script-ui";
 import type { ServerScripts } from "@/features/co-admin/hooks/use-server-scripts";
 import {
   NO_CHANGES,
+  isEmpty,
   leaving,
   withRemoved,
 } from "@/features/co-admin/lib/script-draft";
@@ -88,7 +89,11 @@ export function ScriptProblem({
             title="Back to the scripts from before?"
             description={`The server gets back what it had until the last change: ${
               listed(before.scripts) || "no scripts"
-            }, with the settings of that time. ${THROWS_OUT}`}
+            }, with the settings of that time. ${
+              isEmpty(scripts.draft)
+                ? ""
+                : "Your changes that you have not sent are forgotten. "
+            }${THROWS_OUT}`}
             confirm="Go back and restart"
             onConfirm={() => void then(scripts.back(before.set))}
             trigger={
