@@ -48,8 +48,7 @@ export function SyncProgressPanel({
       : "Sync";
 
   const bytesDone = progress?.bytesDone ?? resumeStatus?.bytesVerified ?? 0;
-  const bytesTotal =
-    progress?.bytesTotal ?? resumeStatus?.bytesTotal ?? 0;
+  const bytesTotal = progress?.bytesTotal ?? resumeStatus?.bytesTotal ?? 0;
   const filesDone = progress?.filesDone ?? resumeStatus?.filesVerified ?? 0;
   const filesTotal = progress?.filesTotal ?? resumeStatus?.filesTotal ?? 0;
 
@@ -65,22 +64,23 @@ export function SyncProgressPanel({
   return (
     <div className={cn("space-y-3", className)}>
       {showResumeBanner ? (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+        <div className="rounded-lg border border-warning/40 bg-warning/10 p-4 space-y-3">
           <div className="flex items-start gap-3">
-            <PauseCircle className="size-5 shrink-0 text-amber-400 mt-0.5" />
+            <PauseCircle className="size-5 shrink-0 text-warning mt-0.5" />
             <div className="min-w-0 flex-1 space-y-1">
-              <p className="font-display text-xs tracking-[0.15em] text-amber-300 uppercase">
+              <p className="font-display text-xs tracking-[0.15em] text-warning uppercase">
                 Sync incomplete — resume available
               </p>
               <p className="text-sm text-foreground/80">
                 {resumeStatus.percentComplete}% of the modlist is verified on
-                disk. Run <span className="text-foreground">Sync from host</span>{" "}
-                to continue where you left off.
+                disk. Run{" "}
+                <span className="text-foreground">Sync from host</span> to
+                continue where you left off.
               </p>
             </div>
           </div>
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[0.65rem] text-foreground/60">
+            <div className="flex items-center justify-between text-[0.65rem] text-foreground/65">
               <span>Overall progress</span>
               <span className="font-mono tabular-nums">
                 {resumeStatus.percentComplete}%
@@ -90,7 +90,7 @@ export function SyncProgressPanel({
               value={resumeStatus.percentComplete}
               className="h-2.5 bg-background/50"
             />
-            <p className="text-[0.65rem] text-foreground/55">
+            <p className="text-[0.65rem] text-foreground/65">
               {formatByteSize(resumeStatus.bytesVerified)} /{" "}
               {formatByteSize(resumeStatus.bytesTotal)}
               {resumeStatus.filesTotal > 0
@@ -113,7 +113,7 @@ export function SyncProgressPanel({
                   {phaseLabel}
                 </span>
                 {syncing && overallPercent > 0 ? (
-                  <span className="font-mono text-[0.65rem] text-foreground/50 tabular-nums">
+                  <span className="font-mono text-[0.65rem] text-foreground/65 tabular-nums">
                     Overall {overallPercent}%
                   </span>
                 ) : null}
@@ -128,7 +128,7 @@ export function SyncProgressPanel({
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[0.65rem] text-foreground/60">
+            <div className="flex items-center justify-between text-[0.65rem] text-foreground/65">
               <span>Overall sync progress</span>
               <span className="font-mono tabular-nums">{overallPercent}%</span>
             </div>
@@ -140,7 +140,7 @@ export function SyncProgressPanel({
 
           {showDownloadSubBar ? (
             <div className="space-y-1.5 pl-1 border-l border-accent/20">
-              <div className="flex items-center justify-between text-[0.65rem] text-foreground/55">
+              <div className="flex items-center justify-between text-[0.65rem] text-foreground/65">
                 <span>Downloaded data</span>
                 <span className="font-mono tabular-nums">
                   {downloadPercent}%
@@ -157,20 +157,20 @@ export function SyncProgressPanel({
           ) : null}
 
           {showFileProgress ? (
-            <p className="font-mono text-[0.65rem] text-foreground/55">
+            <p className="font-mono text-[0.65rem] text-foreground/65">
               Files: {filesDone.toLocaleString()} /{" "}
               {filesTotal.toLocaleString()}
             </p>
           ) : null}
 
           {progress?.currentFile ? (
-            <p className="font-mono text-[0.65rem] text-foreground/45 truncate">
+            <p className="font-mono text-[0.65rem] text-foreground/65 truncate">
               {progress.currentFile}
             </p>
           ) : null}
 
           {bytesTotal > 0 ? (
-            <p className="text-[0.65rem] text-foreground/55">
+            <p className="text-[0.65rem] text-foreground/65">
               {formatByteSize(bytesDone)} / {formatByteSize(bytesTotal)}
             </p>
           ) : null}

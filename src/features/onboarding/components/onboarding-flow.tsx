@@ -208,7 +208,7 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
                 className="mb-5 flex size-16 items-center justify-center rounded-full border border-accent/40 bg-primary/15 text-destructive animate-pulse transition-all duration-1000 ease-in-out"
               >
                 <CheckCircleIcon
-                  className="size-8 text-emerald-500"
+                  className="size-8 text-success"
                   strokeWidth={2}
                 />
               </motion.div>

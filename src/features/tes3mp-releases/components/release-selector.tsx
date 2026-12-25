@@ -23,7 +23,7 @@ function RecommendedBadge({ className }: { className?: string }) {
     <Badge
       variant="outline"
       className={cn(
-        "ml-auto shrink-0 border-accent/40 bg-gradient-to-r from-accent/80 to-accent/40 px-2 font-bold tracking-[0.08em] text-gradient-gold glow-gold",
+        "ml-auto shrink-0 border-accent/60 bg-accent/10 px-2 font-bold tracking-[0.08em] text-accent",
         className,
       )}
     >
@@ -37,7 +37,7 @@ function UnsupportedBadge({ className }: { className?: string }) {
     <Badge
       variant="outline"
       className={cn(
-        "ml-auto shrink-0 border-border/60 bg-muted/40 px-2 font-bold tracking-[0.08em] text-foreground/60",
+        "ml-auto shrink-0 border-border px-2 font-bold tracking-[0.08em] text-muted-foreground",
         className,
       )}
     >
@@ -139,7 +139,7 @@ export function ReleaseSelector({
                     : "Loading..."
               }
               className={cn(
-                "text-foreground/50",
+                "text-foreground/65",
                 normalizedRepo !== null && error === null && "animate-pulse",
               )}
             />

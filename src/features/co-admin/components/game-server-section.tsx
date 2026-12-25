@@ -72,7 +72,7 @@ export function GameServerSection({
         {running === null ? (
           <Badge variant="outline">Not run by this host</Badge>
         ) : running ? (
-          <Badge className="border-emerald-500/40 bg-emerald-500/15 text-foreground">
+          <Badge className="border-success/40 bg-success/15 text-foreground">
             Running
           </Badge>
         ) : (

@@ -520,7 +520,7 @@ function PluginOrderRowShell({
       <button
         type="button"
         aria-label="Drag to reorder plugin"
-        className="inline-flex size-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-foreground/45 hover:bg-muted/40 hover:text-foreground/75 active:cursor-grabbing"
+        className="inline-flex size-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-foreground/65 hover:bg-muted/40 hover:text-foreground/75 active:cursor-grabbing"
         {...dragHandleProps}
       >
         <GripVertical className="size-4" />
@@ -647,7 +647,7 @@ function DirectoryRowLabels({
       />
       <TruncatedText
         text={subtitle}
-        className="font-mono text-sm text-foreground/55"
+        className="font-mono text-sm text-foreground/65"
       />
     </div>
   );
@@ -689,7 +689,7 @@ function DirectoryRowShell({
       data-directory-row
       className={cn(
         "flex items-center gap-2 rounded-lg border border-border/50 bg-card px-3 py-3 transition-colors",
-        !entry.enabled && "opacity-50",
+        !entry.enabled && "opacity-70",
         deleting && "opacity-60",
         isOverlay &&
           "cursor-grabbing shadow-[0_12px_40px_hsl(var(--background)/0.45)] ring-2 ring-accent/40",
@@ -698,7 +698,7 @@ function DirectoryRowShell({
       <button
         type="button"
         aria-label="Drag to reorder"
-        className="inline-flex size-9 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-foreground/45 hover:bg-muted/40 hover:text-foreground/75 active:cursor-grabbing"
+        className="inline-flex size-9 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-foreground/65 hover:bg-muted/40 hover:text-foreground/75 active:cursor-grabbing"
         {...dragHandleProps}
       >
         <GripVertical className="size-4" />
