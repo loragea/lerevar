@@ -1,6 +1,6 @@
 //! The settings of a server that co-admins change: what it is called, for how many
-//! players it is, and its password. They are written at once, and the game has them
-//! from its next start on.
+//! players it is, its password, and whether TES3MP's public list shows it. They are
+//! written at once, and the game has them from its next start on.
 
 use super::client::AdminClient;
 use super::host_text::{host_name, host_words};

@@ -650,7 +650,7 @@ change that a co-admin makes, and keeps what it does not know. A server that you
 listed as not started. It starts with the daemon, or when a co-admin
 [restores](#removing-a-server) it. A new `displayName` is what players are told from the next
 start of that server's game on, as when a [co-admin changes
-it](#changing-the-name-the-player-limit-and-the-password). The `hostname` in the server's cfg,
+it](#changing-the-settings-of-a-server). The `hostname` in the server's cfg,
 which TES3MP itself shows, is yours to change then. If the file cannot be read, the daemon
 changes nothing in it and refuses with that reason.
 
@@ -661,8 +661,8 @@ players of another server as long as it runs the same TES3MP build as the first.
 
 ## Co-admins
 
-A co-admin is somebody you let change the host's mod list and the [name, player limit and
-password](#changing-the-name-the-player-limit-and-the-password) of its servers, and
+A co-admin is somebody you let change the host's mod list and the
+[settings](#changing-the-settings-of-a-server) of its servers, as the name and the password, and
 [make](#making-a-server) and [remove](#removing-a-server) servers beside the first, without
 giving them a shell. On a host with [several servers](#more-than-one-server) they are co-admins of all
 of them. They do it [in the desktop app](#in-the-desktop-app), with
@@ -729,7 +729,8 @@ and has a button that copies the address for players.
 On a server's page a co-admin sees whether the game server runs and with which mod
 list, uploads archives, edits the load order, applies or throws away what is staged,
 restarts the game server, sets the TES3MP download page, and [changes the name, the
-player limit and the password](#changing-the-name-the-player-limit-and-the-password).
+player limit, the password and whether TES3MP's server browser shows the
+server](#changing-the-settings-of-a-server).
 The page says when a restart is due for a change to count.
 
 On the list, or at the bottom of the one server's page, **New server**
@@ -878,7 +879,7 @@ manifest rebuild takes. A restart is serialized with apply: a `409` means one
 of the two is already running. It is also a `409` on a `--sync-only` daemon,
 which has no game server to restart.
 
-### Changing the name, the player limit and the password
+### Changing the settings of a server
 
 At a server's own address, so `$H/admin/settings` for the first server and
 `$H/friday/admin/settings` for `friday`:
@@ -895,7 +896,8 @@ with one or more of these in `change.json`:
 {
   "displayName": "Friday evenings",
   "password": "...",
-  "maxPlayers": 8
+  "maxPlayers": 8,
+  "listedPublicly": false
 }
 ```
 
@@ -907,9 +909,14 @@ Both answer with the settings as they are now:
   "displayNameFixedBecause": null,
   "maxPlayers": 8,
   "hasPassword": true,
+  "listedPublicly": false,
   "waitForRestart": true
 }
 ```
+
+`listedPublicly` is `enabled` under `[MasterServer]` in the cfg: whether the server is in
+TES3MP's public server browser, where strangers see it. It cannot be set to `true` for a server
+without a password, unless the owner [allows open servers](#2-a-tes3mp-server-install).
 
 **A change is in force from the next start of the game,** all of it together. Until then the
 game and syncing both ask for the old password, players are told the old name, and whoever
@@ -933,12 +940,13 @@ the daemon is stopped between the two, it finishes that when it starts: `renamed
 list is its note for that.
 
 **What stays the owner's:** the name of the first server, which is in the config, and
-`displayNameFixedBecause` says so; the address, the game port and whether the server is listed
-publicly; and whether a server may be without a password (`allowServersWithoutPassword`).
+`displayNameFixedBecause` says so; the address and the game port; and whether a server may be
+without a password (`allowServersWithoutPassword`).
 `maxPlayers` is `null` when the cfg does not say how many can play.
 
 It answers `400` to a value that will not do and to a field that it does not know, and `409` to
-a new name for the first server and while another change is made. Then nothing is changed. On a
+a new name for the first server, to listing a server that has no password, and while another
+change is made. Then nothing is changed. On a
 server that the desktop app hosts it is `409` too. No answer has the password and nor does the
 log, which says who changed the one of which server. TES3MP's own log file in the server's
 `profile/` is another matter: TES3MP writes there what a refused player gave as the password,
@@ -985,8 +993,8 @@ with the name behind it, `https://mw.example.org/friday`.
   Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
   their path in the load order (`baseGameData`) and never copied.
 - The lowest of the `gamePorts` that no server has, and the password and the display name
-  from the request. Co-admins can [change these two](#changing-the-name-the-player-limit-and-the-password).
-  It is not listed publicly, and only the owner can change that, in its cfg.
+  from the request. Co-admins can [change these two](#changing-the-settings-of-a-server).
+  It is not listed publicly, whatever the other one is, until a co-admin changes that there too.
 - The page where players find the TES3MP, if there is one.
 
 Links are copied as what they lead to, so the new server shares no file with the other. One
@@ -1128,13 +1136,14 @@ given to the front, in that sequence, and leaves everything else in its
 existing relative order behind them. `load-order get [--pending]` and
 `load-order set <file.json>` are there for an edit none of those cover.
 
-`settings` shows the display name, the player limit and whether there is a password, and
-`settings set` [changes them](#changing-the-name-the-player-limit-and-the-password):
+`settings` shows the display name, the player limit, whether there is a password and whether the
+server is listed publicly, and `settings set` [changes them](#changing-the-settings-of-a-server):
 
 ```
 lerevar-cli admin --host $H settings
 lerevar-cli admin --host $H settings set --max-players 12 --password-file new.password
 lerevar-cli admin --host $H --server friday settings set --display-name "Friday evenings"
+lerevar-cli admin --host $H --server friday settings set --listed true
 ```
 
 `--password-from-env` takes the new password from `LEREVAR_SERVER_PASSWORD` instead of a file.
@@ -1534,7 +1543,7 @@ not hashed, not served, and not required of clients.
 **Change the game port, password, or player cap.** Edit
 `tes3mp-server-default.cfg` and restart. The new values propagate to clients
 through the manifest. Co-admins change the last two
-[without a shell](#changing-the-name-the-player-limit-and-the-password).
+[without a shell](#changing-the-settings-of-a-server).
 
 **Change the sync port.** Edit `syncPort` in the config and restart, or pass
 `--port` for a one-off (e.g. to test a second instance without touching the

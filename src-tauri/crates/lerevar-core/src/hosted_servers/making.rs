@@ -73,6 +73,7 @@ fn check(new: &AdminNewServer, open_servers_allowed: bool) -> Result<(), Refusal
         display_name: Some(&new.display_name),
         password: Some(&new.password),
         max_players: new.max_players,
+        listed: None,
     };
     values.check(open_servers_allowed)
 }

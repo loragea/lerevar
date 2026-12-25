@@ -13,6 +13,11 @@ import {
   type NewInstanceFormValues,
 } from "@/features/instances/schemas/new-instance-schema";
 import { RuntimeSourceField } from "@/features/instances/components/runtime-source-field";
+import {
+  SERVER_BROWSER_LABEL,
+  SERVER_BROWSER_NOTE,
+  SERVER_BROWSER_REPORTS,
+} from "@/features/instances/lib/server-browser-text";
 import { useBackgroundOperation } from "@/features/instances/context/background-operation-context";
 import { cn } from "@/lib/utils";
 import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
@@ -487,13 +492,9 @@ export function NewInstancePage() {
                     nested
                     description={
                       <>
-                        <p className={SECTION_DESC}>
-                          This will report your server to the TES3MP Master
-                          Server and allow it to show up in the TES3MP Server
-                          Browser.
-                        </p>
+                        <p className={SECTION_DESC}>{SERVER_BROWSER_REPORTS}</p>
                         <p className="text-sm font-bold text-accent tracking-[0.05em] font-sans text-left leading-tight">
-                          {`NOTE: If a user connects to your server not through Lerevar, you and them both lose the ability to sync data (mods) and use Lerevar's full feature set.`}
+                          {SERVER_BROWSER_NOTE}
                         </p>
                       </>
                     }
@@ -513,7 +514,7 @@ export function NewInstancePage() {
                         }
                       />
                       <Label className="text-xs font-light font-display tracking-[0.08em] text-foreground">
-                        Show Server in Server Browser
+                        {SERVER_BROWSER_LABEL}
                       </Label>
                     </div>
                   </InstanceFormField>
