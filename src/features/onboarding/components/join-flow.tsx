@@ -704,7 +704,7 @@ function JoinConnectStep({
             htmlFor="join-password"
             className="font-display text-[0.75rem] tracking-[0.3em] uppercase text-foreground/70"
           >
-            Password (only if they gave you one)
+            Server password
           </Label>
           <Input
             id="join-password"
@@ -714,6 +714,10 @@ function JoinConnectStep({
             disabled={busy}
             onChange={(event) => setPassword(event.target.value)}
           />
+          <p className="font-serif text-sm text-foreground/60">
+            Nearly every server has one, so ask your friend if they did not send
+            it. Lerevar tells you if it is missing or wrong.
+          </p>
         </div>
 
         {summary ? (

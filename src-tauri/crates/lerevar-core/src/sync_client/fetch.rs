@@ -49,6 +49,9 @@ fn apply_sync_password(
 
 const NOT_HOSTING_YET: &str = "No instance is hosting sync yet. On the host instance, use \"Activate Lerevar syncing\" or save & host from the data manager.";
 
+const PASSWORD_REFUSED: &str =
+    "The password is missing or wrong. Whoever runs the server can tell you the right one.";
+
 /// More than a host has to say.
 const MAX_SAID_BYTES: usize = 4 * 1024;
 
@@ -187,7 +190,7 @@ pub async fn fetch_manifest_summary(
     }
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err("Sync password required or incorrect".to_string());
+        return Err(PASSWORD_REFUSED.to_string());
     }
 
     if !response.status().is_success() {
@@ -226,7 +229,7 @@ pub async fn fetch_full_manifest(
     }
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err("Sync password required or incorrect".to_string());
+        return Err(PASSWORD_REFUSED.to_string());
     }
 
     if !response.status().is_success() {
