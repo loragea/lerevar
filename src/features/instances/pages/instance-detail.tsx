@@ -23,6 +23,7 @@ import { useBackgroundOperation } from "@/features/instances/context/background-
 import { useInstanceProcess } from "@/features/instances/hooks/use-instance-process";
 import { useInstanceSync } from "@/features/instances/hooks/use-instance-sync";
 import { formatSyncAddress } from "@/features/instances/schemas/host-address-schema";
+import { isWindowsPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { RuntimeMismatch } from "@/types";
 import { InstanceConfig } from "@/types";
@@ -332,6 +333,14 @@ function OwnedPlaySection({ instance }: { instance: InstanceConfig }) {
           <p className="font-serif text-sm text-foreground/60">
             Another server is already running. Stop it from the left side panel
             first.
+          </p>
+        ) : null}
+        {isWindowsPlatform() ? (
+          <p className="font-serif text-sm text-foreground/60">
+            Windows asks whether Lerevar and tes3mp-server may be reached from
+            the network. Choose Allow for both, or your friends cannot join. It
+            asks once for each: to change the answer, open Windows Security,
+            Firewall &amp; network protection, Allow an app through firewall.
           </p>
         ) : null}
       </DetailSection>
