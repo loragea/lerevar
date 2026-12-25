@@ -499,9 +499,9 @@ fn start(
     let required = &manifest.required_data_files;
     if required.is_empty() {
         // One from before manifests carried the list.
-        launch_tes3mp_server(sink, manager, id, root, data_dir)?;
+        launch_tes3mp_server(sink, manager, id, root, data_dir, None)?;
     } else {
-        launch_tes3mp_server_requiring(sink, manager, id, root, required)?;
+        launch_tes3mp_server_requiring(sink, manager, id, root, required, None)?;
     }
     server.note_launch();
     log::info!("{label}TES3MP dedicated server launched for instance \"{id}\" on port {port}");

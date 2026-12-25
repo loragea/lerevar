@@ -6,11 +6,12 @@ use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
-use super::FenceSettings;
+use super::{FenceSettings, TrialFolders};
 use crate::instance_setup::{
     find_server_defaults_cfg, instance_tes3mp_dir, is_listed_publicly, server_home,
 };
 use crate::process_manager::profile::PROFILE_DIR_NAME;
+use crate::server_scripts::sets::PLACE;
 
 /// Programs and their libraries. On most systems all but the first lead into it.
 const PROGRAMS: [&str; 7] = [
@@ -67,6 +68,7 @@ pub(super) struct View {
     /// What is seen in a place where something else is.
     instead: BTreeMap<PathBuf, PathBuf>,
     links: BTreeMap<PathBuf, PathBuf>,
+    without_network: bool,
 }
 
 impl View {
@@ -128,6 +130,47 @@ impl View {
             )),
             None => Ok(view),
         }
+    }
+
+    /// Shows the server scripts that co-admins chose. They lie where the tokens are, so they
+    /// are seen in a place of their own.
+    pub(super) fn show_scripts(&mut self, folder: &Path) -> Result<(), String> {
+        self.show_instead(PathBuf::from(PLACE), folder, false)
+    }
+
+    /// Has the server write to `own`, and to nothing of the real one or of its owner.
+    pub(super) fn is_for_a_trial(
+        &mut self,
+        instance_root: &Path,
+        exe: &Path,
+        own: &TrialFolders,
+    ) -> Result<(), String> {
+        self.without_network = true;
+        self.shown
+            .values_mut()
+            .for_each(|writable| *writable = false);
+        let tes3mp = instance_tes3mp_dir(instance_root);
+        let home = server_home(&tes3mp).ok_or("The server's cfg does not say where its home is")?;
+        let real = |path: &Path| {
+            let real = path.canonicalize();
+            real.map_err(|error| format!("Cannot use {}: {error}", path.display()))
+        };
+        self.show_instead(real(&home.join("data"))?, &own.data, true)?;
+        let profile = instance_root.join(PROFILE_DIR_NAME);
+        self.show_instead(real(&profile)?, &own.profile, true)?;
+        if let Some(of_the_build) = profile_of_the_build(exe).filter(|path| path.exists()) {
+            self.show_instead(real(&of_the_build)?, &own.profile, true)?;
+        }
+        self.show_instead(real(&find_server_defaults_cfg(&tes3mp)?)?, &own.cfg, false)
+    }
+
+    /// Shows `what` in the place `at`, whatever is there.
+    fn show_instead(&mut self, at: PathBuf, what: &Path, writable: bool) -> Result<(), String> {
+        let real = what.canonicalize();
+        let real = real.map_err(|error| format!("Cannot use {}: {error}", what.display()))?;
+        self.shown.insert(at.clone(), writable);
+        self.instead.insert(at, real);
+        Ok(())
     }
 
     /// What the server sees next time must not be up to its scripts. They could change it
@@ -219,6 +262,9 @@ impl View {
             arguments.push(option.into());
             arguments.extend(paths.iter().map(|path| path.as_os_str().to_owned()));
         };
+        if self.without_network {
+            add("--unshare-net", &[]);
+        }
         // First, since a server may lie in there.
         if with_scratch {
             for folder in ["/dev/shm", "/tmp"] {
