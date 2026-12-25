@@ -932,8 +932,10 @@ The page says when a restart is due for a change to count.
 Under **Scripts** on the same page they choose what else the server has: scripts for
 TES3MP from the places that you allow. As long as you allow none, the page shows them the
 line to send to you, `lerevar-host scripts approve --suggested`, and it writes one for the
-address of any other collection that they ask you for. They add scripts, take them out,
-choose another version after reading what its author wrote about it, and change settings.
+address of any other collection that they ask you for. They add scripts that Lerevar knows,
+or have the host look for others in the same places. Nobody at Lerevar has tried those. If
+the host cannot find out how one is loaded or what it needs, the page asks them. They take
+scripts out, choose another version after reading what its author wrote about it, and change settings.
 All of this is collected on their page, and other co-admins do not see it. **Try and use
 these scripts** sends it, the host tries the scripts apart from the server that people play
 on, and what works counts from the next restart. If somebody else has changed the scripts

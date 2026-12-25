@@ -11,7 +11,9 @@ import {
   isEmpty,
   NO_CHANGES,
   onTopOf,
+  withAdded,
   withRemoved,
+  type AddedScript,
   type ScriptDraft,
 } from "@/features/co-admin/lib/script-draft";
 import type {
@@ -165,6 +167,15 @@ export function useServerScripts(
   /** What others did needs no more telling. */
   const seen = useCallback(() => update(key, { meanwhile: null }), [key]);
 
+  /** Puts a script on top of the draft as it is by then. */
+  const add = useCallback(
+    (script: AddedScript) => {
+      const { scripts, draft } = knownOf(key);
+      if (scripts) setDraft(withAdded(scripts.scripts, draft, script));
+    },
+    [key, setDraft],
+  );
+
   /** Has the host try the draft and use it. Resolves to whether it does. */
   const send = useCallback(async () => {
     const { scripts, draft } = knownOf(key);
@@ -240,6 +251,7 @@ export function useServerScripts(
     ...state,
     read,
     setDraft,
+    add,
     forget,
     seen,
     send,

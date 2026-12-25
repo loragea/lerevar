@@ -1,7 +1,8 @@
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CO_ADMIN_TEXT_CLASS } from "@/features/co-admin/components/co-admin-ui";
+import { FoundScriptsDialog } from "@/features/co-admin/components/found-scripts-dialog";
+import { ScriptOffer } from "@/features/co-admin/components/script-offer";
 import {
   Fold,
   LineForTheOwner,
@@ -12,11 +13,10 @@ import {
   WebAddress,
 } from "@/features/co-admin/components/script-ui";
 import type { ScriptSources } from "@/features/co-admin/hooks/use-script-sources";
+import type { ServerPlace } from "@/features/co-admin/lib/co-admin-api";
 import {
-  leaving,
   withAdded,
-  withKept,
-  withoutAdded,
+  type AddedScript,
   type ScriptDraft,
 } from "@/features/co-admin/lib/script-draft";
 import {
@@ -31,24 +31,31 @@ import type {
   AdminScriptSource,
   AdminServerScript,
 } from "@/types";
-import { Plus, RefreshCw, Search } from "lucide-react";
+import { RefreshCw, Search } from "lucide-react";
 import { useState } from "react";
 
 /** The scripts that the owner of the host allows, to pick from. */
 export function AddScriptDialog({
+  place,
   scripts,
   draft,
   sources,
   onDraft,
+  onAdd,
   onClose,
 }: {
+  place: ServerPlace;
   scripts: AdminServerScript[];
   draft: ScriptDraft;
   sources: ScriptSources;
   onDraft: (draft: ScriptDraft) => void;
+  /** Adds one to the draft as it is by then. */
+  onAdd: (script: AddedScript) => void;
   onClose: () => void;
 }) {
   const [sought, setSought] = useState("");
+  /** The address of the source whose other scripts are shown. */
+  const [looking, setLooking] = useState<string | null>(null);
   const all = (sources.sources ?? []).flatMap((source) =>
     source.scripts.map((offer) => ({ source, offer })),
   );
@@ -64,6 +71,24 @@ export function AddScriptDialog({
       .filter((name, place, names) => names.indexOf(name) !== place),
   );
   const chosen = draft.added.size;
+  const lookedAt = sources.sources?.find(({ address }) => address === looking);
+
+  if (lookedAt) {
+    return (
+      <FoundScriptsDialog
+        key={lookedAt.address}
+        place={place}
+        source={lookedAt}
+        known={all.map(({ offer }) => offer)}
+        scripts={scripts}
+        draft={draft}
+        onDraft={onDraft}
+        onAdd={onAdd}
+        onBack={() => setLooking(null)}
+        onClose={onClose}
+      />
+    );
+  }
 
   return (
     <ScriptDialog
@@ -123,6 +148,7 @@ export function AddScriptDialog({
                 : "None of them has these words."}
             </p>
           )}
+          <OtherScripts sources={sources.sources} onLook={setLooking} />
           <SourceList sources={sources.sources} look={sources} />
           <AskTheOwner />
         </>
@@ -151,74 +177,42 @@ function Offer({
 }) {
   const { recipe, version, brings, lacks } = offer;
   const { name, path, about } = recipe;
-  const has = scripts.find((script) => script.name === name);
-  const added = draft.added.get(name);
-  const isThis = (other: { source: string; path: string }) =>
-    other.source === source.address && other.path === path;
-
-  // Why it cannot be chosen, or what can be done with it.
-  let state: { why: string } | { label: string; next: () => ScriptDraft };
-  if (added && isThis(added)) {
-    state = { label: "Take it off", next: () => withoutAdded(draft, name) };
-  } else if (has && isThis(has)) {
-    state = leaving(scripts, draft).has(name)
-      ? { label: "Keep it", next: () => withKept(scripts, draft, name) }
-      : { why: "The server has it" };
-  } else if (added || has) {
-    state = { why: "Another script of this name is there" };
-  } else if (lacks.length > 0) {
-    state = { why: "Not allowed yet" };
-  } else if (!version) {
-    state = {
-      why: source.state === "fetching" ? "Being fetched" : "Not fetched yet",
-    };
-  } else {
-    state = {
-      label: "Add",
-      next: () =>
-        withAdded(scripts, draft, {
-          name,
-          source: source.address,
-          path,
-          about,
-          version,
-          brings,
-        }),
-    };
-  }
-  const isNew = added !== undefined && isThis(added);
+  const script = { name, source: source.address, path };
+  const fetching = source.state === "fetching";
   // What is on the server already does not come along.
   const comes = brings.filter(
     (other) => !scripts.some((script) => script.name === other),
   );
 
   return (
-    <li
-      className={`flex flex-col gap-1 rounded-lg border px-3 py-3 ${
-        isNew
-          ? "border-accent/60 bg-accent/5"
-          : "border-border/50 bg-background/30"
-      }`}
+    <ScriptOffer
+      script={script}
+      scripts={scripts}
+      draft={draft}
+      whyNot={
+        lacks.length > 0
+          ? "Not allowed yet"
+          : version
+            ? null
+            : fetching
+              ? "Being fetched"
+              : "Not fetched yet"
+      }
+      onAdd={() => {
+        if (!version) return;
+        onDraft(
+          withAdded(scripts, draft, {
+            ...script,
+            about,
+            version,
+            recipe: null,
+            brings,
+            along: [],
+          }),
+        );
+      }}
+      onDraft={onDraft}
     >
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-        <h3 className="min-w-0 flex-1 basis-40 font-serif text-lg leading-tight break-words">
-          {name}
-          {isNew ? <Badge className="ml-2 align-middle">Chosen</Badge> : null}
-        </h3>
-        {"why" in state ? (
-          <span className={`py-1 ${QUIET_TEXT_CLASS}`}>{state.why}</span>
-        ) : (
-          <Button
-            size="sm"
-            variant={state.label === "Add" ? "default" : "outline"}
-            aria-label={`${state.label}: ${name}`}
-            onClick={() => onDraft(state.next())}
-          >
-            {state.label === "Add" ? <Plus data-icon="inline-start" /> : null}
-            {state.label}
-          </Button>
-        )}
-      </div>
       {about ? (
         <p className={`break-words ${CO_ADMIN_TEXT_CLASS}`}>{about}</p>
       ) : null}
@@ -248,7 +242,58 @@ function Offer({
       <p>
         <WebAddress address={source.address} />
       </p>
-    </li>
+    </ScriptOffer>
+  );
+}
+
+/** The way to what else is in the places that the owner allows. */
+function OtherScripts({
+  sources,
+  onLook,
+}: {
+  sources: AdminScriptSource[];
+  onLook: (address: string) => void;
+}) {
+  if (sources.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-3">
+      <div>
+        <h3 className="font-display text-sm tracking-[0.15em] text-accent uppercase">
+          Other scripts from the same places
+        </h3>
+        <p className={CO_ADMIN_TEXT_CLASS}>
+          The list above has those that Lerevar knows. The host can look for
+          more of them in each place.
+        </p>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {sources.map(({ address, state, fetchedAt }) => (
+          <li
+            key={address}
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border/50 bg-background/30 px-3 py-2"
+          >
+            <span className="min-w-0 flex-1 basis-52">
+              <WebAddress address={address} />
+            </span>
+            {fetchedAt ? (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`Look for others in ${address}`}
+                onClick={() => onLook(address)}
+              >
+                <Search data-icon="inline-start" />
+                Look for others
+              </Button>
+            ) : (
+              <span className={`py-1 ${QUIET_TEXT_CLASS}`}>
+                {state === "fetching" ? "Being fetched" : "Not fetched yet"}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

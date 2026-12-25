@@ -1,4 +1,5 @@
 import type {
+  AdminFoundScripts,
   AdminNewServer,
   AdminProblem,
   AdminScriptChanges,
@@ -34,6 +35,14 @@ export type Made = { Ok: ManagedServer } | { Err: AdminProblem };
  * address or is refused, also if the host is saved with another one by now.
  */
 export type ServerPlace = { hostId: string; address: string };
+
+/** What a co-admin said about a script that the host could not work out. */
+export type ScriptAnswers = {
+  /** The line with `require` from its description. */
+  line?: string;
+  /** The names of the scripts that it needs. */
+  needs?: string[];
+};
 
 /** For what is kept for each server. */
 export const keyOf = ({ hostId, address }: ServerPlace) =>
@@ -128,6 +137,15 @@ export const coAdminApi = {
       ...place,
       ...script,
     }),
+  /**
+   * What the host finds in a source at a version of all of it. With a `file` it is the
+   * script that this file is by the co-admin's answers, and what it needs from there.
+   */
+  findScripts: (
+    place: ServerPlace,
+    asked: { source: string; commit: string; file?: string } & ScriptAnswers,
+  ) =>
+    invoke<AdminFoundScripts>("find_co_admin_scripts", { ...place, ...asked }),
   fetchScriptSources: (place: ServerPlace) =>
     invoke<AdminScriptSources>("fetch_co_admin_script_sources", place),
   pickArchives: () => invoke<ChosenArchive[]>("pick_co_admin_archives"),

@@ -250,10 +250,12 @@ function Scripts({
 
       {open?.kind === "add" ? (
         <AddScriptDialog
+          place={place}
           scripts={now.scripts}
           draft={draft}
           sources={sources}
           onDraft={setDraft}
+          onAdd={scripts.add}
           onClose={close}
         />
       ) : null}

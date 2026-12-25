@@ -2,9 +2,18 @@ import type {
   AdminScriptChoice,
   AdminScriptVersion,
   AdminServerScript,
+  Recipe,
 } from "@/types";
 
 export type ChosenVersion = Pick<AdminScriptVersion, "commit" | "date" | "tag">;
+
+/** A script that is on no list, with the recipe that the host has worked out for it. */
+export type WorkedOutScript = {
+  name: string;
+  source: string;
+  version: ChosenVersion;
+  recipe: Recipe;
+};
 
 /** A script that the server is to get. */
 export type AddedScript = {
@@ -13,8 +22,12 @@ export type AddedScript = {
   path: string;
   about: string;
   version: ChosenVersion;
-  /** What the host adds with it. */
+  /** `null` for one that Lerevar knows. The host has its recipe then. */
+  recipe: Recipe | null;
+  /** The names of all that it needs. */
   brings: string[];
+  /** Those of them that Lerevar does not know. The host adds the others by itself. */
+  along: WorkedOutScript[];
 };
 
 /**
@@ -93,6 +106,28 @@ export const addedThatNeed = (draft: ScriptDraft, name: string) =>
   [...draft.added.values()]
     .filter(({ brings }) => brings.includes(name))
     .map((added) => added.name);
+
+/**
+ * What there is of a script that could be added: nothing, this very one, or another one of
+ * its name. `path` may be a file in the folder that a recipe names.
+ */
+export function presenceOf(
+  scripts: AdminServerScript[],
+  draft: ScriptDraft,
+  { name, source, path }: { name: string; source: string; path: string },
+): "none" | "chosen" | "there" | "leaving" | "another" {
+  const isThis = (other: { source: string; path: string }) =>
+    other.source === source &&
+    (other.path === path ||
+      other.path === "" ||
+      path.startsWith(`${other.path}/`));
+  const added = draft.added.get(name);
+  const has = scripts.find((script) => script.name === name);
+  if (added) return isThis(added) ? "chosen" : "another";
+  if (!has) return "none";
+  if (!isThis(has)) return "another";
+  return leaving(scripts, draft).has(name) ? "leaving" : "there";
+}
 
 /** Adds a script. What it needs is not taken out any more. */
 export function withAdded(
@@ -188,13 +223,25 @@ export function choicesOf(
       commit: draft.versions.get(name)?.commit ?? commit,
       settings: Object.fromEntries(draft.settings.get(name) ?? []),
     }));
-  const added = [...draft.added.values()].map(({ name, source, version }) => ({
-    name,
-    source,
-    commit: version.commit,
-    settings: {},
-  }));
-  return [...stays, ...added];
+  const added = [...draft.added.values()];
+  // Two may need the same one, and it may be there or be asked for by now.
+  const names = new Set([
+    ...stays.map(({ name }) => name),
+    ...draft.added.keys(),
+  ]);
+  const along = added
+    .flatMap((script) => script.along)
+    .filter(({ name }) => !names.has(name) && names.add(name));
+  const chosen = [...added, ...along].map(
+    ({ name, source, version, recipe }) => ({
+      name,
+      source,
+      commit: version.commit,
+      ...(recipe ? { recipe } : {}),
+      settings: {},
+    }),
+  );
+  return [...stays, ...chosen];
 }
 
 /**

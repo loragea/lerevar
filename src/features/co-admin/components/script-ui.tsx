@@ -163,7 +163,11 @@ export function ScriptDialog({
             {description}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+        {/* What takes the place of something else in the dialog begins at its top. */}
+        <div
+          key={title}
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
+        >
           {children}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/50 p-3">
