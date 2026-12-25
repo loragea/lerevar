@@ -94,6 +94,8 @@ repo root (see below) — not `src-tauri/bindings/`, which no longer exists.
 - `pnpm tauri build` — release build.
 - `pnpm dev` / `pnpm build` — frontend only.
 - `pnpm typecheck` — TypeScript check; `pnpm format` — Prettier.
+- `node scripts/draw-icons.mjs` — draws every file in `src-tauri/icons/` from the
+  SVGs in `src/assets/icon/`, after a change to them.
 - `cargo check --workspace` / `cargo test --workspace` inside `src-tauri/` for
   backend-only work. **Pass `--workspace`**: `src-tauri/` is both the workspace
   root and the `lerevar` package, so a bare `cargo test` runs only that
