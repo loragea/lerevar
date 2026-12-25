@@ -33,7 +33,7 @@ use repository::Repository;
 
 /// How many modules and names of one file are looked up.
 const MOST_NAMES: usize = 200;
-/// How often a script that turned up because another needs it may bring more of them.
+/// How often scripts that turned up because others need them may change what those are.
 const MOST_ROUNDS: usize = 8;
 const MOST_NOTES: usize = 6;
 
@@ -865,15 +865,28 @@ impl Work<'_> {
 
     /// What each script shows. Those that turn up on the way are looked at as well.
     fn show_all(&mut self) -> BTreeMap<usize, Shown> {
+        let mut seen = BTreeSet::new();
+        let mut shown = BTreeMap::new();
         for _ in 0..MOST_ROUNDS {
+            loop {
+                let files = self.scripts.keys().copied();
+                let new: Vec<usize> = files.filter(|file| !seen.contains(file)).collect();
+                if new.is_empty() {
+                    break;
+                }
+                for file in new {
+                    self.show(file);
+                    seen.insert(file);
+                }
+            }
+            // One that turned up may lie in the folder of another, which then is not its alone.
             let files: Vec<usize> = self.scripts.keys().copied().collect();
-            let shown: BTreeMap<_, _> =
-                files.iter().map(|file| (*file, self.show(*file))).collect();
+            shown = files.iter().map(|file| (*file, self.show(*file))).collect();
             if files.len() == self.scripts.len() {
-                return without_circles(shown);
+                break;
             }
         }
-        BTreeMap::new()
+        without_circles(shown)
     }
 }
 

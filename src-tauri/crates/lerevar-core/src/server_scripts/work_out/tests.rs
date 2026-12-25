@@ -273,6 +273,26 @@ fn a_script_that_is_called_like_a_part_of_tes3mp_gets_no_global_name() {
 }
 
 #[test]
+fn a_long_row_of_scripts_that_need_each_other_is_found_whole() {
+    let name = |at: usize| {
+        (
+            format!("m{at}.lua"),
+            format!("require(\"custom.m{}\")", at + 1),
+        )
+    };
+    let mut files: Vec<_> = (0..20).map(name).collect();
+    files[0].1 += &format!("\n{HOOKS}");
+    files.push(("m20.lua".to_string(), "x = 1".to_string()));
+    let files: Vec<_> = files
+        .iter()
+        .map(|(path, text)| (&**path, &**text))
+        .collect();
+    let found = found(&files);
+    assert_eq!(found.scripts.len(), 21, "{found:#?}");
+    assert_eq!(recipe(&found, "m9").needs, ["m10"]);
+}
+
+#[test]
 fn what_nobody_knows_is_asked() {
     let tents =
         format!("local c = tentSettings.load()\nlocal s = require(\"custom.struct\")\n{HOOKS}");
