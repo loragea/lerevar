@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use super::fence::{Fence, TrialFolders};
 use super::profile::direct_server;
 use super::spawn::{find_tes3mp_server_exe, let_end_in_order, pipe_output};
+#[cfg(unix)]
 use super::state::kill_process_group;
 use crate::instance_setup::instance_tes3mp_dir;
 
