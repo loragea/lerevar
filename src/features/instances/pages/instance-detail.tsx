@@ -518,6 +518,11 @@ function SyncedInstanceDetail({ instance }: { instance: InstanceConfig }) {
           instanceName={instance.name}
           mismatch={sync.runtimeMismatch}
           disabled={syncBusy || client.running}
+          beforeFirstSync={
+            !instance.lastSyncedAt &&
+            !sync.syncing &&
+            !sync.resumeStatus?.canResume
+          }
           onUpdated={sync.setRuntimeMismatch}
         />
       ) : null}

@@ -30,6 +30,7 @@ pub use resolve::{
 };
 pub use shared_files::other_joined_servers;
 pub use sync::{
-    check_instance_runtime, record_sync, run_instance_sync, sync_if_needed, touch_last_synced,
+    check_instance_runtime, mismatch_before_first_sync, record_sync, run_instance_sync,
+    sync_if_needed, touch_last_synced,
 };
 pub use types::*;

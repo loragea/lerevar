@@ -24,12 +24,15 @@ export function RuntimeMismatchNotice({
   instanceName,
   mismatch,
   disabled,
+  beforeFirstSync,
   onUpdated,
 }: {
   instanceId: string;
   instanceName: string;
   mismatch: RuntimeMismatch;
   disabled?: boolean;
+  /** Nothing of the server's mods is here yet, and it need not wait for this. */
+  beforeFirstSync?: boolean;
   /** Called with what still stands between this instance and the host. */
   onUpdated: (remaining: RuntimeMismatch | null) => void;
 }) {
@@ -87,6 +90,12 @@ export function RuntimeMismatchNotice({
       ) : null}
       {mismatch.downloadPage ? (
         <OpenDownloadPageButton page={mismatch.downloadPage} />
+      ) : null}
+      {beforeFirstSync ? (
+        <p className="font-serif text-sm leading-relaxed text-foreground/75">
+          The server&apos;s mods are not downloaded yet. You can get the right
+          TES3MP first, or download them now with “Sync from host” below.
+        </p>
       ) : null}
     </div>
   );

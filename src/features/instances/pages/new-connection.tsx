@@ -28,6 +28,7 @@ import type {
   NewConnectionConfig,
   RemoteManifestSummary,
   ResolvedAddress,
+  RuntimeMismatch,
 } from "@/types";
 import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
 import { invoke } from "@tauri-apps/api/core";
@@ -200,6 +201,18 @@ export function NewConnectionPage() {
             operationId,
           }),
       });
+      const mismatch = await invoke<RuntimeMismatch | null>(
+        "runtime_mismatch_before_first_sync",
+        { instanceId },
+      ).catch(() => null);
+      if (mismatch) {
+        // The server's page says how, and what to do about it.
+        toast.warning(
+          "Connection created. Your TES3MP is not the one this server runs, so its mods are not downloaded yet.",
+        );
+        navigate(`/instances/${encodeURIComponent(instanceId)}`);
+        return;
+      }
       setSyncInstanceId(instanceId);
       toast.success("Connection created — starting initial sync");
       await sync.startSync(instanceId);
@@ -369,8 +382,8 @@ export function NewConnectionPage() {
                 {...form.register("syncPassword")}
               />
               <p className="font-serif text-sm text-foreground/60">
-                Required when the host TES3MP server has a password. Also written
-                to tes3mp-client-default.cfg for game connection.
+                Required when the host TES3MP server has a password. Also
+                written to tes3mp-client-default.cfg for game connection.
               </p>
             </Field>
 
@@ -418,9 +431,7 @@ export function NewConnectionPage() {
             ) : null}
 
             {syncInstanceId &&
-            (sync.syncing ||
-              sync.progress ||
-              sync.resumeStatus?.canResume) ? (
+            (sync.syncing || sync.progress || sync.resumeStatus?.canResume) ? (
               <SyncProgressPanel
                 progress={sync.progress}
                 syncing={sync.syncing}
