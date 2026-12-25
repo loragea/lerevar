@@ -1624,7 +1624,8 @@ fails the unit before any port is bound, `Restart=on-failure` covers a crash of
 the daemon itself ([the game server's](#when-the-game-server-goes-down) it handles
 on its own), and the filesystem-hardening block assumes the instances live under
 `/srv/lerevar`. If you harden the unit further, leave user, mount, process, IPC and host name
-namespaces allowed: [the fence](#the-fence-round-the-game-server) is made of them.
+namespaces allowed: [the fence](#the-fence-round-the-game-server) is made of them. Leave
+`RestrictSUIDSGID=` out too: `bubblewrap` 0.12, which Debian 12 and 13 have, does not work with it.
 
 ```sh
 sudo install -m 0644 packaging/systemd/lerevar-host.service /etc/systemd/system/

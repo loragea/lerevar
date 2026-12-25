@@ -106,7 +106,8 @@ fn why_it_fails(said: &str, kernel: impl Fn(&str) -> Option<String>) -> String {
          file in /etc/sysctl.d/, run `sysctl --system`"
     } else {
         "Something keeps the daemon from making namespaces: the settings of the container it runs \
-         in, a RestrictNamespaces= or SystemCallFilter= in its unit, or the kernel. Allow it"
+         in, the kernel, or its unit with a RestrictNamespaces=, RestrictSUIDSGID= or \
+         SystemCallFilter=. Allow it"
     };
     format!(
         "bubblewrap cannot make a fence on this host ({last}). {what_to_do}, and start lerevar-host \
@@ -348,6 +349,7 @@ mod tests {
                 "user.max_user_namespaces=",
             ),
             (no_more, "none", "", "container"),
+            (no_more, "none", "", "RestrictSUIDSGID="),
         ] {
             let why = why_it_fails(said, |asked| (asked == setting).then(|| value.to_string()));
             assert!(why.contains(remedy) && why.contains(said.trim()), "{why}");
