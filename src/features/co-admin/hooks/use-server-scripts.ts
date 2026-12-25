@@ -30,6 +30,9 @@ export type ScriptAction = "try" | "back" | "turnOff" | "dismiss";
 
 /** What somebody else has done to the scripts while this co-admin was choosing. */
 export type Meanwhile = ReturnType<typeof differences> & {
+  /** Who was the last to do so. `null` from a host that does not say. */
+  by: string | null;
+  at: string | null;
   /** What of the own changes means nothing any more, in sentences. */
   lost: string[];
 };
@@ -89,6 +92,8 @@ function learn(key: string, next: AdminServerScripts | null, own: boolean) {
     if (!own) {
       change.meanwhile = {
         ...differences(before.scripts, next.scripts),
+        by: next.by ?? null,
+        at: next.at ?? null,
         lost: [...(meanwhile?.lost ?? []), ...rebased.lost],
       };
     }

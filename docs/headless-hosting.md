@@ -939,7 +939,7 @@ scripts out, choose another version after reading what its author wrote about it
 All of this is collected on their page, and other co-admins do not see it. **Try and use
 these scripts** sends it, the host tries the scripts apart from the server that people play
 on, and what works counts from the next restart. If somebody else has changed the scripts
-meanwhile, the page shows what they did, and keeps the co-admin's own changes to send again.
+meanwhile, the page shows who it was and what they did, and keeps the co-admin's own changes to send again.
 When a script stops the game, the page says so on top, with the error and two ways out: to
 turn that script off, or to go back to the scripts from before.
 

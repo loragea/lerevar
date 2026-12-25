@@ -628,7 +628,7 @@ function DraftBox({
 
 /** Somebody else was faster. The draft is on top of what they chose. */
 function WhatOthersDid({
-  meanwhile: { added, removed, otherVersion, lost },
+  meanwhile: { by, at, added, removed, otherVersion, lost },
   draft,
   onSeen,
 }: {
@@ -638,9 +638,10 @@ function WhatOthersDid({
 }) {
   return (
     <Notice>
-      <p>
-        Somebody else has changed the scripts of this server while you were
-        choosing yours. The list shows what the server has now
+      <p className="break-words">
+        {by ?? "Somebody else"} changed the scripts of this server
+        {at ? ` on ${timeOf(at)}` : ""}, while you were choosing yours. The list
+        shows what the server has now
         {isEmpty(draft)
           ? "."
           : ", with your changes on top. They are not sent yet. Look at them again, and send them if they are still what you want."}
