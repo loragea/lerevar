@@ -3,7 +3,7 @@ import type { AdminScriptSet } from "@/types";
 /** An earlier choice of scripts, with what newer hosts say of it. */
 export type EarlierScripts = AdminScriptSet & {
   /** A sentence. The owner no longer allows where one of its scripts is from, for one. */
-  cannotChooseBecause?: string | null;
+  cannotGoBackBecause?: string | null;
 };
 
 /**
@@ -14,6 +14,6 @@ export const toGoBackTo = (
   earlier: EarlierScripts[],
 ): EarlierScripts | undefined =>
   earlier.find(
-    ({ stoppedTheGame, cannotChooseBecause }) =>
-      !stoppedTheGame && !cannotChooseBecause,
+    ({ stoppedTheGame, cannotGoBackBecause }) =>
+      !stoppedTheGame && !cannotGoBackBecause,
   );

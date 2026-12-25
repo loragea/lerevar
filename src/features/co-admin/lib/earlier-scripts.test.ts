@@ -16,8 +16,8 @@ const earlier = (
 
 test("going back passes over what stopped the game or cannot be chosen", () => {
   const stopped = earlier(5, { stoppedTheGame: true });
-  const withdrawn = earlier(4, { cannotChooseBecause: "Not allowed." });
-  const good = earlier(3, { cannotChooseBecause: null });
+  const withdrawn = earlier(4, { cannotGoBackBecause: "Not allowed." });
+  const good = earlier(3, { cannotGoBackBecause: null });
   const all = [stopped, withdrawn, good, earlier(2)];
   assert.equal(toGoBackTo(all), good);
   assert.equal(toGoBackTo([stopped, withdrawn]), undefined);

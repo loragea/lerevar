@@ -696,7 +696,7 @@ function EarlierScripts({
     by,
     scripts: names,
     stoppedTheGame,
-    cannotChooseBecause,
+    cannotGoBackBecause,
   }: EarlierSet) => (
     <li
       key={set}
@@ -714,13 +714,13 @@ function EarlierScripts({
             A script stopped the game with these.
           </p>
         ) : null}
-        {cannotChooseBecause ? (
+        {cannotGoBackBecause ? (
           <p className={`break-words ${QUIET_TEXT_CLASS}`}>
-            {cannotChooseBecause}
+            {cannotGoBackBecause}
           </p>
         ) : null}
       </div>
-      {cannotChooseBecause ? null : (
+      {cannotGoBackBecause ? null : (
         <ConfirmButton
           title="Use these scripts again?"
           description={`From the next restart on, the server has ${
