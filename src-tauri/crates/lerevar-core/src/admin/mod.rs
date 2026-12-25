@@ -33,6 +33,10 @@ pub const ADMIN_APPLY_EVENT: &str = "admin-apply";
 /// where players are pointed from now on.
 pub const ADMIN_DOWNLOAD_PAGE_EVENT: &str = "admin-download-page";
 
+/// Event name for the line a change of a server's scripts emits: who, and which scripts at
+/// which commits it has from the next start of its game on.
+pub const ADMIN_SCRIPTS_EVENT: &str = "admin-scripts";
+
 pub mod apply;
 pub mod capability;
 pub mod scripts;

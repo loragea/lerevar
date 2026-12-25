@@ -8,9 +8,10 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::view::{profile_of_the_build, View};
-use super::{FenceSettings, Tool};
+use super::{FenceSettings, Running, Tool};
 use crate::instance_setup::{instance_tes3mp_dir, server_home};
 use crate::process_manager::profile::PROFILE_DIR_NAME;
+use crate::server_scripts::sets::LUA_PATH;
 
 /// Processes and threads of one server and all that it starts. A limit from outside would
 /// count everything that the user of the daemon runs, so the program sets it for itself,
@@ -126,9 +127,14 @@ pub(super) fn around(
     bwrap: &Path,
     limits: bool,
     settings: &FenceSettings,
-    instance_root: &Path,
-    exe: &Path,
+    running: &Running,
 ) -> Result<Command, String> {
+    let Running {
+        instance_root,
+        exe,
+        scripts,
+        trial,
+    } = *running;
     // TES3MP's own folders in it are made in the fence.
     let profile = instance_root.join(PROFILE_DIR_NAME);
     std::fs::create_dir_all(&profile)
@@ -146,11 +152,21 @@ pub(super) fn around(
             );
         }
     }
-    let view = View::of_server(instance_root, exe, settings)?;
+    let mut view = View::of_server(instance_root, exe, settings)?;
+    if let Some(scripts) = scripts {
+        view.show_scripts(scripts)?;
+    }
+    if let Some(own) = trial {
+        view.is_for_a_trial(instance_root, exe, own)?;
+    }
     let folder = exe.parent().unwrap_or(Path::new("/"));
     let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
     let exe = std::path::absolute(exe).map_err(|error| error.to_string())?;
-    command(bwrap, &view, limits, settings, &folder, &exe)
+    let mut command = command(bwrap, &view, limits, settings, &folder, &exe)?;
+    if scripts.is_some() {
+        command.env("LUA_PATH", LUA_PATH);
+    }
+    Ok(command)
 }
 
 /// `program` in the fence, in `folder`. The caller says where its input and output go, and

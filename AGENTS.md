@@ -37,7 +37,10 @@ Tauri 2 application, three parts:
     that starts a headless host's dead game server again (`game_server.rs`), the approved
     sources of server scripts (`server_scripts/sources/`: `list.rs` is what the owner has
     approved, `copy.rs` fetches a repository and takes it in, `read.rs` is all that comes out
-    of one, and `git.rs` the only code that runs `git`, in a fence of its own), config (`config/`), the client-pulled
+    of one, and `git.rs` the only code that runs `git`, in a fence of its own), the scripts
+    that co-admins choose from them (`server_scripts/sets/`: a set is written once, tried by
+    `trial.rs` in `process_manager/trial.rs`, and counts from the next start of the game;
+    `loader.lua` is what TES3MP loads, and `choice.rs` what makes a set of a choice), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
     build comes from — a release of any GitHub repository over the releases
     API (`github_getters.rs`; official `tes3mp/tes3mp` by default), a
@@ -133,6 +136,7 @@ repo root (see below) — not `src-tauri/bindings/`, which no longer exists.
   status` — the co-admin surface for a headless host: `status`, `upload`,
   `remove`, `load-order get|set`, `enable`, `disable`, `order`, `apply`,
   `discard`, `restart`, `download-page set|remove`, `settings [set]`,
+  `scripts [available|add|remove|back|settings|dismiss]`,
   `server list|add|remove|restore|purge`.
   `docs/headless-hosting.md` is the operator guide.
 - `cargo run -p lerevar-cli -- runtime-check <install-dir>` — runs the Linux

@@ -119,7 +119,14 @@ impl Host {
 
     fn launch(&self) -> Result<(), String> {
         let (events, manager) = (self.events.clone(), self.manager.clone());
-        launch_tes3mp_server_requiring(events, manager, "friday", &self.root.join("friday"), &[])
+        launch_tes3mp_server_requiring(
+            events,
+            manager,
+            "friday",
+            &self.root.join("friday"),
+            &[],
+            None,
+        )
     }
 
     fn lines(&self) -> Vec<String> {

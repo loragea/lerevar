@@ -235,16 +235,16 @@ fn admins_file(ctx: &ServerContext) -> Result<PathBuf, (StatusCode, &'static str
 
 /// The hosted instance, cloned out from under the sync-host mutex in one
 /// take. The lock is never held across an await.
-struct Hosted {
+pub(super) struct Hosted {
     instance_id: String,
-    instance_root: PathBuf,
-    data_dir: PathBuf,
+    pub(super) instance_root: PathBuf,
+    pub(super) data_dir: PathBuf,
     sync_password: String,
     /// What players are told that it is called, where the manifest does not say it.
     name: Option<String>,
 }
 
-fn hosted_instance(ctx: &ServerContext) -> Result<Hosted, (StatusCode, &'static str)> {
+pub(super) fn hosted_instance(ctx: &ServerContext) -> Result<Hosted, (StatusCode, &'static str)> {
     let host = ctx
         .sync_host
         .lock()
@@ -348,11 +348,11 @@ async fn to_the_end(work: impl Future<Output = Response> + Send + 'static) -> Re
     })
 }
 
-type WriteLock<'a> = tokio::sync::MutexGuard<'a, ()>;
+pub(super) type WriteLock<'a> = tokio::sync::MutexGuard<'a, ()>;
 
 /// Waits for its turn to change the server's files. The server may have been
 /// removed meanwhile, and another may have its folder by then.
-async fn write_lock(ctx: &ServerContext) -> Result<WriteLock<'_>, (StatusCode, String)> {
+pub(super) async fn write_lock(ctx: &ServerContext) -> Result<WriteLock<'_>, (StatusCode, String)> {
     unless_gone(ctx, ctx.admin_write_lock.lock().await)
 }
 

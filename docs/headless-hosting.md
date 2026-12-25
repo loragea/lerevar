@@ -1164,6 +1164,84 @@ log, which says who changed the one of which server. TES3MP's own log file in th
 `profile/` is another matter: TES3MP writes there what a refused player gave as the password,
 which after a change is often the old one. The new one travels in the request, so use [HTTPS](#https).
 
+### Changing the server scripts
+
+At a server's own address, as for the settings. Co-admins choose from the repositories that
+the owner of the host has approved:
+
+```
+curl -H "$A" "$H/friday/admin/scripts"                           # shows them
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data @scripts.json "$H/friday/admin/scripts"              # changes them
+```
+
+`scripts.json` names all the scripts that the server is to have, each with its version, and in
+`set` the number that the first answer gave:
+
+```json
+{
+  "set": 4,
+  "scripts": [
+    {
+      "name": "welcome",
+      "source": "https://github.com/…",
+      "commit": "0123456789abcdef0123456789abcdef01234567"
+    }
+  ]
+}
+```
+
+A script that Lerevar has no recipe for needs a `recipe` as well. What a script needs is added,
+and goes again with the last that needs it.
+
+**A choice is tried before it counts.** The host starts the server once more beside the real
+one, with the new scripts: in the [fence](#the-fence-round-the-game-server) and without any
+network, with an empty world, another password and copies of the files in `server/data/custom`.
+It has 20 seconds to start and then has to stay up for three. So the answer takes some seconds, and
+the game goes on meanwhile. If the server does not come up, the answer is `409` with the script
+and its error, and nothing is changed. What a script does later, as when a player joins, no
+trial can tell. Folders that you have opened with `write` can only be read in a trial.
+
+**The scripts count from the next start of the game,** as `waitForRestart` says. A change
+restarts nothing.
+
+**Going back.** The last ten choices are kept, and `earlier` lists them. This makes the one
+with the number `to` count again, as a new choice and without a trial:
+
+```
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data '{"set": 5, "to": 4}' "$H/friday/admin/scripts/back"
+```
+
+A choice with a script that stopped the game has `stoppedTheGame` in that list.
+
+The world does not go back with them. Neither do the files that scripts keep in
+`server/data/custom`.
+
+**If a script stops the game later,** `problem` names it with its error, until another choice
+counts or somebody has seen it:
+
+```
+curl -X POST -H "$A" "$H/friday/admin/scripts/dismiss"
+```
+
+**A copy of the world** is made at the first start with other scripts, and `worldCopies` says
+from when there is one. With a large world that start takes longer. Only you can
+[put a copy back](#day-2-operations).
+
+**Where they are:** in `data/.lerevar/scripts/` of the server, each choice in a folder of
+`sets/`. Do not change anything there. The game sees the scripts as `/lerevar/scripts`, which
+it cannot write. `server/scripts/customScripts.lua` and `server/scripts/custom` stay yours and
+are loaded first. A co-admin's script is refused if you have one of its name there. Data files
+that come with a script are put into `server/data/custom` once, and stay when the script goes.
+
+**A server with such scripts starts only in the fence.** Where there is none, co-admins can only
+take scripts out, and a server that has some stays down until they are out or the fence works.
+
+It answers `412` when somebody else has changed the scripts since, `404` for a version, a
+source or a choice that is not there, `400` for a choice that it cannot read, and `507` when
+the disk has no room. The log says who chose which scripts.
+
 ### Making a server
 
 A co-admin can make a server on a host whose owner has [opened ports for
@@ -1201,6 +1279,8 @@ with the name behind it, `https://mw.example.org/friday`.
   one puts there could lead to any file of the host. A script that needs a file of its own in
   there does not find it in the new server, and the owner has to put it there. A script that
   writes to a full path writes there for both.
+- The [server scripts](#changing-the-server-scripts) that co-admins have chosen for the other
+  server.
 - With `withMods`, a copy of the other server's mods, its load order and its settings.
   Without, an empty mod list, and co-admins upload the mods. The game's own files are named by
   their path in the load order (`baseGameData`) and never copied.
@@ -1380,12 +1460,56 @@ is read from the file, or from `LEREVAR_SERVER_PASSWORD`, and is never an argume
 of a machine can read those. `remove` and `purge` say what will happen and ask first; `--yes`
 skips that.
 
-Nothing is live until `apply`, and a running TES3MP server keeps the old
+`scripts` is about the server scripts, small programs that change how the game plays: looted
+places fill up again, players own houses. The owner of the host decides where they may come
+from, and co-admins choose from that:
+
+```
+lerevar-cli admin --host $H scripts available          # what there is, and what it does
+lerevar-cli admin --host $H scripts add kanaHousing    # with all that it needs
+lerevar-cli admin --host $H restart                    # from here on it counts
+lerevar-cli admin --host $H scripts                    # what the server has
+```
+
+`add` first has the host start a server of its own with the scripts, which takes some seconds
+and which players do not notice. If that fails, the command says which script it was, and the
+server keeps what it had. Otherwise the game has the scripts from its next start on. `add` takes
+the version that `scripts available` shows; `--version <tag or commit>` takes another one, also
+of a script that is there already. `remove <name>` takes a script out, with all that does not
+work without it, and `remove --all` takes out all of them. A server that has scripts does not
+start on a host that has lost its fence. `remove --all` still works there, and lets it start.
+
+A script can still fail later, with players in the game, and then the game stops and is started
+again. `scripts` then begins with the name of the script, its error and what to do:
+
+```
+lerevar-cli admin --host $H scripts remove kanaHousing # take it out,
+lerevar-cli admin --host $H scripts back               # or go back to the choice from before
+lerevar-cli admin --host $H restart
+lerevar-cli admin --host $H scripts dismiss            # or keep it, and put the message away
+```
+
+`scripts back` goes to the last choice with which no script stopped the game, and `scripts back 6`
+to the one with that number in the list that `scripts` prints, with the settings from then. What a script has done to the world stays in each case. The owner can
+[put back the world](#day-2-operations) from before the change.
+
+`scripts settings <name>` lists what can be set in a script, and `set` changes it, which is tried
+and counts from the next start as well:
+
+```
+lerevar-cli admin --host $H scripts settings kanaBank
+lerevar-cli admin --host $H scripts settings kanaBank set 'denyBankerDelete=false'
+```
+
+A value keeps its kind: true or false, a number, a text. A list or a table is written as JSON.
+
+No change to the mods is live until `apply`, and a running TES3MP server keeps the old
 plugin list until `restart` — which prompts first, because it kicks everyone
 connected; `--yes` skips the prompt for a script.
 
 Every command takes `--json`, which prints the host's response body verbatim
-instead of a summary, for scripting. A non-2xx prints the host's own `error`
+instead of a summary, for scripting. `scripts` prints as JSON what it read of the
+host's answer. A non-2xx prints the host's own `error`
 string and exits 1; a request that never reached a server names the address it
 tried.
 
@@ -1898,6 +2022,28 @@ not hashed, not served, and not required of clients.
 `tes3mp-server-default.cfg` and restart. The new values propagate to clients
 through the manifest. Co-admins change the last two
 [without a shell](#changing-the-settings-of-a-server).
+
+**Put back the world from before a change of scripts.** A script can spoil a world, and the
+scripts from before do not bring it back. So the first start after co-admins changed a server's
+scripts copies `server/data` to `data/.lerevar/scripts/worlds/<number>/data`. There is one copy
+for a day, from before that day's first change, and the last seven stay. A day begins at six in
+the morning by the host's clock, so an evening that goes on past midnight is one day. `copy.json`
+beside `data` says when the copy was made. Only somebody with a shell can put one back:
+
+```sh
+cd /srv/lerevar/mundus
+sudo systemctl stop lerevar-host
+sudo -u lerevar mv tes3mp/server/data tes3mp/server/data.spoilt
+sudo -u lerevar cp -a data/.lerevar/scripts/worlds/3/data tes3mp/server/data
+sudo systemctl start lerevar-host
+```
+
+Everything that players did since is only in `data.spoilt` then. Go back to the earlier scripts
+too, or the same happens again.
+
+Links in `server/data` are not copied. There is no copy of a world larger than 4 GB, or if less
+than 2 GB of the disk would stay free. The server starts all the same, and the log and the
+co-admins' page say why there is none.
 
 **Change the sync port.** Edit `syncPort` in the config and restart, or pass
 `--port` for a one-off (e.g. to test a second instance without touching the

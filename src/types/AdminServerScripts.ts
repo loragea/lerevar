@@ -17,6 +17,15 @@ cannotChangeBecause: string | null,
  */
 set: number, 
 /**
+ * Who made that set. `null` for a server that never had one, and from a host that does
+ * not say.
+ */
+by?: string | null, 
+/**
+ * When. RFC 3339.
+ */
+at?: string | null, 
+/**
  * Whether the game that runs now was started with another set.
  */
 waitForRestart: boolean, 

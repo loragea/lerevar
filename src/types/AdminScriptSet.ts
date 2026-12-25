@@ -4,4 +4,8 @@ export type AdminScriptSet = { set: number,
 /**
  * RFC 3339.
  */
-at: string, by: string, scripts: Array<string>, };
+at: string, by: string, scripts: Array<string>, 
+/**
+ * Whether one of its scripts has stopped the game.
+ */
+stoppedTheGame: boolean, };

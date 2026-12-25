@@ -26,3 +26,6 @@ log = "0.4"
 # the same zip writer core's own tests use.
 zip = "8.6.0"
 uuid = { version = "1.23.1", features = ["v4"] }
+# A stand-in for a host, for what a real one does only with a TES3MP and a fence. Core links
+# it anyway.
+axum = "0.8.9"

@@ -155,7 +155,7 @@ fn last_written_of(files: &[PathBuf], most: usize) -> Option<DateTime<Utc>> {
 /// deleted. Whatever is there when the daemon starts was left by one that was
 /// stopped, and is deleted.
 #[derive(Clone)]
-pub(super) struct MakingFolder(PathBuf);
+pub(crate) struct MakingFolder(PathBuf);
 
 impl MakingFolder {
     pub fn in_folder(root_path: &Path) -> Self {
@@ -198,7 +198,7 @@ impl MakingFolder {
 }
 
 /// Deletes `path`, which must be in `.making/`. Of a link the link goes.
-pub(super) fn delete(making: &MakingFolder, path: &Path) -> Result<(), String> {
+pub(crate) fn delete(making: &MakingFolder, path: &Path) -> Result<(), String> {
     let failed = |error: String| format!("Cannot delete {}: {error}", path.display());
     let in_there = path.parent() == Some(&making.0) && path.file_name().is_some();
     if !in_there || !making.exists()? {
