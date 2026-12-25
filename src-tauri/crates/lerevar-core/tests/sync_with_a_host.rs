@@ -132,3 +132,31 @@ async fn a_new_version_that_spells_its_files_otherwise_arrives_whole() {
     assert!(!trial.players("Armor/textures/old.dds").exists());
     assert!(!trial.players("Armor/Textures/Old.dds").exists());
 }
+
+/// A host on Linux can have both, a player on Windows only one of them.
+#[tokio::test]
+async fn of_two_files_that_differ_in_case_a_player_gets_one() {
+    let trial = Trial::new();
+    write(&trial.hosts("Armor/Meshes/helm.nif"), b"one");
+    write(&trial.hosts("Armor/meshes/HELM.nif"), b"another");
+    write(&trial.hosts("Armor/meshes/boots.nif"), b"boots");
+    trial.publish();
+    let player = trial.player(trial.host().await);
+    assert!(sync(&player).await.unwrap().validation.valid);
+
+    let both = ["Armor/Meshes/helm.nif", "Armor/meshes/HELM.nif"];
+    let found: Vec<_> = both
+        .iter()
+        .filter_map(|file| std::fs::canonicalize(trial.players(file)).ok())
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
+    let first = std::fs::read(trial.hosts(both[0])).unwrap();
+    assert!(
+        !found.is_empty() && found.iter().all(|file| *file == first),
+        "{found:?}"
+    );
+    assert_eq!(
+        std::fs::read(trial.players("Armor/meshes/boots.nif")).unwrap(),
+        b"boots"
+    );
+}

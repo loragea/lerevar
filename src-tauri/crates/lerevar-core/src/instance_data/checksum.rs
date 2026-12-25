@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use super::official_files::is_official_game_file;
+use super::one_spelling::first_spellings;
 use super::progress::{BackgroundOperationPhase, ProgressEmitter};
 use super::types::ManifestFileEntry;
 
@@ -18,6 +19,8 @@ pub struct PackageHashResult {
     /// Official game files found in the package (relative paths), which are
     /// left out of everything above: never hashed, listed, served or counted.
     pub excluded_official: Vec<String>,
+    /// Files that only spell another one's path otherwise, left out too.
+    pub excluded_spellings: Vec<String>,
 }
 
 struct HashedFile {
@@ -46,6 +49,8 @@ pub fn hash_package_directory(
         excluded.into_iter().map(|(relative, _)| relative).collect();
     excluded_official.sort();
     paths.sort_by(|a, b| a.0.cmp(&b.0));
+    let (paths, other_spellings) = first_spellings(paths, |(relative, _)| relative);
+    let excluded_spellings = other_spellings.into_iter().map(|(relative, _)| relative);
 
     let total = paths.len() as u64;
     let hashed: Result<Vec<HashedFile>, String> = paths
@@ -90,6 +95,7 @@ pub fn hash_package_directory(
         files,
         total_size_bytes,
         excluded_official,
+        excluded_spellings: excluded_spellings.collect(),
     })
 }
 

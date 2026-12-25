@@ -29,6 +29,7 @@ pub use official_files::{
     find_official_game_files, is_official_game_file, official_game_file_message,
     strip_official_game_files, OFFICIAL_GAME_FILES,
 };
+pub use one_spelling::strip_other_spellings;
 pub use openmw_cfg::{
     resolve_instance_openmw_config, write_ephemeral_openmw_cfg, write_instance_launch_cfg,
 };

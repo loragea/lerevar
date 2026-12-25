@@ -1,7 +1,7 @@
 use reqwest::Client;
 
 use crate::admin_client::host_words;
-use crate::instance_data::{strip_official_game_files, LerevarManifest};
+use crate::instance_data::{strip_official_game_files, strip_other_spellings, LerevarManifest};
 use crate::sync_auth::SYNC_PASSWORD_HEADER;
 use crate::sync_host::NOT_HOSTING;
 use crate::sync_paths::refuse_escaping_paths;
@@ -249,6 +249,7 @@ pub async fn fetch_full_manifest(
     // against this manifest, so dropping the files here means they are never
     // fetched, while the rest of the sync goes ahead.
     strip_official_game_files(&mut manifest);
+    strip_other_spellings(&mut manifest);
     Ok(manifest)
 }
 
