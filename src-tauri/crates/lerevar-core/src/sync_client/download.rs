@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -158,6 +159,10 @@ fn collect_download_jobs(
     let mut jobs = Vec::new();
     // The parts to go on with, and what the host may list under such a name.
     let mut keep = HashSet::new();
+    // Each part has one worker, or one would write into what the other has checked. A host
+    // can list a file twice, and Windows finds one folder under several names.
+    let mut parts = HashSet::new();
+    let mut real_folders: HashMap<PathBuf, PathBuf> = HashMap::new();
 
     for package in &manifest.packages {
         let package_dir = package_abs_path(data_dir, &package.relative_dir);
@@ -173,11 +178,20 @@ fn collect_download_jobs(
             }
 
             let dest = package_dir.join(&file_entry.path);
-            if let Some(parent) = dest.parent() {
+            let parent = dest.parent().unwrap_or(&package_dir);
+            if !real_folders.contains_key(parent) {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                let real = parent.canonicalize().map_err(|e| e.to_string())?;
+                real_folders.insert(parent.to_path_buf(), real);
             }
 
             let part = part_path(&dest, &file_entry.checksum);
+            if !parts.insert((
+                real_folders[parent].clone(),
+                part.file_name().map(OsString::from),
+            )) {
+                continue;
+            }
             if force {
                 let _ = std::fs::remove_file(&part);
             }

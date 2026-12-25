@@ -481,3 +481,32 @@ async fn nothing_is_asked_for_that_does_not_fit_on_the_disk() {
     assert_eq!(transferred(run(manifest).await), 0);
     assert!(host.asked().is_empty());
 }
+
+/// Two workers would write into one part, and each check only what it received itself. So
+/// a file would count as checked that has something else in it.
+#[tokio::test]
+async fn a_file_that_is_listed_twice_is_downloaded_once() {
+    let (file, other) = (mod_file(1, 5000), mod_file(2, 5000));
+    let sent = file.clone();
+    let host = Host::new(move |number, _| whole([&sent, &other][number.min(1)], ALL));
+    let player = Player::new();
+    let mut manifest = lists(&file);
+    let entry = manifest.packages[0].files[0].clone();
+    manifest.packages[0].files.push(entry);
+    let outcome = download_with_pauses(
+        player.sink.clone(),
+        "test",
+        "127.0.0.1",
+        host.port,
+        None,
+        &player.folder,
+        &manifest,
+        false,
+        Arc::new(AtomicBool::new(false)),
+        &[],
+    )
+    .await;
+    assert_eq!(transferred(outcome), 5000);
+    assert_eq!(host.asked().len(), 1);
+    assert!(player.has_only(&file));
+}
