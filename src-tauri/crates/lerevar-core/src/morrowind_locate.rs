@@ -14,6 +14,7 @@
 //! which is what makes the search testable — [`find_morrowind_data_files`] is
 //! the thin wrapper that feeds it this machine's real candidates.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -32,7 +33,7 @@ pub const MORROWIND_ESM: &str = "Morrowind.esm";
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum MorrowindCandidateSource {
-    /// A Steam library at its default location.
+    /// One of the libraries that Steam keeps games in.
     SteamLibrary,
     /// A GOG install at its default location.
     GogInstall,
@@ -158,19 +159,14 @@ fn global_openmw_data_paths() -> Vec<PathBuf> {
     data_paths_in_openmw_cfg(&contents)
 }
 
-/// Default install locations of the two ways the game is sold.
+/// Where the two ways the game is sold put it: Steam in any of its libraries,
+/// GOG at its default location.
 #[cfg(windows)]
 fn packaged_install_paths() -> Vec<(PathBuf, MorrowindCandidateSource)> {
-    vec![
-        (
-            PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\common\Morrowind\Data Files"),
-            MorrowindCandidateSource::SteamLibrary,
-        ),
-        (
-            PathBuf::from(r"C:\GOG Games\Morrowind\Data Files"),
-            MorrowindCandidateSource::GogInstall,
-        ),
-    ]
+    installs_of(
+        &[PathBuf::from(r"C:\Program Files (x86)\Steam")],
+        PathBuf::from(r"C:\GOG Games\Morrowind\Data Files"),
+    )
 }
 
 #[cfg(not(windows))]
@@ -178,21 +174,135 @@ fn packaged_install_paths() -> Vec<(PathBuf, MorrowindCandidateSource)> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
+    installs_of(
+        &steam_folders(&home),
+        home.join("GOG Games/Morrowind/Data Files"),
+    )
+}
 
-    vec![
-        (
-            home.join(".steam/steam/steamapps/common/Morrowind/Data Files"),
-            MorrowindCandidateSource::SteamLibrary,
-        ),
-        (
-            home.join(".local/share/Steam/steamapps/common/Morrowind/Data Files"),
-            MorrowindCandidateSource::SteamLibrary,
-        ),
-        (
-            home.join("GOG Games/Morrowind/Data Files"),
-            MorrowindCandidateSource::GogInstall,
-        ),
+fn installs_of(steam: &[PathBuf], gog: PathBuf) -> Vec<(PathBuf, MorrowindCandidateSource)> {
+    steam
+        .iter()
+        .flat_map(|folder| steam_data_files(folder))
+        .map(|path| (path, MorrowindCandidateSource::SteamLibrary))
+        .chain([(gog, MorrowindCandidateSource::GogInstall)])
+        .collect()
+}
+
+/// Where Steam itself lies on Linux: as a package of the distribution, and as a
+/// Flatpak.
+#[cfg(not(windows))]
+fn steam_folders(home: &Path) -> Vec<PathBuf> {
+    [
+        ".steam/steam",
+        ".local/share/Steam",
+        ".var/app/com.valvesoftware.Steam/.local/share/Steam",
     ]
+    .iter()
+    .map(|folder| home.join(folder))
+    .collect()
+}
+
+/// Where Morrowind would be in each library of the Steam at `steam`: first the
+/// one inside `steam`, then those on other drives, which Steam lists in
+/// `libraryfolders.vdf`.
+fn steam_data_files(steam: &Path) -> Vec<PathBuf> {
+    let list = steam.join("steamapps").join("libraryfolders.vdf");
+    let listed = read_library_list(&list)
+        .map(|contents| libraries_in_vdf(&contents))
+        .unwrap_or_default();
+
+    let mut found = Vec::new();
+    for library in std::iter::once(steam.to_path_buf()).chain(listed) {
+        let data_files = library
+            .join("steamapps")
+            .join("common")
+            .join("Morrowind")
+            .join("Data Files");
+        // A path that is not absolute would be looked up wherever Lerevar was
+        // started.
+        if library.is_absolute() && !found.contains(&data_files) {
+            found.push(data_files);
+        }
+    }
+    found
+}
+
+/// Steam's list also names every installed game, which is some tens of
+/// kilobytes for a large collection.
+const LONGEST_LIBRARY_LIST: u64 = 1024 * 1024;
+
+/// More libraries than anybody has drives.
+const MOST_LIBRARIES: usize = 64;
+
+/// The start of the list, or `None` when there is no such file.
+fn read_library_list(path: &Path) -> Option<String> {
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut contents = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(LONGEST_LIBRARY_LIST)
+        .read_to_end(&mut contents)
+        .ok()?;
+    Some(String::from_utf8_lossy(&contents).into_owned())
+}
+
+/// The folders that a `libraryfolders.vdf` names, in file order.
+///
+/// Each library is a block with its folder behind `"path"`. Steam before 2021
+/// wrote the folder behind the library's number instead, directly in the
+/// outermost block; further in, a number is that of a game.
+fn libraries_in_vdf(contents: &str) -> Vec<PathBuf> {
+    let mut libraries = Vec::new();
+    let mut depth = 0usize;
+    let mut key: Option<String> = None;
+    let mut rest = contents.chars();
+
+    while let Some(c) = rest.next() {
+        match c {
+            '{' => {
+                depth += 1;
+                key = None;
+            }
+            '}' => {
+                depth = depth.saturating_sub(1);
+                key = None;
+            }
+            '"' => {
+                let Some(text) = quoted_text(&mut rest) else {
+                    break;
+                };
+                let Some(name) = key.take() else {
+                    key = Some(text);
+                    continue;
+                };
+                let numbered = depth == 1 && name.parse::<u32>().is_ok();
+                if numbered || name.eq_ignore_ascii_case("path") {
+                    libraries.push(PathBuf::from(text));
+                    if libraries.len() == MOST_LIBRARIES {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    libraries
+}
+
+/// What stands before the closing quote, with `\\` and `\"` read as one
+/// character. `None` when the text ends before that.
+fn quoted_text(rest: &mut std::str::Chars) -> Option<String> {
+    let mut text = String::new();
+    loop {
+        match rest.next()? {
+            '"' => return Some(text),
+            '\\' => text.push(rest.next()?),
+            c => text.push(c),
+        }
+    }
 }
 
 /// The install path Morrowind's installer records, plus `Data Files`.
@@ -368,6 +478,128 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn steams_list_names_the_libraries_and_not_the_games() {
+        let vdf = r#"
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+		"label"		""
+		"apps"
+		{
+			"22320"		"1100000000"
+		}
+	}
+	"1"
+	{
+		"path"		"D:\\Steam \"Games\""
+	}
+}
+"#;
+
+        assert_eq!(
+            libraries_in_vdf(vdf),
+            vec![
+                PathBuf::from(r"C:\Program Files (x86)\Steam"),
+                PathBuf::from(r#"D:\Steam "Games""#),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_list_of_an_old_steam_is_read_too() {
+        let vdf = "\"LibraryFolders\"\n{\n\t\"TimeNextStatsReport\"\t\"1\"\n\
+                   \t\"ContentStatsID\"\t\"-2\"\n\t\"1\"\t\"/mnt/games\"\n}\n";
+
+        assert_eq!(libraries_in_vdf(vdf), vec![PathBuf::from("/mnt/games")]);
+    }
+
+    #[test]
+    fn a_list_that_is_cut_off_or_endless_does_no_harm() {
+        assert!(libraries_in_vdf("\"libraryfolders\" { \"0\" { \"path\" \"/mnt").is_empty());
+        assert!(libraries_in_vdf("}}}} \"path").is_empty());
+
+        let endless = "\"path\" \"/mnt/games\"\n".repeat(MOST_LIBRARIES * 2);
+        assert_eq!(libraries_in_vdf(&endless).len(), MOST_LIBRARIES);
+    }
+
+    #[test]
+    fn only_the_start_of_an_oversized_list_is_read() {
+        let scratch = scratch("oversized");
+        let list = scratch.0.join("libraryfolders.vdf");
+        std::fs::write(&list, vec![b' '; LONGEST_LIBRARY_LIST as usize + 10]).unwrap();
+
+        assert_eq!(
+            read_library_list(&list).unwrap().len() as u64,
+            LONGEST_LIBRARY_LIST
+        );
+        assert_eq!(read_library_list(&scratch.0), None);
+    }
+
+    /// The game is found on the second drive, and a library without the game's
+    /// files, one that is gone and one with no full path do not count.
+    #[test]
+    fn a_game_in_another_steam_library_is_found() {
+        let scratch = scratch("steam-libraries");
+        let steam = scratch.0.join("steam");
+        std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+        let drive = scratch.0.join("drive");
+        let game = install(&drive, "steamapps/common/Morrowind/Data Files");
+        let left_behind = scratch.0.join("left-behind");
+        std::fs::create_dir_all(left_behind.join("steamapps/common/Morrowind/Data Files")).unwrap();
+
+        let list: String = [
+            &steam,
+            &left_behind,
+            &scratch.0.join("gone"),
+            Path::new("drive"),
+            &drive,
+        ]
+        .iter()
+        .enumerate()
+        .map(|(number, library)| {
+            let path = library.to_string_lossy().replace('\\', r"\\");
+            format!("\"{number}\" {{ \"path\" \"{path}\" }}\n")
+        })
+        .collect();
+        std::fs::write(
+            steam.join("steamapps/libraryfolders.vdf"),
+            format!("\"libraryfolders\" {{ {list} }}"),
+        )
+        .unwrap();
+
+        let candidates = steam_data_files(&steam);
+        assert_eq!(candidates.len(), 4, "{candidates:?}");
+        let found = confirmed_candidates(installs_of(&[steam], scratch.0.join("gog")));
+
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            Path::new(&found[0].path).canonicalize().unwrap(),
+            game.canonicalize().unwrap()
+        );
+        assert_eq!(found[0].source, MorrowindCandidateSource::SteamLibrary);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_steam_from_flatpak_is_looked_at() {
+        let scratch = scratch("flatpak");
+        let game = install(
+            &scratch.0,
+            ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Morrowind/Data Files",
+        );
+
+        let found = confirmed_candidates(installs_of(
+            &steam_folders(&scratch.0),
+            scratch.0.join("gog"),
+        ));
+
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].path, game.to_string_lossy());
     }
 
     #[test]
