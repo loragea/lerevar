@@ -28,6 +28,8 @@ BuildRequires:  systemd-rpm-macros
 Requires(pre):  shadow-utils
 # Keeps server scripts away from the rest of the host.
 Recommends:     bubblewrap
+# Official TES3MP servers need it and do not bring it along.
+Recommends:     luajit
 %{?systemd_requires}
 
 %description

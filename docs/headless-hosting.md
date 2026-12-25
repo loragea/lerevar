@@ -176,9 +176,12 @@ instance up first ([below](#set-up-an-instance-without-the-gui)) and then
 
 `lerevar-host --version` should answer straight away.
 
-The package recommends `bubblewrap`, and `apt` installs it along. The daemon runs without
-it, but then a game server can reach whatever the daemon can:
-[The fence round the game server](#the-fence-round-the-game-server).
+`apt` installs two packages along that this one recommends. The daemon runs without them, but
+
+- without `bubblewrap` a game server can reach whatever the daemon can:
+  [The fence round the game server](#the-fence-round-the-game-server);
+- without `libluajit-5.1-2` official TES3MP does not start. `apt` finds it only after an
+  `apt update`, and says nothing when it does not. `--check` names every library that is missing.
 
 **To upgrade,** install the newer package the same way. A daemon that runs is then restarted,
 which ends the game for everyone who is playing, so choose the hour. One that you have stopped
@@ -219,7 +222,8 @@ user, `/etc/lerevar/`, and the systemd unit are yours to create — see
 [Run it under systemd](#run-it-under-systemd). The example unit's `ExecStart`
 points at `/usr/local/bin`, which is where the commands above put the binary;
 the packages rewrite it to `/usr/bin`. Install `bubblewrap` too, for
-[the fence](#the-fence-round-the-game-server).
+[the fence](#the-fence-round-the-game-server), and LuaJIT, which official TES3MP needs:
+`libluajit-5.1-2` on Debian and Ubuntu, `luajit` on Fedora and Arch.
 
 ## Set up an instance without the GUI
 
