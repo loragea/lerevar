@@ -369,8 +369,8 @@ export function NewConnectionPage() {
                 {...form.register("syncPassword")}
               />
               <p className="font-serif text-sm text-foreground/60">
-                Required when the host TES3MP server has a password. Also written
-                to tes3mp-client-default.cfg for game connection.
+                Required when the host TES3MP server has a password. Also
+                written to tes3mp-client-default.cfg for game connection.
               </p>
             </Field>
 
@@ -418,9 +418,7 @@ export function NewConnectionPage() {
             ) : null}
 
             {syncInstanceId &&
-            (sync.syncing ||
-              sync.progress ||
-              sync.resumeStatus?.canResume) ? (
+            (sync.syncing || sync.progress || sync.resumeStatus?.canResume) ? (
               <SyncProgressPanel
                 progress={sync.progress}
                 syncing={sync.syncing}
