@@ -80,6 +80,8 @@ fn cleaned_found(mut found: AdminFoundScripts) -> AdminFoundScripts {
         script.notes.iter_mut().for_each(words);
         if let Some(recipe) = &mut script.recipe {
             words(&mut recipe.about);
+            name(&mut recipe.name);
+            names(&mut recipe.needs);
         }
         match &mut script.question {
             Some(AdminScriptQuestion::WhatItNeeds { maybe, lacks }) => {
@@ -224,4 +226,30 @@ pub async fn fetch_sources(
     let route = format!("{SOURCES_ROUTE}/fetch");
     let reply = host.post_json(&route, &fetch, None).await?;
     Ok(cleaned_sources(reply.into_success()?.parse()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The names in a recipe are shown as those of what comes along.
+    #[test]
+    fn what_a_host_found_cannot_rearrange_the_screen() {
+        let recipe = json!({
+            "name": "a\u{202e}b", "source": "", "path": "", "place": "", "module": "",
+            "needs": ["c\u{202e}d"], "data": [], "config": {}, "about": "e\u{202e}f",
+        });
+        let question =
+            json!({"kind": "whatItNeeds", "maybe": ["\u{202e}g"], "lacks": ["\u{202e}h"]});
+        let script = json!({
+            "name": "a\u{202e}b", "file": "a.lua", "forVersion": "\u{202e}0.8", "recipe": recipe,
+            "question": question, "onlyForOthers": false, "notes": ["\u{202e}i"],
+        });
+        let left_out = json!([{"file": "j.lua", "why": "\u{202e}k"}]);
+        let found = json!({"scripts": [script], "leftOut": left_out, "cut": false});
+        let found = cleaned_found(serde_json::from_value(found).unwrap());
+        let shown = serde_json::to_string(&found).unwrap();
+        assert!(!shown.contains('\u{202e}'), "{shown}");
+    }
 }
