@@ -180,6 +180,13 @@ The package recommends `bubblewrap`, and `apt` installs it along. The daemon run
 it, but then a game server can reach whatever the daemon can:
 [The fence round the game server](#the-fence-round-the-game-server).
 
+**To upgrade,** install the newer package the same way. A daemon that runs is then restarted,
+which ends the game for everyone who is playing, so choose the hour. One that you have stopped
+stays stopped.
+
+The prerelease `v0.2.0-rc` was called `nerevar-host`. That is another package, and this one does
+not take its place or its servers. Remove it first, since both want the same ports.
+
 **Not on a Debian derivative?** Three other routes, same contents:
 
 - **Arch** — `packaging/arch/lerevar-host/PKGBUILD`; `makepkg -si` from that
