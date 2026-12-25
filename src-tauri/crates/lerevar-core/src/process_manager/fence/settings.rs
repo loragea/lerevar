@@ -201,10 +201,11 @@ mod tests {
         ] {
             assert!(open(folder.clone()).is_err(), "{}", folder.display());
         }
-        let why = parsed(json!({"write": ["/"]})).unwrap_err();
-        assert!(why.contains("whole host"), "{why}");
+        // On Windows, where there is no fence, that is no full path.
         #[cfg(unix)]
         {
+            let why = parsed(json!({"write": ["/"]})).unwrap_err();
+            assert!(why.contains("whole host"), "{why}");
             std::os::unix::fs::symlink(at("servers"), at("link")).unwrap();
             assert!(open(at("link")).is_err());
         }
