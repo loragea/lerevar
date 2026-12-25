@@ -71,7 +71,11 @@ impl Response {
         serde_json::from_str(&self.body).map_err(|error| {
             AdminProblem::new(
                 AdminProblemKind::Unsupported,
-                format!("The host's reply was not understood ({error})."),
+                // A piece of the reply can be in there.
+                format!(
+                    "The host's reply was not understood ({}).",
+                    host_words(&error.to_string())
+                ),
             )
         })
     }
@@ -402,6 +406,23 @@ mod tests {
             response.into_success().unwrap_err().message,
             "Another admin change is in progress"
         );
+    }
+
+    /// What is wrong with an answer is said with a piece of it.
+    #[test]
+    fn an_answer_that_is_not_understood_does_not_write_on_the_screen() {
+        let response = Response {
+            status: reqwest::StatusCode::OK,
+            body: r#"{"state": "\u001b[2J\u202e"}"#.to_string(),
+        };
+        #[derive(Debug, serde::Deserialize)]
+        struct Answer {
+            #[serde(rename = "state")]
+            _state: crate::admin::AdminScriptSourceState,
+        }
+        let error = response.parse::<Answer>().unwrap_err().message;
+        assert!(error.contains("[2J"), "{error}");
+        assert!(!error.contains(['\u{1b}', '\u{202e}']), "{error:?}");
     }
 
     #[test]

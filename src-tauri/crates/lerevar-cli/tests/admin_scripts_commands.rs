@@ -336,6 +336,49 @@ async fn a_script_that_stopped_the_game_is_shown_with_what_to_do() {
     assert_eq!(stand.sent(), [("dismiss", json!({}))]);
 }
 
+/// The co-admin copies the commands into a shell, and a hijacked host chose this name.
+#[tokio::test]
+async fn no_command_has_a_name_in_it_that_a_shell_would_run() {
+    let mut stopped = host(json!([script("bank", "b", &[])]));
+    stopped.has["problem"] = json!({"script": "bank; touch gone", "error": "no",
+        "at": "2026-12-24T21:04:05Z"});
+    let stand = Stand::with(stopped).await;
+    let text = stand.scripts(&[]).await.unwrap();
+    assert!(text.contains("because of bank; touch gone:\n"), "{text}");
+    for command in text.lines().filter(|line| line.contains("lerevar-cli ")) {
+        assert!(!command.contains(';'), "{command}");
+    }
+    assert!(text.contains("scripts back\n"), "{text}");
+}
+
+/// A server with scripts does not start on a host that has lost its fence.
+#[tokio::test]
+async fn all_scripts_can_be_taken_out_where_nothing_can_be_changed() {
+    let mut without_a_fence = host(json!([script("bank", "b", &[]), script("notes", "c", &[])]));
+    let why = "There is no fence.";
+    without_a_fence.has["canChange"] = json!(false);
+    without_a_fence.has["cannotChangeBecause"] = json!(why);
+    let stand = Stand::with(without_a_fence).await;
+    let text = stand.scripts(&[]).await.unwrap();
+    assert!(text.contains("scripts remove --all\n"), "{text}");
+    let error = stand.scripts(&["remove", "bank"]).await.unwrap_err();
+    assert!(error.contains(why) && error.contains("--all"), "{error}");
+    assert_eq!(stand.sent(), []);
+
+    let text = stand.scripts(&["remove", "--all"]).await.unwrap();
+    assert_eq!(
+        stand.sent(),
+        [("scripts", json!({"set": 7, "scripts": []}))]
+    );
+    assert!(text.contains("taken out: bank, notes\n"), "{text}");
+    let error = stand.scripts(&["remove", "--all"]).await.unwrap_err();
+    assert!(error.contains("has no scripts"), "{error}");
+    for line in [&["remove"][..], &["remove", "bank", "--all"]] {
+        assert!(stand.scripts(line).await.is_err(), "{line:?}");
+    }
+    assert_eq!(stand.sent(), []);
+}
+
 #[tokio::test]
 async fn settings_are_shown_and_sent_with_their_type() {
     let has = json!([script("bank", "b", &[]), script("notes", "c", &[])]);

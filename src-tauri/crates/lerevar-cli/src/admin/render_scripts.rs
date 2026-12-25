@@ -9,6 +9,7 @@ use lerevar_core::admin::{
     AdminScriptVersion, AdminServerScript, AdminServerScripts,
 };
 use lerevar_core::admin_client::host_words;
+use lerevar_core::server_scripts::recipe::is_script_name;
 use serde_json::{Map, Value};
 
 type Out<'a> = &'a mut dyn Write;
@@ -86,11 +87,14 @@ pub fn scripts(has: &AdminServerScripts, address: &str, out: Out) -> Result<(), 
             out,
             "Take the script out, or go back to the scripts from before:"
         );
-        say!(
-            out,
-            "{}",
-            command(address, &format!("scripts remove {script}"))
-        );
+        // This is copied into a shell, and a hijacked host sends any name.
+        if is_script_name(&script) {
+            say!(
+                out,
+                "{}",
+                command(address, &format!("scripts remove {script}"))
+            );
+        }
         say!(out, "{}", command(address, "scripts back"));
         say!(out, "and then restart the game:");
         say!(out, "{}", command(address, "restart"));
@@ -156,6 +160,13 @@ pub fn scripts(has: &AdminServerScripts, address: &str, out: Out) -> Result<(), 
             "\nThe scripts cannot be changed. {}",
             host_words(why.unwrap_or_default())
         );
+        if !has.scripts.is_empty() {
+            say!(
+                out,
+                "All of them together can be taken out, and the server runs without any then:"
+            );
+            say!(out, "{}", command(address, "scripts remove --all"));
+        }
     } else if has.scripts.is_empty() {
         say!(out, "What there is to add:");
         say!(out, "{}", command(address, "scripts available"));
@@ -348,6 +359,21 @@ pub fn removed(
     say!(
         out,
         "What it has done to the world stays, and so do the files that it has written."
+    );
+    counts_from(now, address, out)
+}
+
+pub fn all_removed(
+    before: &AdminServerScripts,
+    now: &AdminServerScripts,
+    address: &str,
+    out: Out,
+) -> Result<(), String> {
+    let had = before.scripts.iter().map(|one| one.name.as_str());
+    say!(out, "All scripts are taken out: {}", names(had));
+    say!(
+        out,
+        "What they have done to the world stays, and so do the files that they have written."
     );
     counts_from(now, address, out)
 }
