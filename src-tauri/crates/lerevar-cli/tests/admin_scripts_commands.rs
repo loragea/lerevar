@@ -449,6 +449,24 @@ async fn nobody_goes_back_to_what_stopped_the_game_without_saying_so() {
 }
 
 #[tokio::test]
+async fn going_back_leaves_out_what_the_owner_has_withdrawn() {
+    let mut withdrawn = host(json!([script("bank", "b", &[])]));
+    let earlier = |set: u32, why: Option<&str>| {
+        json!({"set": set, "at": "2026-12-24T20:00:00Z", "by": "ada", "scripts": ["bank"],
+            "cannotGoBackBecause": why})
+    };
+    withdrawn.has["earlier"] = json!([earlier(6, Some("Not allowed.")), earlier(5, None)]);
+    let stand = Stand::with(withdrawn).await;
+    let text = stand.scripts(&[]).await.unwrap();
+    assert!(
+        text.contains("bank\n        Not allowed.\n    5  "),
+        "{text}"
+    );
+    stand.scripts(&["back"]).await.unwrap();
+    assert_eq!(stand.sent(), [("back", json!({"set": 7, "to": 5}))]);
+}
+
+#[tokio::test]
 async fn a_script_that_stopped_the_game_is_shown_with_what_to_do() {
     let mut stopped = host(json!([script("bank", "b", &[])]));
     stopped.has["problem"] = json!({"script": "bank", "error": "bank.lua:3: \u{1b}[2Jno",

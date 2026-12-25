@@ -8,4 +8,9 @@ at: string, by: string, scripts: Array<string>,
 /**
  * Whether one of its scripts has stopped the game.
  */
-stoppedTheGame: boolean, };
+stoppedTheGame: boolean, 
+/**
+ * Why nobody can go back to it, and what the owner can do about it. `null` also from a
+ * host that does not say.
+ */
+cannotGoBackBecause?: string | null, };

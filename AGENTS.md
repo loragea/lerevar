@@ -39,7 +39,8 @@ Tauri 2 application, three parts:
     approved, `copy.rs` fetches a repository and takes it in, `read.rs` is all that comes out
     of one, and `git.rs` the only code that runs `git`, in a fence of its own), how a
     script without a recipe is loaded (`server_scripts/work_out/`: `mod.rs` decides,
-    `lines.rs` and `prose.rs` read descriptions, `lua.rs` reads code), the scripts
+    `lines.rs` and `prose.rs` read descriptions, `lua.rs` reads code;
+    `server_scripts/tes3mp.rs` has the names that TES3MP itself uses), the scripts
     that co-admins choose from the sources (`server_scripts/sets/`: a set is written once,
     tried by `trial.rs` in `process_manager/trial.rs`, and counts from the next start of the
     game; `loader.lua` is what TES3MP loads, and `choice.rs` what makes a set of a choice;
