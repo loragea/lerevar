@@ -14,6 +14,7 @@ It is Linux-first (that is where dedicated servers live) and expects a service
 manager to own it: no daemonizing, no PID files, no log files. It logs to
 stderr, exits on SIGTERM, and lets systemd do the rest.
 
+- [From nothing to a running server](#from-nothing-to-a-running-server): start here
 - [Install the package](#install-the-package)
 - [Set up an instance without the GUI](#set-up-an-instance-without-the-gui)
 - [Run it](#run-it)
@@ -24,6 +25,128 @@ stderr, exits on SIGTERM, and lets systemd do the rest.
 - [Day-2 operations](#day-2-operations)
 - [Ports](#ports)
 - [Gotchas](#gotchas)
+
+## From nothing to a running server
+
+This takes a fresh Debian or Ubuntu server to one that friends can join, with the
+official TES3MP 0.8.1 and one server, called `mundus` here. You need `sudo` on it and your
+own copy of Morrowind. Everything after this part is for looking things up.
+
+**1. Install the package.** Download `lerevar-host_<version>_amd64.deb` from the
+[releases page](https://github.com/loragea/lerevar/releases). TES3MP's server needs one
+library that a fresh system lacks, `libluajit-5.1-2`:
+
+```sh
+sudo apt install ./lerevar-host_<version>_amd64.deb libluajit-5.1-2 curl
+```
+
+**2. Unpack TES3MP.** The archive with `tes3mp-server` in its name is enough for a host:
+
+```sh
+sudo -u lerevar mkdir -p /srv/lerevar/mundus/tes3mp /srv/lerevar/mundus/data/.lerevar /srv/lerevar/morrowind-data
+curl -fL "https://github.com/TES3MP/TES3MP/releases/download/tes3mp-0.8.1/tes3mp-server-GNU+Linux-x86_64-release-0.8.1-68954091c5-6da3fdea59.tar.gz" \
+  | sudo -u lerevar tar -xz -C /srv/lerevar/mundus/tes3mp
+```
+
+`A lone zero block` is a remark of `tar` about this archive and no error.
+
+**3. Set the password.** Open the server's settings:
+
+```sh
+sudo nano /srv/lerevar/mundus/tes3mp/TES3MP-server/tes3mp-server-default.cfg
+```
+
+Under `[General]`, write a password behind `password =`, and set `maximumPlayers` and
+`hostname` as you like. Under `[MasterServer]`, set `enabled = false`, or the server is
+listed for everybody in TES3MP's server browser.
+
+**4. Bring the game's three `.esm` files.** They are in the `Data Files` folder of your
+Morrowind. The host only compares them with those of the players, and never sends them to
+anybody. From your own computer, in that folder:
+
+```sh
+scp Morrowind.esm Tribunal.esm Bloodmoon.esm you@your-server:
+```
+
+Then on the server:
+
+```sh
+sudo install -o lerevar -g lerevar -m 0644 Morrowind.esm Tribunal.esm Bloodmoon.esm /srv/lerevar/morrowind-data/
+```
+
+**5. Write the two files that Lerevar reads.** Copy both commands as they are. Only `name` and
+`description` are yours to choose: players see the name.
+
+```sh
+sudo tee /etc/lerevar/config.json >/dev/null <<'END'
+{
+  "onboardingComplete": true,
+  "ownedInstances": [
+    {
+      "id": "mundus",
+      "name": "Mundus Patens",
+      "description": "Friend-group server",
+      "path": "/srv/lerevar/mundus",
+      "dataDir": "/srv/lerevar/mundus/data",
+      "runtimeHint": {
+        "kind": "githubRelease",
+        "repo": "tes3mp/tes3mp",
+        "releaseId": "",
+        "tag": "tes3mp-0.8.1"
+      }
+    }
+  ],
+  "syncedInstances": null,
+  "rootPath": "/srv/lerevar",
+  "syncPort": 25567
+}
+END
+sudo -u lerevar tee /srv/lerevar/mundus/data/.lerevar/load-order.json >/dev/null <<'END'
+{
+  "version": 1,
+  "baseGameData": "/srv/lerevar/morrowind-data",
+  "entries": []
+}
+END
+```
+
+The `runtimeHint` is what lets a player get the right TES3MP with one button.
+
+**6. Check, then start.**
+
+```sh
+sudo -u lerevar lerevar-host --check
+sudo systemctl enable --now lerevar-host
+sudo journalctl -u lerevar-host -f
+```
+
+The check has to end with `result:         OK`, and its `fence:` line with `works, game
+servers run away from the rest of the host`. If the fence does not work, see
+[what is in the way](#see-that-it-works). In the log, `TES3MP dedicated server launched`
+says that the game is up. Its complaint `Could not find Lua CJSON` is harmless. Ctrl+C leaves
+the log, and the server runs on.
+
+**7. Open two ports** in the server's firewall, and forward them if it is behind a router:
+**TCP 25567** for Lerevar and **UDP 25565** for the game. From another computer,
+`http://<your address>:25567/health` then shows `ok` in a browser. The game's port cannot be
+seen that way: join once from outside your own network before you invite anybody.
+
+**8. Invite your friends.** Send them your server's address, such as `mw.example.org`, the
+password from step 3, and a link to the
+[releases page](https://github.com/loragea/lerevar/releases). As it is now, the password
+crosses the internet unencrypted. If the server has a domain name, set up [HTTPS](#https)
+first, and give them the address with `https://`.
+
+**9. Put mods on it.** Make a token for yourself, and one for each friend who may change the
+mods:
+
+```sh
+sudo -u lerevar lerevar-host admin add ada
+```
+
+The long line it prints is the token. Whoever has it does the rest from their own computer, in
+the desktop app: [Co-admins](#in-the-desktop-app). Mods can also be
+[copied into the server's folder](#3-mod-packages) by hand.
 
 ## Install the package
 
@@ -90,6 +213,8 @@ the packages rewrite it to `/usr/bin`. Install `bubblewrap` too, for
 
 An instance is a directory tree plus an entry in a config file. Nothing in
 either is GUI-specific, so both can be created by hand.
+[The short way](#from-nothing-to-a-running-server) is above; this is each part of it
+in full.
 
 ### 1. A service user and a home for the instances
 
