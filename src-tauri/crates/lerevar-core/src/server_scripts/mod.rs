@@ -6,6 +6,7 @@
 //! ([`crate::process_manager::Fence`]), and nothing here runs one outside it.
 
 pub mod recipe;
+pub mod worlds;
 
 pub use recipe::Recipe;
 

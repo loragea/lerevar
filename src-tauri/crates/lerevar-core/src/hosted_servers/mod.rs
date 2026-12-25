@@ -30,6 +30,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::Router;
 
+pub(crate) use copying::{free_bytes, ROOM_TO_LEAVE};
 pub use deletion::KEPT_DAYS;
 pub use list::{
     parse_game_ports, read_server_list, server_list_path, sort_out, Claim, Fate, ListedServer,

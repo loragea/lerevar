@@ -1536,6 +1536,28 @@ not hashed, not served, and not required of clients.
 through the manifest. Co-admins change the last two
 [without a shell](#changing-the-name-the-player-limit-and-the-password).
 
+**Put back the world from before a change of scripts.** A script can spoil a world, and the
+scripts from before do not bring it back. So the first start after co-admins changed a server's
+scripts copies `server/data` to `data/.lerevar/scripts/worlds/<number>/data`. There is one copy
+for a day, from before that day's first change, and the last seven stay. A day begins at six in
+the morning by the host's clock, so an evening that goes on past midnight is one day. `copy.json`
+beside `data` says when the copy was made. Only somebody with a shell can put one back:
+
+```sh
+cd /srv/lerevar/mundus
+sudo systemctl stop lerevar-host
+sudo -u lerevar mv tes3mp/server/data tes3mp/server/data.spoilt
+sudo -u lerevar cp -a data/.lerevar/scripts/worlds/3/data tes3mp/server/data
+sudo systemctl start lerevar-host
+```
+
+Everything that players did since is only in `data.spoilt` then. Go back to the earlier scripts
+too, or the same happens again.
+
+Links in `server/data` are not copied. There is no copy of a world larger than 4 GB, or if less
+than 2 GB of the disk would stay free. The server starts all the same, and the log and the
+co-admins' page say why there is none.
+
 **Change the sync port.** Edit `syncPort` in the config and restart, or pass
 `--port` for a one-off (e.g. to test a second instance without touching the
 config).
