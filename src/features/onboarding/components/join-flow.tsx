@@ -75,7 +75,14 @@ const JOIN_STAGES: { id: JoinStage; label: string }[] = [
   { id: "connect", label: "Connect" },
 ];
 
-export function JoinFlow({ onFinish }: { onFinish: () => void }) {
+export function JoinFlow({
+  onFinish,
+  onLeavePath,
+}: {
+  onFinish: () => void;
+  /** Back out of the joining path, to the "How will you play?" screen. */
+  onLeavePath: () => void;
+}) {
   const reduceMotion = useReducedMotion();
   const [stage, setStage] = useState<JoinStage>("morrowind");
   // Held here rather than read back from config: `set_root_path` writes the
@@ -103,7 +110,10 @@ export function JoinFlow({ onFinish }: { onFinish: () => void }) {
             className="w-full"
           >
             {stage === "morrowind" && (
-              <JoinMorrowindStep onNext={() => setStage("data-dir")} />
+              <JoinMorrowindStep
+                onNext={() => setStage("data-dir")}
+                onBack={onLeavePath}
+              />
             )}
             {stage === "data-dir" && (
               <JoinDataDirStep
@@ -111,6 +121,7 @@ export function JoinFlow({ onFinish }: { onFinish: () => void }) {
                   setDataDir(dir);
                   setStage("guide");
                 }}
+                onBack={() => setStage("morrowind")}
               />
             )}
             {stage === "guide" && (
@@ -151,7 +162,13 @@ const CANDIDATE_SOURCE_LABELS: Record<MorrowindCandidateSource, string> = {
  * screen — is one button away, and is what a player with no detected install
  * sees straight away.
  */
-function JoinMorrowindStep({ onNext }: { onNext: () => void }) {
+function JoinMorrowindStep({
+  onNext,
+  onBack,
+}: {
+  onNext: () => void;
+  onBack: () => void;
+}) {
   const [candidates, setCandidates] = useState<MorrowindCandidate[] | null>(
     null,
   );
@@ -283,11 +300,11 @@ function JoinMorrowindStep({ onNext }: { onNext: () => void }) {
         {error ? <StepError message={error} /> : null}
       </CardContent>
       <StepActions
+        onBack={onBack}
         onPrimary={handleConfirm}
         primaryLabel={
           saving ? "Setting up" : picking ? "Use this folder" : "Use this"
         }
-        showBack={false}
         nextDisabled={saving || chosenPath.length === 0}
       />
     </OnboardingStepCard>
@@ -301,7 +318,13 @@ function JoinMorrowindStep({ onNext }: { onNext: () => void }) {
  * and no question. Somebody who does have an opinion — a second drive, say —
  * finds the old picker under "Advanced".
  */
-function JoinDataDirStep({ onNext }: { onNext: (dataDir: string) => void }) {
+function JoinDataDirStep({
+  onNext,
+  onBack,
+}: {
+  onNext: (dataDir: string) => void;
+  onBack: () => void;
+}) {
   const [defaultDir, setDefaultDir] = useState("");
   const [customDir, setCustomDir] = useState("");
   const [advanced, setAdvanced] = useState(false);
@@ -404,9 +427,9 @@ function JoinDataDirStep({ onNext }: { onNext: (dataDir: string) => void }) {
         {error ? <StepError message={error} /> : null}
       </CardContent>
       <StepActions
+        onBack={onBack}
         onPrimary={handleContinue}
         primaryLabel="Continue"
-        showBack={false}
         nextDisabled={saving || dataDir.length === 0}
       />
     </OnboardingStepCard>

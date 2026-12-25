@@ -101,7 +101,7 @@ export function OnboardingFlow({
               <SelectDataDirStep onNext={goNext} onBack={onLeavePath} />
             )}
             {stage === "morrowind-installation" && (
-              <MorrowindInstallationStep onNext={goNext} />
+              <MorrowindInstallationStep onNext={goNext} onBack={goBack} />
             )}
             {stage === "select-sync-port" && (
               <SelectSyncPortStep onNext={goNext} onBack={goBack} />
@@ -119,7 +119,13 @@ export function OnboardingFlow({
   );
 }
 
-function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
+function MorrowindInstallationStep({
+  onNext,
+  onBack,
+}: {
+  onNext: () => void;
+  onBack: () => void;
+}) {
   const [openMWConfigValid, setOpenMWConfigValid] = useState<boolean>(false);
   const [hasRunInitialCheck] = useState<boolean>(false);
   const [morrowindInstallationPath, setMorrowindInstallationPath] =
@@ -272,9 +278,9 @@ function MorrowindInstallationStep({ onNext }: { onNext: () => void }) {
         )}
       </CardContent>
       <StepActions
+        onBack={onBack}
         onPrimary={onNext}
         primaryLabel="Continue"
-        showBack={false}
         nextDisabled={!openMWConfigValid}
       />
     </OnboardingStepCard>

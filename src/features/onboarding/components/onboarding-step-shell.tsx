@@ -109,18 +109,16 @@ export function StepActions({
   onBack,
   onPrimary,
   primaryLabel,
-  showBack = true,
   nextDisabled = false,
 }: {
   onBack?: () => void;
   onPrimary: () => void;
   primaryLabel: string;
-  showBack?: boolean;
   nextDisabled?: boolean;
 }) {
   return (
     <div className="flex items-center justify-between gap-3 border-t border-border/50 px-6 py-4">
-      {showBack && onBack ? (
+      {onBack ? (
         <Button
           variant="outline"
           size="sm"

@@ -63,7 +63,7 @@ export function OnboardingManager({
       {path === null ? (
         <OnboardingPathChoice onChoose={setPath} />
       ) : path === "join" ? (
-        <JoinFlow onFinish={onComplete} />
+        <JoinFlow onFinish={onComplete} onLeavePath={() => setPath(null)} />
       ) : (
         <OnboardingFlow
           stage={stage}
