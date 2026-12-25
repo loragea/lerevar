@@ -2,25 +2,26 @@ import type { ISourceOptions } from "@tsparticles/engine";
 
 const EMBER_SPAWN_X = [4, 11, 18, 26, 34, 42, 50, 58, 66, 74, 82, 91];
 
+// Sparks of a fire, and among them some spores in the teal of the icon.
 const DARK_EMBER_COLORS = [
-  "#ff6b1a",
-  "#ff5722",
-  "#f4511e",
-  "#e64a19",
-  "#d84315",
-  "#c62828",
-  "#b71c1c",
-  "#8b2500",
+  "#f4b04a",
+  "#ff9a3c",
+  "#f0862a",
+  "#e06a1e",
+  "#c8531a",
+  "#a5611c",
+  "#6ed0b8",
+  "#35a390",
 ];
 
 const LIGHT_EMBER_COLORS = [
-  "#ea580c",
-  "#f97316",
-  "#dc2626",
-  "#c2410c",
-  "#b91c1c",
-  "#9a3412",
-  "#7f1d1d",
+  "#d98a1f",
+  "#ea7a0c",
+  "#c2600c",
+  "#a5611c",
+  "#9a4a12",
+  "#35a390",
+  "#237a72",
 ];
 
 function emberPaint(palette: string[]) {
