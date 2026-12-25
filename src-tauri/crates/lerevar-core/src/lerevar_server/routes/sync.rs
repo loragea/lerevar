@@ -3,10 +3,12 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde::Serialize;
 use tokio::fs::File;
 use tokio_util::io::ReaderStream;
@@ -272,7 +274,7 @@ fn leave_out_own_paths(manifest: &mut LerevarManifest) {
 async fn get_full_manifest(
     State(state): State<Arc<ServerContext>>,
     headers: HeaderMap,
-) -> Result<Json<LerevarManifest>, (StatusCode, String)> {
+) -> Result<Response, (StatusCode, String)> {
     let in_force = verify_sync_password(&state, &headers)?;
     let data_dir = hosting_data_dir(&state).await?;
     let mut manifest = load_manifest(&data_dir).map_err(|e| (StatusCode::NOT_FOUND, e))?;
@@ -299,7 +301,45 @@ async fn get_full_manifest(
             entry.checksums.clear();
         }
     }
-    Ok(Json(manifest))
+    if !takes_gzip(&headers) {
+        return Ok(Json(manifest).into_response());
+    }
+    let packed = tokio::task::spawn_blocking(move || packed_json(&manifest)).await;
+    let packed = packed
+        .map_err(std::io::Error::other)
+        .flatten()
+        .map_err(|e| {
+            log::error!("Cannot compress the manifest: {e}");
+            let said = "The host cannot send its list of mods. Its log says why.";
+            (StatusCode::INTERNAL_SERVER_ERROR, said.to_string())
+        })?;
+    let headers = [
+        (header::CONTENT_TYPE, "application/json"),
+        (header::CONTENT_ENCODING, "gzip"),
+        (header::VARY, "accept-encoding"),
+    ];
+    Ok((headers, packed).into_response())
+}
+
+/// Whether the client can unpack gzip. Older apps cannot, and do not ask for it.
+fn takes_gzip(headers: &HeaderMap) -> bool {
+    let named = headers.get_all(header::ACCEPT_ENCODING).iter();
+    let mut named = named
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','));
+    // `gzip;q=0` says that it cannot.
+    named.any(|encoding| {
+        let (name, weight) = encoding.split_once(';').unwrap_or((encoding, ""));
+        let weight = weight.trim().strip_prefix("q=").unwrap_or("1");
+        name.trim().eq_ignore_ascii_case("gzip") && weight.parse() != Ok(0.0)
+    })
+}
+
+/// A list of 60,000 files is 9 MB of much the same text.
+fn packed_json(manifest: &LerevarManifest) -> std::io::Result<Vec<u8>> {
+    let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+    serde_json::to_writer(std::io::BufWriter::new(&mut packed), manifest)?;
+    packed.finish()
 }
 
 async fn serve_package_file(

@@ -202,6 +202,42 @@ async fn a_host_sends_none_of_its_own_paths() {
     }
 }
 
+/// The list of 60,000 files is 9 MB, which a home connection may take ten seconds to send.
+#[tokio::test]
+async fn a_host_packs_its_list_for_an_app_that_asks() {
+    let trial = Trial::new();
+    for number in 0..100 {
+        let file = format!("Armor/meshes/a/helm_of_the_{number:03}.nif");
+        write(&trial.hosts(&file), &[number]);
+    }
+    trial.publish();
+    let port = trial.host().await;
+    let get = |encodings: Option<&'static str>| async move {
+        let mut request = reqwest::Client::new().get(format!("http://127.0.0.1:{port}/manifest"));
+        if let Some(encodings) = encodings {
+            request = request.header("accept-encoding", encodings);
+        }
+        let answer = request.send().await.unwrap();
+        let packed = answer.headers().get("content-encoding").cloned();
+        (packed, answer.bytes().await.unwrap())
+    };
+    let (packed, plain) = get(None).await;
+    assert_eq!(packed, None);
+    for refused in ["br", "gzip;q=0", "gzip; q=0.0, identity"] {
+        assert_eq!(get(Some(refused)).await, (None, plain.clone()), "{refused}");
+    }
+    for asked in ["gzip", "br, gzip;q=0.8"] {
+        let (packed, sent) = get(Some(asked)).await;
+        assert_eq!(packed.unwrap(), "gzip", "{asked}");
+        assert!(sent.len() < plain.len(), "{}", sent.len());
+    }
+
+    // The app gets the same.
+    let manifest = lerevar_core::sync_client::fetch_full_manifest("127.0.0.1", port, None).await;
+    let plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    assert_eq!(serde_json::to_value(manifest.unwrap()).unwrap(), plain);
+}
+
 /// A host that never answers a request for `silent`, and any other with nothing. The receiver
 /// hears when that request has come.
 async fn host_silent_at(silent: &'static str) -> (u16, tokio::sync::oneshot::Receiver<()>) {

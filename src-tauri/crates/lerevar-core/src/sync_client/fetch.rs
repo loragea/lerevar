@@ -1,5 +1,8 @@
+use std::io::Read as _;
 use std::time::Duration;
 
+use flate2::read::GzDecoder;
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING};
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -95,6 +98,13 @@ async fn words_of(response: &mut reqwest::Response) -> String {
             said.truncate(MAX_SAID_BYTES);
             break;
         }
+    }
+    if is_packed(response) {
+        // Its end may be missing, and its beginning is enough.
+        let (packed, mut plain) = (said, Vec::new());
+        let unpacker = GzDecoder::new(packed.as_slice());
+        let _ = unpacker.take(MAX_SAID_BYTES as u64).read_to_end(&mut plain);
+        said = plain;
     }
     host_words(String::from_utf8_lossy(&said).trim())
 }
@@ -250,7 +260,9 @@ async fn ask(
     let failed = |error| connection_error(what, &base, sync_port(host, port), error);
     let request = patient_client()?
         .get(format!("{base}{route}"))
-        .header("User-Agent", crate::USER_AGENT);
+        .header("User-Agent", crate::USER_AGENT)
+        // Only here: a file that goes on where it stopped cannot be packed.
+        .header(ACCEPT_ENCODING, "gzip");
     let request = apply_sync_password(request, sync_password);
     let mut response = request.send().await.map_err(failed)?;
 
@@ -267,9 +279,29 @@ async fn ask(
         _ => {}
     }
 
+    let too_long = || format!("{what} at {base}: the answer is too long.");
     let answer = whole_answer(&mut response, MAX_ANSWER_BYTES).await;
-    let answer = answer.map_err(failed)?;
-    answer.ok_or_else(|| format!("{what} at {base}: the answer is too long."))
+    let answer = answer.map_err(failed)?.ok_or_else(too_long)?;
+    if !is_packed(&response) {
+        return Ok(answer);
+    }
+    let plain = unpacked(&answer, MAX_ANSWER_BYTES)
+        .map_err(|e| format!("{what} at {base}: the answer is damaged ({e})."))?;
+    plain.ok_or_else(too_long)
+}
+
+fn is_packed(response: &reqwest::Response) -> bool {
+    let encoding = response.headers().get(CONTENT_ENCODING);
+    encoding.is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(b"gzip"))
+}
+
+/// `None` for one that is longer than `limit` once unpacked: a few bytes can stand for
+/// more than the memory holds.
+fn unpacked(packed: &[u8], limit: usize) -> std::io::Result<Option<Vec<u8>>> {
+    let mut plain = Vec::new();
+    let mut unpacker = GzDecoder::new(packed).take(limit as u64 + 1);
+    unpacker.read_to_end(&mut plain)?;
+    Ok((plain.len() <= limit).then_some(plain))
 }
 
 /// `None` for one that is longer than `limit`.
@@ -318,6 +350,18 @@ pub async fn fetch_full_manifest(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_packed_answer_is_not_unpacked_past_the_limit() {
+        let mut packed = Vec::new();
+        flate2::read::GzEncoder::new(&[b' '; 5000][..], flate2::Compression::fast())
+            .read_to_end(&mut packed)
+            .unwrap();
+        assert!(packed.len() < 100);
+        assert_eq!(unpacked(&packed, 5000).unwrap(), Some(vec![b' '; 5000]));
+        assert_eq!(unpacked(&packed, 4999).unwrap(), None);
+        assert!(unpacked(&packed[..packed.len() / 2], 5000).is_err());
+    }
 
     /// A host that lists `Morrowind.bsa` as a package file: the client's view
     /// of the manifest no longer has it, so nothing downstream downloads it.
@@ -399,6 +443,34 @@ mod tests {
         let older = list(|list| list["version"] = (OLDEST_MANIFEST_VERSION - 1).into());
         let refused = read_answer::<LerevarManifest>(&older).unwrap_err();
         assert!(refused.contains("Ask whoever runs it"), "{refused}");
+    }
+
+    /// Also in its words for a refusal, which a web server in front of it may pack.
+    #[tokio::test]
+    async fn the_app_asks_for_packed_answers_and_reads_them() {
+        use axum::http::{HeaderMap, StatusCode, Uri};
+
+        let answer = |uri: Uri, headers: HeaderMap| async move {
+            assert_eq!(headers[ACCEPT_ENCODING], "gzip");
+            let (status, plain) = match uri.path() {
+                "/manifest" => (StatusCode::OK, list(|_| {})),
+                _ => (StatusCode::FORBIDDEN, b"Not from there.".to_vec()),
+            };
+            let mut packed = Vec::new();
+            flate2::read::GzEncoder::new(plain.as_slice(), flate2::Compression::fast())
+                .read_to_end(&mut packed)
+                .unwrap();
+            (status, [(CONTENT_ENCODING, "gzip")], packed)
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = axum::Router::new().fallback(answer);
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        fetch_full_manifest("127.0.0.1", port, None).await.unwrap();
+        let refused = fetch_manifest_summary("127.0.0.1", port, None).await;
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("Not from there."), "{refused}");
     }
 
     /// Within a version, a host may say more than this app knows.
