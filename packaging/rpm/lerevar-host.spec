@@ -26,6 +26,8 @@ BuildRequires:  gcc
 BuildRequires:  systemd-rpm-macros
 
 Requires(pre):  shadow-utils
+# Keeps server scripts away from the rest of the host.
+Recommends:     bubblewrap
 %{?systemd_requires}
 
 %description

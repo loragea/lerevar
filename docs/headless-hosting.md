@@ -53,6 +53,10 @@ instance up first ([below](#set-up-an-instance-without-the-gui)) and then
 
 `lerevar-host --version` should answer straight away.
 
+The package recommends `bubblewrap`, and `apt` installs it along. The daemon runs without
+it, but then a game server can reach whatever the daemon can:
+[The fence round the game server](#the-fence-round-the-game-server).
+
 **Not on a Debian derivative?** Three other routes, same contents:
 
 - **Arch** — `packaging/arch/lerevar-host/PKGBUILD`; `makepkg -si` from that
