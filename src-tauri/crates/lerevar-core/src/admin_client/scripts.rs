@@ -2,7 +2,7 @@
 //! names in it become parts of paths and texts here, never of a file or a program.
 
 use super::client::AdminClient;
-use super::host_text::{host_name, host_words};
+use super::host_text::{host_lines, host_name, host_words};
 use super::problem::{AdminProblem, AdminProblemKind};
 use crate::admin::{
     AdminFoundScripts, AdminScriptChanges, AdminScriptQuestion, AdminScriptSettings,
@@ -24,20 +24,28 @@ fn unless_older<T>(answer: Result<T, AdminProblem>) -> Result<Option<T>, AdminPr
     }
 }
 
+fn names(names: &mut [String]) {
+    names.iter_mut().for_each(|name| *name = host_name(name));
+}
+
 fn cleaned(mut scripts: AdminServerScripts) -> AdminServerScripts {
     let words = |text: &mut String| *text = host_words(text);
     scripts.cannot_change_because.iter_mut().for_each(words);
     scripts.world_copy_problem.iter_mut().for_each(words);
     for script in &mut scripts.scripts {
         words(&mut script.about);
+        script.name = host_name(&script.name);
+        names(&mut script.needed_by);
         script.tag = script.tag.as_deref().map(host_name);
     }
     scripts.by = scripts.by.as_deref().map(host_name);
     for set in &mut scripts.earlier {
         set.by = host_name(&set.by);
+        names(&mut set.scripts);
     }
     if let Some(problem) = &mut scripts.problem {
         words(&mut problem.error);
+        problem.script = host_name(&problem.script);
     }
     scripts
 }
@@ -53,6 +61,9 @@ fn cleaned_sources(mut sources: AdminScriptSources) -> AdminScriptSources {
         source.error = source.error.as_deref().map(host_words);
         for script in &mut source.scripts {
             script.recipe.about = host_words(&script.recipe.about);
+            script.recipe.name = host_name(&script.recipe.name);
+            names(&mut script.brings);
+            names(&mut script.lacks);
             script.version = script.version.take().map(cleaned_version);
         }
     }
@@ -133,6 +144,7 @@ pub async fn read_script_settings(
     for entry in &mut settings.entries {
         entry.explanation = entry.explanation.as_deref().map(host_words);
     }
+    names(&mut settings.dropped);
     Ok(settings)
 }
 
@@ -173,10 +185,9 @@ pub async fn read_changes(
     let reply = host.get_asking(&route, &asked).await?;
     let changes: AdminScriptChanges = reply.into_success()?.parse()?;
     let versions = changes.versions.into_iter().map(cleaned_version).collect();
-    let is_shown = |c: &char| *c == '\n' || *c == '\t' || !c.is_control();
     Ok(AdminScriptChanges {
         versions,
-        difference: changes.difference.chars().filter(is_shown).collect(),
+        difference: host_lines(&changes.difference),
         ..changes
     })
 }

@@ -1,6 +1,13 @@
 import type {
   AdminNewServer,
   AdminProblem,
+  AdminScriptChanges,
+  AdminScriptsBack,
+  AdminScriptsChange,
+  AdminScriptSettings,
+  AdminScriptSources,
+  AdminScriptVersion,
+  AdminServerScripts,
   ChosenArchive,
   EditedServer,
   FoundAddress,
@@ -86,6 +93,43 @@ export const coAdminApi = {
       ...place,
       change,
     }),
+  /** `null` from a host that is older than scripts. */
+  scripts: (place: ServerPlace) =>
+    invoke<AdminServerScripts | null>("get_co_admin_scripts", place),
+  /** Answered when the host has tried them, which takes seconds. */
+  changeScripts: (place: ServerPlace, change: AdminScriptsChange) =>
+    invoke<AdminServerScripts>("change_co_admin_scripts", { ...place, change }),
+  takeBackScripts: (place: ServerPlace, back: AdminScriptsBack) =>
+    invoke<AdminServerScripts>("take_back_co_admin_scripts", {
+      ...place,
+      back,
+    }),
+  dismissScriptProblem: (place: ServerPlace) =>
+    invoke<AdminServerScripts>("dismiss_co_admin_script_problem", place),
+  scriptSettings: (place: ServerPlace, script: string) =>
+    invoke<AdminScriptSettings>("get_co_admin_script_settings", {
+      ...place,
+      script,
+    }),
+  /** Of the whole host. `null` from one that is older than scripts. */
+  scriptSources: (place: ServerPlace) =>
+    invoke<AdminScriptSources | null>("get_co_admin_script_sources", place),
+  scriptVersions: (place: ServerPlace, source: string, path: string) =>
+    invoke<AdminScriptVersion[]>("list_co_admin_script_versions", {
+      ...place,
+      source,
+      path,
+    }),
+  scriptChanges: (
+    place: ServerPlace,
+    script: { source: string; path: string; from: string; to: string },
+  ) =>
+    invoke<AdminScriptChanges>("get_co_admin_script_changes", {
+      ...place,
+      ...script,
+    }),
+  fetchScriptSources: (place: ServerPlace) =>
+    invoke<AdminScriptSources>("fetch_co_admin_script_sources", place),
   pickArchives: () => invoke<ChosenArchive[]>("pick_co_admin_archives"),
   upload: (
     place: ServerPlace,

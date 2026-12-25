@@ -1,6 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod app_update;
 mod co_admin;
+mod co_admin_scripts;
 mod config;
 mod connection;
 mod file_actions;
@@ -548,6 +549,15 @@ pub fn run() {
             co_admin::pick_co_admin_archives,
             co_admin::upload_co_admin_archive,
             co_admin::cancel_co_admin_upload,
+            co_admin_scripts::get_co_admin_scripts,
+            co_admin_scripts::change_co_admin_scripts,
+            co_admin_scripts::take_back_co_admin_scripts,
+            co_admin_scripts::dismiss_co_admin_script_problem,
+            co_admin_scripts::get_co_admin_script_settings,
+            co_admin_scripts::get_co_admin_script_sources,
+            co_admin_scripts::list_co_admin_script_versions,
+            co_admin_scripts::get_co_admin_script_changes,
+            co_admin_scripts::fetch_co_admin_script_sources,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

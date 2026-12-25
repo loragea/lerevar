@@ -137,7 +137,7 @@ function ChangeList({ changes }: { changes: ApplyChanges }) {
   );
 }
 
-function Change({ label, items }: { label: string; items: string[] }) {
+export function Change({ label, items }: { label: string; items: string[] }) {
   return (
     <li className="grid gap-x-3 sm:grid-cols-[10rem_1fr]">
       <span className="font-display text-sm tracking-[0.1em] text-accent uppercase">

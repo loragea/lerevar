@@ -5,8 +5,14 @@ import { toast } from "sonner";
 
 const SAID_FOR_MS = 2_000;
 
-/** A button that copies the address players enter. */
-export function CopyAddressButton({ address }: { address: string }) {
+/** A button that copies the address players enter, or what `label` names. */
+export function CopyAddressButton({
+  address,
+  label = "Copy address",
+}: {
+  address: string;
+  label?: string;
+}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -19,9 +25,7 @@ export function CopyAddressButton({ address }: { address: string }) {
       await navigator.clipboard.writeText(address);
       setCopied(true);
     } catch {
-      toast.error(
-        "Could not copy it. Select the address and copy it yourself.",
-      );
+      toast.error("Could not copy it. Select the text and copy it yourself.");
     }
   };
 
@@ -37,7 +41,7 @@ export function CopyAddressButton({ address }: { address: string }) {
       ) : (
         <Copy data-icon="inline-start" />
       )}
-      {copied ? "Copied" : "Copy address"}
+      {copied ? "Copied" : label}
     </Button>
   );
 }
