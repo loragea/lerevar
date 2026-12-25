@@ -71,7 +71,8 @@ pub struct AdminServerScript {
     pub added_unasked: bool,
     /// How many versions are newer. 0 also when the host no longer knows.
     pub newer: u32,
-    /// Whether the owner still approves its source. If not, it can only be taken out.
+    /// Whether the owner still approves its source. If not, its version stays, and it cannot
+    /// come back once it is taken out.
     pub source_approved: bool,
     pub settings: AdminScriptSettingsKind,
 }

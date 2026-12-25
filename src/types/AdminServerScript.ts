@@ -23,6 +23,7 @@ addedUnasked: boolean,
  */
 newer: number, 
 /**
- * Whether the owner still approves its source. If not, it can only be taken out.
+ * Whether the owner still approves its source. If not, its version stays, and it cannot
+ * come back once it is taken out.
  */
 sourceApproved: boolean, settings: AdminScriptSettingsKind, };
