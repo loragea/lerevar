@@ -522,6 +522,35 @@ fn the_answers_of_a_co_admin_become_a_recipe() {
     ));
 }
 
+#[test]
+fn an_answer_about_needs_leaves_those_that_are_sure() {
+    // What is called later may be off, so they are asked about pets.
+    let start = format!("require(\"custom.other\")\nlocal function b() pets.feed() end\n{HOOKS}");
+    let pets = format!("pets = {{}}\n{HOOKS}");
+    let files = [
+        ("start.lua", &*start),
+        ("other.lua", HOOKS),
+        ("pets.lua", &pets),
+    ];
+    let (names, texts) = repository(&files);
+    let ask = |needs| {
+        let answers = answers("start.lua", None, needs);
+        answered("https://example.org/a/b", &names, &texts, &[], &answers).unwrap()
+    };
+    let asked = AdminScriptQuestion::WhatItNeeds {
+        maybe: vec!["pets".to_string()],
+        lacks: vec![],
+    };
+    assert_eq!(ask(None).scripts[0].question, Some(asked));
+    for (given, needs) in [
+        (&["pets"][..], &["other", "pets"][..]),
+        (&["helper"], &["helper", "other"]),
+        (&[], &["other"]),
+    ] {
+        assert_eq!(recipe(&ask(Some(given)), "start").needs, needs);
+    }
+}
+
 /// Whatever is pasted, only names come out of it, and those are checked.
 #[test]
 fn an_answer_is_no_way_to_write_lua() {
