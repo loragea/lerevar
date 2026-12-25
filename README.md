@@ -4,6 +4,10 @@
 
 Lerevar is a desktop companion for [TES3MP](https://tes3mp.com/) that keeps everyone on the same mods, load order, and game data. Server owners can change a mod list and push updates to their group automatically. Players connect once and stay in sync. Lerevar handles the setup that used to require manual file copying, config editing, and hours of troubleshooting.
 
+- **A friend invited you?** [Install Lerevar](#installing), then [join your first server](#your-first-server).
+- **They gave you a co-admin token?** [Change the server's mods](#co-admins).
+- **You want to host?** [From your own computer](#for-server-owners), or [on a Linux server](docs/headless-hosting.md#from-nothing-to-a-running-server).
+
 ---
 
 ## Important disclaimer notice — read before hosting or sharing mods
