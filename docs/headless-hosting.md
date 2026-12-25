@@ -732,6 +732,18 @@ restarts the game server, sets the TES3MP download page, and [changes the name, 
 player limit and the password](#changing-the-name-the-player-limit-and-the-password).
 The page says when a restart is due for a change to count.
 
+Under **Scripts** on the same page they choose what else the server has: scripts for
+TES3MP from the places that you allow. As long as you allow none, the page shows them the
+line to send to you, `lerevar-host scripts approve --suggested`, and it writes one for the
+address of any other collection that they ask you for. They add scripts, take them out,
+choose another version after reading what its author wrote about it, and change settings.
+All of this is collected on their page, and other co-admins do not see it. **Try and use
+these scripts** sends it, the host tries the scripts apart from the server that people play
+on, and what works counts from the next restart. If somebody else has changed the scripts
+meanwhile, the page shows what they did, and keeps the co-admin's own changes to send again.
+When a script stops the game, the page says so on top, with the error and two ways out: to
+turn that script off, or to go back to the scripts from before.
+
 On the list, or at the bottom of the one server's page, **New server**
 [makes another one](#making-a-server), if you have [opened ports for
 that](#let-co-admins-make-servers); otherwise it says what is missing. The co-admin

@@ -141,6 +141,11 @@ token, and does the rest in the app:
 4. **Apply for all players**, or throw the changes away. Players get the new mods at their next sync.
 5. **Restart the game server** when the players are ready for it, since it throws everyone out. Until then it runs with the old mod list.
 
+On a Linux host whose owner allows it, co-admins also choose **scripts** for the
+server there, such as a bank, houses to buy or loot that comes back. The host tries a
+choice apart from the server that people play on, and uses it from the next restart if it
+works.
+
 Several co-admins can work at the same time. The page also sets the link to where
 the server's TES3MP can be downloaded, and the server's name, player limit and
 password. If the owner has opened ports for it, co-admins make more servers on the
@@ -359,6 +364,7 @@ Installers and binaries are produced under `src-tauri/target/release/bundle/` (e
 | `pnpm tauri dev`   | Full desktop app in development |
 | `pnpm tauri build` | Release build                   |
 | `pnpm typecheck`   | TypeScript check                |
+| `pnpm test`        | Tests of the frontend's rules   |
 
 ---
 

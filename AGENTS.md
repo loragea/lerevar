@@ -56,8 +56,8 @@ Tauri 2 application, three parts:
   - `lerevar` (package root, `src-tauri/`) — the Tauri shell: command
     handlers, app/window wiring, GUI-only glue that must stay off of core
     (`file_actions.rs` for native file dialogs, `mo2_plugin.rs`,
-    `app_update.rs` for self-update, `co_admin.rs` for the co-admin page in
-    `src/features/co-admin/`, `TauriEventSink`).
+    `app_update.rs` for self-update, `co_admin.rs` and `co_admin_scripts.rs` for the co-admin
+    page in `src/features/co-admin/`, `TauriEventSink`).
   - `crates/lerevar-host` (`lerevar-host`) — headless daemon: hosts one owned
     instance (manifest rebuild, sync server, TES3MP dedicated server), and the
     servers that `servers.json` lists beside it (`servers.rs`), with no
@@ -93,7 +93,9 @@ repo root (see below) — not `src-tauri/bindings/`, which no longer exists.
 - `pnpm tauri dev` — run the full desktop app.
 - `pnpm tauri build` — release build.
 - `pnpm dev` / `pnpm build` — frontend only.
-- `pnpm typecheck` — TypeScript check; `pnpm format` — Prettier.
+- `pnpm typecheck` — TypeScript check; `pnpm format` — Prettier; `pnpm test` —
+  the `*.test.ts` files beside the frontend's rules, which node runs by itself.
+  Such a file imports its subject by a relative path with `.ts`, and types only by `@/`.
 - `cargo check --workspace` / `cargo test --workspace` inside `src-tauri/` for
   backend-only work. **Pass `--workspace`**: `src-tauri/` is both the workspace
   root and the `lerevar` package, so a bare `cargo test` runs only that
@@ -153,9 +155,9 @@ Rust stable toolchain; frontend uses pnpm (not npm/yarn).
   flags): the app targets Windows, Linux, and macOS.
 - **Before a change is done, run what it can reach:** for Rust,
   `cargo test --workspace`, and the Windows check where the code differs by
-  platform; for the frontend, `pnpm typecheck`. On every push to a branch
+  platform; for the frontend, `pnpm typecheck` and `pnpm test`. On every push to a branch
   other than `main`, and on pull requests, CI runs the tests on Linux and on
-  Windows, clippy and the typecheck, and installs and starts the app on
+  Windows, clippy, the typecheck and the frontend's tests, and installs and starts the app on
   Windows.
 - **A rule the change adds, or a bug it fixes, gets a test** that fails without
   the change; watch it fail once. Plain wiring and wording need none.
