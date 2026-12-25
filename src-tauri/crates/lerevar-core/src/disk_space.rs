@@ -14,6 +14,11 @@ pub fn free_bytes(folder: &Path) -> std::io::Result<u64> {
     if unsafe { libc::statvfs(path.as_ptr(), &mut about) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
+    // Some network and user file systems do not say how large they are, and that is no
+    // full disk.
+    if about.f_blocks == 0 {
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
     #[allow(clippy::unnecessary_cast)] // Not 64 bits wide everywhere.
     Ok((about.f_bavail as u64).saturating_mul(about.f_frsize as u64))
 }
@@ -75,5 +80,12 @@ mod tests {
         assert_eq!(disk_of(&folder).unwrap(), disk_of(&folder).unwrap());
         assert!(free_bytes(&folder.join("lerevar-not-there")).is_err());
         assert!(disk_of(&folder.join("lerevar-not-there")).is_err());
+    }
+
+    /// `/proc` is such a one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_system_that_does_not_say_how_large_it_is_is_not_full() {
+        assert!(free_bytes(Path::new("/proc")).is_err());
     }
 }
