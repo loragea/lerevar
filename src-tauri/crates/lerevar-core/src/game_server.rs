@@ -40,6 +40,7 @@ use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::{
     launch_tes3mp_server, launch_tes3mp_server_requiring, ProcessManager, ProcessRole,
 };
+use crate::server_scripts::sets::StartWith;
 use crate::sync_host::{set_hosting_password_and_name, SyncHostState};
 
 /// How long the loop waits for what.
@@ -88,6 +89,8 @@ struct State {
     launched: Option<Instant>,
     /// What the cfg said when it was launched the last time.
     started_with: Option<Tes3mpServerSettings>,
+    /// The number of the set of server scripts that it was launched with, 0 for none.
+    started_with_scripts: u32,
     /// Since the server went down, until it has stayed up again.
     down: Option<Down>,
 }
@@ -264,6 +267,13 @@ pub fn is_running(ctx: &ServerContext) -> Option<bool> {
 pub(crate) fn started_with(ctx: &ServerContext) -> Option<Tes3mpServerSettings> {
     let settings = ctx.game_server.state().started_with.clone();
     settings.filter(|_| is_running(ctx) == Some(true))
+}
+
+/// The number of the set of server scripts that the game which runs now was started with, and
+/// `None` when none runs.
+pub(crate) fn started_with_scripts(ctx: &ServerContext) -> Option<u32> {
+    let set = ctx.game_server.state().started_with_scripts;
+    (is_running(ctx) == Some(true)).then_some(set)
 }
 
 /// For whoever is to write the server's cfg: [`GameServer::hold`], once a game that was
@@ -473,6 +483,7 @@ fn start(
 
     // Before the stop, so that a refusal leaves a running server up.
     let settings = settings_to_start_with(ctx, root)?;
+    scripts_to_start_with(manager, data_dir)?;
     let manifest = load_manifest(data_dir)?;
 
     manager.stop_blocking(Some(ctx.sink.clone()), id, ProcessRole::Server)?;
@@ -482,6 +493,8 @@ fn start(
     // Once more, as the owner may have changed it during the wait: TES3MP reads
     // the cfg when it is launched, and the sync port has to ask for the same.
     let settings = settings_to_start_with(ctx, root)?;
+    // As a co-admin may have chosen others.
+    let scripts = scripts_to_start_with(manager, data_dir)?;
     let (told, port) = (manifest.tes3mp_server_port, settings.port);
     if told != port {
         log::warn!(
@@ -490,6 +503,10 @@ fn start(
         );
     }
 
+    scripts.clear_left_behind(&ctx.admin_write_lock);
+    scripts.prepare(data_dir, root, || !server.should_run());
+    server.still_wanted()?;
+
     // An apply that ends after this finds the server up and sets it again.
     ctx.tes3mp_plugin_list_stale.store(false, Ordering::Relaxed);
     let (password, name) = (settings.password.clone(), ctx.display_name());
@@ -497,13 +514,16 @@ fn start(
     server.state().started_with = Some(settings);
     let (sink, manager) = (ctx.sink.clone(), Arc::clone(manager));
     let required = &manifest.required_data_files;
+    let lua = scripts.lua_folder();
     if required.is_empty() {
         // One from before manifests carried the list.
-        launch_tes3mp_server(sink, manager, id, root, data_dir)?;
+        launch_tes3mp_server(sink, manager, id, root, data_dir, lua.as_deref())?;
     } else {
-        launch_tes3mp_server_requiring(sink, manager, id, root, required)?;
+        launch_tes3mp_server_requiring(sink, manager, id, root, required, lua.as_deref())?;
     }
     server.note_launch();
+    server.state().started_with_scripts = scripts.number();
+    scripts.note();
     log::info!("{label}TES3MP dedicated server launched for instance \"{id}\" on port {port}");
     Ok(())
 }
@@ -519,6 +539,21 @@ fn settings_to_start_with(
     require_server_password(ctx.open_servers_allowed, &settings.password)
         .map_err(|error| StartError::Refused(format!("{error} Set one in its settings.")))?;
     Ok(settings)
+}
+
+/// The server scripts that co-admins have chosen, if a server may be started with them.
+fn scripts_to_start_with(
+    manager: &ProcessManager,
+    data_dir: &Path,
+) -> Result<StartWith, StartError> {
+    let scripts = StartWith::the_current_set(data_dir).map_err(StartError::Refused)?;
+    match manager.fence().why_not() {
+        Some(why) if scripts.lua_folder().is_some() => Err(StartError::Refused(format!(
+            "It has server scripts, which run only in a fence. {why} Without its scripts it can \
+             start."
+        ))),
+        _ => Ok(scripts),
+    }
 }
 
 /// TES3MP itself only exits when its port is taken, and says why in its own log.

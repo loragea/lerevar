@@ -427,6 +427,7 @@ pub fn launch_instance_server(
         &instance_id,
         Path::new(&instance.path),
         &data_dir,
+        None,
     )?;
     set_hosting_sync_password(&sync_host, &instance_id, password)
 }

@@ -39,7 +39,7 @@ pub(crate) const SERVER_EXE_NAMES: &[&str] =
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn pipe_output(command: &mut Command, working_dir: &Path) {
+pub(super) fn pipe_output(command: &mut Command, working_dir: &Path) {
     command
         .current_dir(working_dir)
         .stdin(Stdio::null())
@@ -86,7 +86,7 @@ fn configure_tes3mp_command(command: &mut Command, working_dir: &Path) {
 /// and what is left of a group whose first process is gone is killed. SIGPIPE ends TES3MP
 /// at the next line that it logs, which may be in the middle of what its scripts write,
 /// once nobody reads its output. TES3MP itself goes on to handle SIGTERM.
-fn let_end_in_order(command: &mut Command) {
+pub(super) fn let_end_in_order(command: &mut Command) {
     // Nobody reads this one on Windows, where the console is typed into.
     if cfg!(not(windows)) {
         command.stdin(Stdio::piped());
@@ -323,13 +323,14 @@ pub fn launch_tes3mp_client(
 }
 
 /// Launches the dedicated server and has it require the plugins that are on disk
-/// now.
+/// now. `scripts` is as for [`launch_tes3mp_server_requiring`].
 pub fn launch_tes3mp_server(
     sink: Arc<dyn EventSink>,
     manager: Arc<ProcessManager>,
     instance_id: &str,
     instance_root: &Path,
     data_dir: &Path,
+    scripts: Option<&Path>,
 ) -> Result<(), String> {
     // Called for its side effect only: it writes the launch cfg that
     // `resolve_instance_openmw_config` reads back on the next line. The
@@ -338,16 +339,25 @@ pub fn launch_tes3mp_server(
     let tes3mp_dir = instance_tes3mp_dir(instance_root);
     let resolved = resolve_instance_openmw_config(data_dir)?;
     let required = build_required_data_files(&resolved, &tes3mp_dir)?;
-    launch_tes3mp_server_requiring(sink, manager, instance_id, instance_root, &required)
+    launch_tes3mp_server_requiring(
+        sink,
+        manager,
+        instance_id,
+        instance_root,
+        &required,
+        scripts,
+    )
 }
 
-/// Launches the dedicated server and has it require `required` of players.
+/// Launches the dedicated server and has it require `required` of players. `scripts` is the
+/// folder of the server scripts that co-admins chose, with which it starts only in a fence.
 pub fn launch_tes3mp_server_requiring(
     sink: Arc<dyn EventSink>,
     manager: Arc<ProcessManager>,
     instance_id: &str,
     instance_root: &Path,
     required: &[RequiredDataFileEntry],
+    scripts: Option<&Path>,
 ) -> Result<(), String> {
     let tes3mp_dir = instance_tes3mp_dir(instance_root);
     write_required_data_files(&tes3mp_dir, required)?;
@@ -359,7 +369,7 @@ pub fn launch_tes3mp_server_requiring(
     })?;
 
     let working_dir = exe.parent().unwrap_or(&tes3mp_dir);
-    let mut command = match manager.fence().around(instance_root, &exe)? {
+    let mut command = match manager.fence().around(instance_root, &exe, scripts)? {
         Some(mut fenced) => {
             pipe_output(&mut fenced, working_dir);
             fenced

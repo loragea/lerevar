@@ -34,6 +34,25 @@ pub use settings::{parse_game_server_fence, FenceSettings};
 #[cfg(target_os = "linux")]
 const SCRATCH_BYTES: &str = "67108864";
 
+/// What a trial start has in the place of what belongs to the real server.
+pub(crate) struct TrialFolders {
+    /// For `server/data`.
+    pub data: PathBuf,
+    /// For `profile/`.
+    pub profile: PathBuf,
+    /// For `tes3mp-server-default.cfg`.
+    pub cfg: PathBuf,
+}
+
+/// A game server that is to be started.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct Running<'a> {
+    instance_root: &'a Path,
+    exe: &'a Path,
+    scripts: Option<&'a Path>,
+    trial: Option<&'a TrialFolders>,
+}
+
 /// Whether the game servers of this process run in a fence. Without [`Fence::try_out`] they
 /// do not, as on the desktop.
 #[derive(Debug, Clone)]
@@ -119,18 +138,54 @@ impl Fence {
 
     /// The command that runs `exe`, the program of the server in `instance_root`, in the
     /// fence. `None` when servers run without. An error is no reason to do without.
+    ///
+    /// `scripts` is the folder of the server scripts that co-admins chose. They run in the
+    /// fence or not at all.
     pub(super) fn around(
         &self,
         instance_root: &Path,
         exe: &Path,
+        scripts: Option<&Path>,
     ) -> Result<Option<Command>, String> {
+        let running = Running {
+            instance_root,
+            exe,
+            scripts,
+            trial: None,
+        };
+        match (&self.0, scripts) {
+            (State::No { why, .. }, Some(_)) => Err(why.clone()),
+            (State::No { .. }, None) => Ok(None),
+            _ => self.command(&running).map(Some),
+        }
+    }
+
+    /// The same for a server that is only to show whether it starts with `scripts`. It has
+    /// no network, sees `own` where it would write, and writes nothing else, not even where
+    /// the owner has opened the fence.
+    pub(super) fn for_trial(
+        &self,
+        instance_root: &Path,
+        exe: &Path,
+        scripts: &Path,
+        own: &TrialFolders,
+    ) -> Result<Command, String> {
+        self.command(&Running {
+            instance_root,
+            exe,
+            scripts: Some(scripts),
+            trial: Some(own),
+        })
+    }
+
+    fn command(&self, running: &Running) -> Result<Command, String> {
         match &self.0 {
             State::Up {
                 settings,
                 bwrap: program,
                 limits,
-            } => bwrap::around(program, *limits, settings, instance_root, exe).map(Some),
-            State::No { .. } => Ok(None),
+            } => bwrap::around(program, *limits, settings, running),
+            State::No { why, .. } => Err(why.clone()),
         }
     }
 
