@@ -138,3 +138,10 @@ test("a choice whose answer was lost is known by what the server has", () => {
   assert.ok(!hasTaken(HOUSES, sent));
   assert.ok(!hasTaken(now.slice(1), sent));
 });
+
+test("settings that were sent are not taken for granted", () => {
+  // The host lists no settings, so this looks the same whoever changed what.
+  const settings = new Map([["days", 3]]);
+  const sent = choicesOf(HOUSES, withSettings(NO_CHANGES, "bank", settings));
+  assert.ok(!hasTaken(HOUSES, sent));
+});

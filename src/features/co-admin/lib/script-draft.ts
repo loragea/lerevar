@@ -197,7 +197,10 @@ export function choicesOf(
   return [...stays, ...added];
 }
 
-/** Whether the server has what it was sent, when its answer was lost on the way. */
+/**
+ * Whether the server has what it was sent, when its answer was lost on the way. With new
+ * settings nobody can tell, since the host does not list them: they are to be sent again.
+ */
 export function hasTaken(
   scripts: AdminServerScript[],
   sent: AdminScriptChoice[],
@@ -211,6 +214,7 @@ export function hasTaken(
     );
   const names = new Set(sent.map(({ name }) => name));
   return (
+    sent.every(({ settings }) => Object.keys(settings).length === 0) &&
     sent.every(isIn) &&
     scripts.every(({ name, addedUnasked }) => addedUnasked || names.has(name))
   );
