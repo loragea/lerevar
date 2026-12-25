@@ -529,7 +529,7 @@ fn start(
     // the cfg when it is launched, and the sync port has to ask for the same.
     let settings = settings_to_start_with(ctx, root)?;
     // As a co-admin may have chosen others.
-    let scripts = scripts_to_start_with(manager, data_dir)?;
+    let mut scripts = scripts_to_start_with(manager, data_dir)?;
     let (told, port) = (manifest.tes3mp_server_port, settings.port);
     if told != port {
         log::warn!(

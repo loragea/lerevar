@@ -11,22 +11,30 @@ use crate::instance_setup::{instance_tes3mp_dir, server_home, OpenFolder};
 use crate::server_scripts::worlds::copy_world;
 use crate::server_scripts::Recipe;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Started {
     set: u32,
+    /// Its files could not be put into `server/data`, so the next start tries again.
+    #[serde(default)]
+    lacks_files: bool,
 }
 
 /// The set that the game was started with the last time, also by a daemon before this one.
 /// `None` for a game that never had one.
 pub(crate) fn started(sets: &Sets) -> Option<u32> {
-    let started: Option<Started> = read_json(&sets.0.join("started.json")).ok()?;
-    started.map(|started| started.set)
+    read_started(sets).map(|started| started.set)
+}
+
+fn read_started(sets: &Sets) -> Option<Started> {
+    read_json(&sets.0.join("started.json")).ok()?
 }
 
 /// The set that a game is about to be started with.
 pub(crate) struct StartWith {
     sets: Sets,
     set: Option<Set>,
+    lacks_files: bool,
 }
 
 impl StartWith {
@@ -34,7 +42,11 @@ impl StartWith {
     pub fn the_current_set(data_dir: &Path) -> Result<Self, String> {
         let sets = Sets::of(data_dir);
         match sets.current() {
-            Ok(set) => Ok(Self { sets, set }),
+            Ok(set) => Ok(Self {
+                sets,
+                set,
+                lacks_files: false,
+            }),
             Err(error) => Err(format!(
                 "Which scripts it has is not known. Choose earlier ones, or none, under its \
                  scripts. {error}."
@@ -74,15 +86,24 @@ impl StartWith {
 
     /// Everything that comes before the game, which does not run. Nothing here keeps it from
     /// starting: what goes wrong is in the log.
-    pub fn prepare(&self, data_dir: &Path, instance_root: &Path, ending: impl Fn() -> bool) {
-        if started(&self.sets).unwrap_or(0) == self.number() {
+    pub fn prepare(&mut self, data_dir: &Path, instance_root: &Path, ending: impl Fn() -> bool) {
+        let started = read_started(&self.sets);
+        let is_new = started.as_ref().map_or(0, |started| started.set) != self.number();
+        if !is_new && !started.is_some_and(|started| started.lacks_files) {
             return;
         }
         let tes3mp = instance_tes3mp_dir(instance_root);
-        // It logs why there is none, and co-admins see it with the scripts.
-        let _ = copy_world(data_dir, &tes3mp, ending);
-        if let Err(error) = self.bring_data(&tes3mp) {
-            log::error!("The files that come with server scripts are not in server/data: {error}");
+        if is_new {
+            // It logs why there is none, and co-admins see it with the scripts.
+            let _ = copy_world(data_dir, &tes3mp, ending);
+        }
+        let brought = self.bring_data(&tes3mp);
+        self.lacks_files = brought.is_err();
+        if let Err(error) = brought {
+            log::error!(
+                "The files that come with server scripts are not in server/data. The next start \
+                 tries again: {error}"
+            );
         }
     }
 
@@ -106,11 +127,15 @@ impl StartWith {
 
     /// The game has been started with it.
     pub fn note(&self) {
-        let set = self.number();
-        if started(&self.sets).unwrap_or(0) == set {
+        let now = Started {
+            set: self.number(),
+            lacks_files: self.lacks_files,
+        };
+        let before = read_started(&self.sets).unwrap_or_default();
+        if before == now {
             return;
         }
-        if let Err(error) = write_json(&self.sets.0.join("started.json"), &Started { set }) {
+        if let Err(error) = write_json(&self.sets.0.join("started.json"), &now) {
             log::error!("Cannot note which scripts the game was started with: {error}");
         }
     }

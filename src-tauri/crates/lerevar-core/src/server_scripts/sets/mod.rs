@@ -437,6 +437,36 @@ mod tests {
         assert!(sets.left_behind().is_empty());
     }
 
+    #[test]
+    fn files_that_could_not_be_brought_are_brought_at_the_next_start() {
+        let scratch = scratch();
+        let home = scratch.0.join("tes3mp/server");
+        std::fs::create_dir_all(home.join("data")).unwrap();
+        let cfg = "[Plugins]\nhome = ./server\n";
+        std::fs::write(scratch.0.join("tes3mp/tes3mp-server-default.cfg"), cfg).unwrap();
+        let data_dir = scratch.0.join("data");
+        let sets = Sets::of(&data_dir);
+        count(&sets, &[script()]);
+        let start = || {
+            let mut start = StartWith::the_current_set(&data_dir).unwrap();
+            start.prepare(&data_dir, &scratch.0, || false);
+            start.note();
+            assert_eq!(started(&sets), Some(1));
+        };
+        // Something else lies in the place of the folder.
+        let custom = home.join("data/custom");
+        std::fs::write(&custom, "").unwrap();
+        start();
+        std::fs::remove_file(&custom).unwrap();
+        start();
+        let brought = custom.join("hello.json");
+        assert_eq!(std::fs::read(&brought).unwrap(), b"hello.json");
+        // Once they were there they are the script's.
+        std::fs::remove_file(&brought).unwrap();
+        start();
+        assert!(!brought.exists());
+    }
+
     /// A script writes there, and the host then reads and writes there by itself.
     #[cfg(unix)]
     #[test]
