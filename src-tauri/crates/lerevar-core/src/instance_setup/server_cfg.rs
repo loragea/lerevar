@@ -276,6 +276,7 @@ impl ServerCfg<'_> {
 }
 
 /// Whether the server in `tes3mp_dir` reports to TES3MP's public list.
+#[cfg(target_os = "linux")]
 pub(crate) fn is_listed_publicly(tes3mp_dir: &Path) -> bool {
     let cfg = find_server_defaults_cfg(tes3mp_dir).ok();
     let contents = cfg.and_then(|cfg| std::fs::read_to_string(cfg).ok());

@@ -15,6 +15,8 @@ pub(crate) use required_data_files::{
     file_crc32_hex, find_tes3mp_server_data_dir, openmw_runtime_version, parse_openmw_version,
     BUILTIN_OMWSCRIPTS,
 };
+#[cfg(target_os = "linux")]
+pub(crate) use server_cfg::is_listed_publicly;
 pub use server_cfg::{
     apply_server_defaults, clear_beside_server_cfg, create_instance_data_dir, instance_tes3mp_dir,
     read_tes3mp_client_settings, read_tes3mp_server_settings, update_server_connection_settings,
@@ -22,7 +24,7 @@ pub use server_cfg::{
     Tes3mpServerSettings, INSTANCE_TES3MP_DIR,
 };
 pub(crate) use server_cfg::{
-    find_client_defaults_cfg, find_server_defaults_cfg, is_listed_publicly, left_beside_server_cfg,
-    server_home, written_server_home, ServerCfg,
+    find_client_defaults_cfg, find_server_defaults_cfg, left_beside_server_cfg, server_home,
+    written_server_home, ServerCfg,
 };
 pub use server_password::{password_to_host_with, require_server_password};

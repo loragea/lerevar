@@ -88,8 +88,9 @@ fn configure_tes3mp_command(command: &mut Command, working_dir: &Path) {
 /// once nobody reads its output. TES3MP itself goes on to handle SIGTERM.
 fn let_end_in_order(command: &mut Command) {
     // Nobody reads this one on Windows, where the console is typed into.
-    #[cfg(not(windows))]
-    command.stdin(Stdio::piped());
+    if cfg!(not(windows)) {
+        command.stdin(Stdio::piped());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
