@@ -548,7 +548,7 @@ mod tests {
         );
         assert_eq!(chosen(&[d, c.clone()], &known).unwrap(), ["d", "c"]);
 
-        let refused = chosen(&[a.clone()], &[b]).unwrap_err();
+        let refused = chosen(std::slice::from_ref(&a), &[b]).unwrap_err();
         assert!(
             refused.message.contains("b needs the script c"),
             "{refused:?}"
