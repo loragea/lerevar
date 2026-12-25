@@ -830,7 +830,8 @@ daemon:
 2 GiB of the disk stay free besides, so that the world can still be saved. An upload that
 would take of those is a `507`, before its first byte where that can be known: the archive
 and what is in it are both there while it is unpacked. The answer says how much is free and
-how much it takes.
+how much it takes. An apply moves what is staged and needs next to no room. It is refused,
+with nothing changed, if less than 256 MiB are free and it deletes nothing that makes room.
 
 **Set the load order.** The body is exactly the `load-order.json` document the
 desktop app writes, so the rules are that file's rules; on top of them an entry
