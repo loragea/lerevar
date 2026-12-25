@@ -38,4 +38,10 @@ allowServersWithoutPassword?: boolean,
  * ([`crate::hosted_servers::parse_game_ports`]). The app has no use for it
  * and keeps it when it writes the file.
  */
-gamePorts?: string | null, };
+gamePorts?: string | null, 
+/**
+ * How far the owner of a headless host opens the fence round its game servers, or
+ * `false` for none ([`crate::process_manager::parse_game_server_fence`]). Kept by the
+ * app like `game_ports`, whatever it says: only the daemon has to understand it.
+ */
+gameServerFence?: unknown, };

@@ -25,7 +25,9 @@ use lerevar_core::hosted_servers::{
 use lerevar_core::instance_data::{load_load_order, load_order_path};
 use lerevar_core::instance_setup::{clear_beside_server_cfg, instance_tes3mp_dir};
 use lerevar_core::lerevar_server::state::{log_label, ServerContext};
-use lerevar_core::process_manager::{find_tes3mp_server_exe, ProcessManager};
+use lerevar_core::process_manager::{
+    find_tes3mp_server_exe, parse_game_server_fence, Fence, FenceSettings, ProcessManager,
+};
 use lerevar_core::runtime::{server_build, RuntimeHint};
 use lerevar_core::sync_host::{
     activate_hosting, deactivate_hosting, new_shared_hosting_manifest_cache, new_shared_sync_host,
@@ -172,6 +174,46 @@ pub struct Wishes {
     pub first_hint: Option<RuntimeHint>,
     pub first_root: PathBuf,
     pub first_data_dir: PathBuf,
+    /// Tried out once, and round every game server.
+    pub fence: Fence,
+}
+
+/// What lies on this host that is not for any server to have. `others_files` are of the
+/// host too, and known to the command line alone.
+fn kept_by_the_host(
+    resolved: &ResolvedConfig,
+    first_data_dir: &Path,
+    others_files: Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    let config = &resolved.config;
+    let mut kept = others_files;
+    kept.push(resolved.path.clone());
+    kept.extend(std::env::current_exe().ok());
+    kept.extend(config.morrowind_data_files.iter().map(PathBuf::from));
+    let load_order = load_load_order(first_data_dir).ok();
+    let base_game = load_order.and_then(|load_order| load_order.base_game_data);
+    kept.extend(base_game.map(PathBuf::from));
+    for instance in [&config.owned_instances, &config.synced_instances]
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        kept.extend([PathBuf::from(&instance.path), (&instance.data_dir).into()]);
+    }
+    kept
+}
+
+/// What the config says of the fence round the game servers. `None` when its owner wants
+/// none.
+pub fn fence_settings(
+    resolved: &ResolvedConfig,
+    first_data_dir: &Path,
+    others_files: Vec<PathBuf>,
+) -> Result<Option<FenceSettings>, String> {
+    let mut kept = kept_by_the_host(resolved, first_data_dir, others_files);
+    let root_path = resolved.config.root_path.iter();
+    kept.extend(root_path.filter(|path| !path.is_empty()).map(PathBuf::from));
+    parse_game_server_fence(resolved.config.game_server_fence.as_ref(), &kept)
 }
 
 /// The servers that are hosted, and the loop that keeps each game server running.
@@ -324,20 +366,7 @@ impl Host {
         let game_ports = config.game_ports.as_deref();
         let game_ports = game_ports.map(parse_game_ports).transpose()?;
 
-        let mut kept = others_files;
-        kept.push(self.resolved.path.clone());
-        kept.extend(std::env::current_exe().ok());
-        kept.extend(config.morrowind_data_files.iter().map(PathBuf::from));
-        let load_order = load_load_order(&self.wishes.first_data_dir).ok();
-        let base_game = load_order.and_then(|load_order| load_order.base_game_data);
-        kept.extend(base_game.map(PathBuf::from));
-        for instance in [&config.owned_instances, &config.synced_instances]
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            kept.extend([PathBuf::from(&instance.path), (&instance.data_dir).into()]);
-        }
+        let kept = kept_by_the_host(&self.resolved, &self.wishes.first_data_dir, others_files);
         Ok(Management::new(
             root_path.into(),
             FirstServer {
@@ -447,12 +476,13 @@ impl Runner for Host {
         let sink = Arc::new(LogEventSink {
             label: label.clone(),
         });
+        let process_manager = ProcessManager::ending_whole_groups().fenced(wishes.fence.clone());
         let ctx =
             ServerContext::builder(new_shared_sync_host(), new_shared_hosting_manifest_cache())
                 .with_name(&server.name)
                 .with_display_name(&server.display_name, server.listed_in())
                 .with_sink(sink.clone())
-                .with_process_manager(Arc::new(ProcessManager::ending_whole_groups()))
+                .with_process_manager(Arc::new(process_manager))
                 .with_open_servers_allowed(resolved.config.allow_servers_without_password)
                 // The co-admins of the first server are those of the whole host.
                 .with_admins_file(admins_file_path(&wishes.first_data_dir))

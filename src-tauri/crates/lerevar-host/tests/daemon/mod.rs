@@ -126,6 +126,8 @@ pub fn instance(label: &str, game_port: u16, with_server: bool) -> PathBuf {
         "syncedInstances": null,
         "rootPath": root,
         "syncPort": 25567,
+        // The pids that the stand-ins write down are to be those that are seen here.
+        "gameServerFence": false,
     });
     std::fs::write(root.join("config.json"), config.to_string()).unwrap();
     root
@@ -206,7 +208,7 @@ impl Daemon {
         Self::started(root, sync_port, command)
     }
 
-    fn started(root: PathBuf, sync_port: u16, mut command: Command) -> Self {
+    pub fn started(root: PathBuf, sync_port: u16, mut command: Command) -> Self {
         let mut child = command.spawn().unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
         let lines = BufReader::new(child.stderr.take().unwrap()).lines();

@@ -188,6 +188,7 @@ lerevar-host --check
             "load order",
             "WARNING",
             "manifest",
+            "fence",
             "result"
         ],
         "{said}"

@@ -275,6 +275,15 @@ impl ServerCfg<'_> {
     }
 }
 
+/// Whether the server in `tes3mp_dir` reports to TES3MP's public list.
+pub(crate) fn is_listed_publicly(tes3mp_dir: &Path) -> bool {
+    let cfg = find_server_defaults_cfg(tes3mp_dir).ok();
+    let contents = cfg.and_then(|cfg| std::fs::read_to_string(cfg).ok());
+    let contents = contents.unwrap_or_default();
+    let listed = cfg_value(&contents, CfgSection::MasterServer, "enabled");
+    listed.is_some_and(|listed| without_comment(listed).eq_ignore_ascii_case("true"))
+}
+
 /// What stands behind the number in `line`, which stays. To TES3MP a `#` behind any
 /// other value is part of it.
 fn comment_of<'a>(name: &str, line: &'a str) -> &'a str {

@@ -102,6 +102,7 @@ pub fn load_or_create_lerevar_config_at(config_path: &Path) -> Result<LerevarCon
             trusted_runtime_repos: Vec::new(),
             allow_servers_without_password: false,
             game_ports: None,
+            game_server_fence: None,
         };
         std::fs::write(
             config_path,
@@ -917,6 +918,7 @@ mod tests {
             trusted_runtime_repos: Vec::new(),
             allow_servers_without_password: false,
             game_ports: None,
+            game_server_fence: None,
         };
         std::fs::write(&path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
 
@@ -945,11 +947,11 @@ mod tests {
     /// The owner of a headless host writes it by hand, and may open the same
     /// config in the app.
     #[test]
-    fn the_app_keeps_a_headless_hosts_game_ports() {
+    fn the_app_keeps_what_only_a_headless_host_uses() {
         let scratch = scratch("game-ports");
         let path = scratch.0.join("config.json");
-        let with_ports = LEGACY_CONFIG.replacen('{', r#"{"gamePorts": "25566-25570","#, 1);
-        std::fs::write(&path, with_ports).unwrap();
+        let only_a_host = r#"{"gamePorts": "25566-25570", "gameServerFence": {"tcp": true},"#;
+        std::fs::write(&path, LEGACY_CONFIG.replacen('{', only_a_host, 1)).unwrap();
         let state = Mutex::new(AppState {
             lerevar_config: load_lerevar_config_at(&path).unwrap(),
             lerevar_config_path: path.display().to_string(),
@@ -963,9 +965,11 @@ mod tests {
             "{written}"
         );
         assert!(written.contains("allowServersWithoutPassword"), "{written}");
-        assert!(!serde_json::to_string(&LerevarConfig::default())
-            .unwrap()
-            .contains("gamePorts"));
+        let written: LerevarConfig = serde_json::from_str(&written).unwrap();
+        let fence = serde_json::json!({"tcp": true});
+        assert_eq!(written.game_server_fence, Some(fence));
+        let default = serde_json::to_string(&LerevarConfig::default()).unwrap();
+        assert!(!default.contains("gamePorts") && !default.contains("gameServerFence"));
     }
 
     /// The join path names an instance after the host's; two hosts using the
@@ -998,6 +1002,7 @@ mod tests {
             trusted_runtime_repos: Vec::new(),
             allow_servers_without_password: false,
             game_ports: None,
+            game_server_fence: None,
         };
 
         assert_eq!(

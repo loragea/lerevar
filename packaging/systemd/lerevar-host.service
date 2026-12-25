@@ -61,6 +61,8 @@ TimeoutStopSec=30
 # Filesystem: the daemon writes inside the instance tree (manifest, TES3MP's
 # requiredDataFiles.json, server config.lua, world/player saves) but never
 # writes its config file. Point ReadWritePaths at wherever the instances live.
+# The daemon puts each game server into a fence of its own on top of this, made of
+# namespaces: RestrictNamespaces= or a SystemCallFilter= without @mount would take it away.
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/srv/lerevar

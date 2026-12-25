@@ -150,6 +150,12 @@ pub struct LerevarConfig {
     /// and keeps it when it writes the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_ports: Option<String>,
+    /// How far the owner of a headless host opens the fence round its game servers, or
+    /// `false` for none ([`crate::process_manager::parse_game_server_fence`]). Kept by the
+    /// app like `game_ports`, whatever it says: only the daemon has to understand it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "unknown")]
+    pub game_server_fence: Option<serde_json::Value>,
 }
 
 impl LerevarConfig {

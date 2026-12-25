@@ -39,12 +39,16 @@ pub(crate) const SERVER_EXE_NAMES: &[&str] =
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn configure_tes3mp_command(command: &mut Command, working_dir: &Path) {
+fn pipe_output(command: &mut Command, working_dir: &Path) {
     command
         .current_dir(working_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+}
+
+fn configure_tes3mp_command(command: &mut Command, working_dir: &Path) {
+    pipe_output(command, working_dir);
 
     // Console-subsystem children otherwise get a blank terminal when launched from
     // our GUI app. Output is still captured via the pipes above.
@@ -363,8 +367,18 @@ pub fn launch_tes3mp_server_requiring(
         )
     })?;
 
-    let mut command = Command::new(&exe);
-    configure_tes3mp_command(&mut command, exe.parent().unwrap_or(&tes3mp_dir));
+    let working_dir = exe.parent().unwrap_or(&tes3mp_dir);
+    let mut command = match manager.fence().around(instance_root, &exe)? {
+        Some(mut fenced) => {
+            pipe_output(&mut fenced, working_dir);
+            fenced
+        }
+        None => {
+            let mut command = Command::new(&exe);
+            configure_tes3mp_command(&mut command, working_dir);
+            command
+        }
+    };
     let_end_in_order(&mut command);
     direct_server(&mut command, instance_root)?;
 

@@ -22,7 +22,7 @@ pub use server_cfg::{
     Tes3mpServerSettings, INSTANCE_TES3MP_DIR,
 };
 pub(crate) use server_cfg::{
-    find_client_defaults_cfg, find_server_defaults_cfg, left_beside_server_cfg, server_home,
-    written_server_home, ServerCfg,
+    find_client_defaults_cfg, find_server_defaults_cfg, is_listed_publicly, left_beside_server_cfg,
+    server_home, written_server_home, ServerCfg,
 };
 pub use server_password::{password_to_host_with, require_server_password};
