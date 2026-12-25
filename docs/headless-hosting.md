@@ -1521,6 +1521,19 @@ of a script that is there already. `remove <name>` takes a script out, with all 
 work without it, and `remove --all` takes out all of them. A server that has scripts does not
 start on a host that has lost its fence. `remove --all` still works there, and lets it start.
 
+Lerevar does not know every script. This has the host look for others at one of the addresses
+that the owner allows, and adds one of them:
+
+```
+lerevar-cli admin --host $H scripts available --source https://github.com/…
+lerevar-cli admin --host $H scripts add arenaBets --source https://github.com/…
+```
+
+Where the host cannot find out how a script is loaded, the list says what to add to the second
+line: `--line` with the line from the script's description that has `require` in it, or
+`--needs` with the names of the other scripts that it needs. `--file` names a file that the host
+does not take for a script.
+
 A script can still fail later, with players in the game, and then the game stops and is started
 again. `scripts` then begins with the name of the script, its error and what to do:
 

@@ -7,15 +7,16 @@ use std::collections::BTreeSet;
 use std::io::Write;
 
 use lerevar_core::admin::{
-    AdminOfferedScript, AdminScriptChoice, AdminScriptSetting, AdminScriptSettings,
-    AdminScriptSource, AdminScriptSources, AdminScriptVersion, AdminScriptsBack,
-    AdminScriptsChange, AdminServerScript, AdminServerScripts,
+    AdminFoundScript, AdminFoundScripts, AdminOfferedScript, AdminScriptChoice, AdminScriptSetting,
+    AdminScriptSettings, AdminScriptSource, AdminScriptSources, AdminScriptVersion,
+    AdminScriptsBack, AdminScriptsChange, AdminServerScript, AdminServerScripts,
 };
 use lerevar_core::admin_client::scripts::{
-    change_scripts, dismiss_problem, read_script_settings, read_scripts, read_sources,
+    change_scripts, dismiss_problem, read_found, read_script_settings, read_scripts, read_sources,
     read_versions, take_back,
 };
 use lerevar_core::admin_client::{host_words, AdminClient, AdminProblem, AdminProblemKind};
+use lerevar_core::server_scripts::work_out::Answers;
 use serde_json::{Map, Value};
 
 use super::{raw, render_scripts as render, token};
@@ -48,7 +49,20 @@ pub async fn run(
                 render::scripts(&has, address, out)
             })
         }
-        Some(ScriptsAction::Available) => {
+        Some(ScriptsAction::Available {
+            source: Some(asked),
+        }) => {
+            let sources = sources_of(client, options).await?;
+            let source = find_source(&sources, asked)?;
+            let host = host_of(client, options)?;
+            let host = host.as_ref().unwrap_or(client);
+            let (_, mut found) = found_in(host, &source.address).await?;
+            found.scripts.retain(|script| !is_offered(script, source));
+            show(options, &found, out, |out| {
+                render::found(&found, &source.address, out)
+            })
+        }
+        Some(ScriptsAction::Available { source: None }) => {
             let has = scripts_of(client).await?;
             let sources = sources_of(client, options).await?;
             show(options, &sources, out, |out| {
@@ -59,11 +73,40 @@ pub async fn run(
             name,
             version,
             source,
+            file,
+            line,
+            needs,
         }) => {
             let has = changeable(client).await?;
             let host = host_of(client, options)?;
             let host = host.as_ref().unwrap_or(client);
             let sources = read_sources(host).await?.ok_or(TOO_OLD)?;
+            let told = file.is_some() || line.is_some() || needs.is_some();
+            if let Some(asked) = source {
+                let source = find_source(&sources, asked)?;
+                let mut offers = source.scripts.iter();
+                if told || !offers.any(|one| one.recipe.name == *name) {
+                    let needs = needs.as_deref().map(|needs| {
+                        let names = needs.split(',').map(str::trim);
+                        let names = names.filter(|name| !name.is_empty());
+                        names.map(str::to_string).collect()
+                    });
+                    let said = Answers {
+                        file: file.clone().unwrap_or_default(),
+                        line: line.clone(),
+                        needs,
+                    };
+                    let (chosen, new) =
+                        worked_out(host, source, name, version.as_deref(), said, &has).await?;
+                    let mut wanted = choices(&has.scripts);
+                    wanted.retain(|one| one.name != *name);
+                    wanted.extend(new);
+                    let now = change(client, &has, wanted).await?;
+                    return show(options, &now, out, |out| {
+                        render::added(name, &chosen, &has, &now, address, out)
+                    });
+                }
+            }
             let (offered, source) = find_offered(&sources, name, source.as_deref())?;
             if !offered.lacks.is_empty() {
                 return Err(format!(
@@ -333,6 +376,132 @@ fn leaving_with<'a>(scripts: &'a [AdminServerScript], name: &'a str) -> BTreeSet
     }
 }
 
+fn is_address(source: &AdminScriptSource, asked: &str) -> bool {
+    let plain = |address: &str| address.trim_end_matches('/').to_ascii_lowercase();
+    plain(&source.address) == plain(asked)
+}
+
+fn find_source<'a>(
+    sources: &'a AdminScriptSources,
+    asked: &str,
+) -> Result<&'a AdminScriptSource, String> {
+    if sources.sources.is_empty() {
+        return Err(render::NO_SOURCES.to_string());
+    }
+    let mut all = sources.sources.iter();
+    all.find(|source| is_address(source, asked)).ok_or_else(|| {
+        format!(
+            "The owner of this host has not allowed {asked}. They can do that in a shell on the \
+             host, with `lerevar-host scripts approve`."
+        )
+    })
+}
+
+/// Whether Lerevar knows a script that was found.
+fn is_offered(script: &AdminFoundScript, source: &AdminScriptSource) -> bool {
+    let path = script.recipe.as_ref().map(|recipe| &recipe.path);
+    let mut offers = source.scripts.iter();
+    offers.any(|one| one.recipe.name == script.name && Some(&one.recipe.path) == path)
+}
+
+/// What is in the newest version of a source, and which one that is.
+async fn found_in(host: &AdminClient, source: &str) -> Result<(String, AdminFoundScripts), String> {
+    eprintln!("The host reads through all that is there. That takes some seconds.");
+    let newest = newest(host, source, "", source).await?;
+    let found = read_found(host, source, &newest.commit, None).await?;
+    Ok((newest.commit, found))
+}
+
+async fn newest(
+    host: &AdminClient,
+    source: &str,
+    path: &str,
+    of: &str,
+) -> Result<AdminScriptVersion, String> {
+    let versions = read_versions(host, source, path).await?;
+    let newest = versions.into_iter().next();
+    newest.ok_or_else(|| format!("The host knows no version of {}.", host_words(of)))
+}
+
+/// A script that Lerevar does not know with what it needs from the same source, each with its
+/// recipe, and the version of the script itself. `said.file` may be empty.
+async fn worked_out(
+    host: &AdminClient,
+    source: &AdminScriptSource,
+    name: &str,
+    version: Option<&str>,
+    mut said: Answers,
+    has: &AdminServerScripts,
+) -> Result<(AdminScriptVersion, Vec<AdminScriptChoice>), String> {
+    let address = &source.address;
+    let (commit, found) = found_in(host, address).await?;
+    let by_name = found.scripts.iter().find(|script| script.name == name);
+    let is_told = !said.file.is_empty() || said.line.is_some() || said.needs.is_some();
+    if said.file.is_empty() {
+        let script = by_name.ok_or_else(|| {
+            format!(
+                "The host finds no script {name:?} there. `scripts available --source {address}` \
+                 lists what it finds, and --file says which file it is."
+            )
+        })?;
+        said.file = script.file.clone();
+    }
+    let answered = match is_told {
+        true => {
+            read_found(host, address, &commit, Some(&said))
+                .await?
+                .scripts
+        }
+        false => Vec::new(),
+    };
+    let script = answered
+        .first()
+        .or(by_name)
+        .ok_or("The host has no answer.")?;
+    if script.name != name {
+        return Err(format!(
+            "The host calls this script {}. Add it by that name.",
+            host_words(&script.name)
+        ));
+    }
+
+    let mut chosen = None;
+    let mut choices = Vec::new();
+    let mut wanted = vec![script];
+    let mut at = 0;
+    while let Some(script) = wanted.get(at).copied() {
+        at += 1;
+        let recipe = script
+            .recipe
+            .as_ref()
+            .ok_or_else(|| render::question(script, address))?;
+        let of_it = match version.filter(|_| at == 1) {
+            Some(asked) => {
+                let versions = read_versions(host, address, &recipe.path).await?;
+                find_version(versions, asked, name)?
+            }
+            None => newest(host, address, &recipe.path, &recipe.name).await?,
+        };
+        choices.push(AdminScriptChoice {
+            name: recipe.name.clone(),
+            source: address.clone(),
+            commit: of_it.commit.clone(),
+            recipe: Some(recipe.clone()),
+            settings: Map::new(),
+        });
+        chosen.get_or_insert(of_it);
+        for need in &recipe.needs {
+            let is_there = has.scripts.iter().any(|one| one.name == *need)
+                || wanted.iter().any(|one| one.name == *need);
+            // The host brings along what Lerevar knows, and says what nobody does.
+            let beside = found.scripts.iter().find(|one| one.name == *need);
+            wanted.extend(beside.filter(|one| !is_there && !is_offered(one, source)));
+        }
+    }
+    let chosen = chosen.ok_or("The host has no answer.")?;
+    Ok((chosen, choices))
+}
+
 fn find_offered<'a>(
     sources: &'a AdminScriptSources,
     name: &str,
@@ -341,10 +510,7 @@ fn find_offered<'a>(
     if sources.sources.is_empty() {
         return Err(render::NO_SOURCES.to_string());
     }
-    let address = |address: &str| address.trim_end_matches('/').to_ascii_lowercase();
-    let from = |one: &&AdminScriptSource| {
-        source.is_none_or(|source| address(source) == address(&one.address))
-    };
+    let from = |one: &&AdminScriptSource| source.is_none_or(|source| is_address(one, source));
     let found: Vec<_> = sources
         .sources
         .iter()
@@ -360,7 +526,8 @@ fn find_offered<'a>(
         )),
         [] => Err(format!(
             "There is no script {name:?} in what the owner of this host has allowed. `scripts \
-             available` lists all that there are."
+             available` lists those that Lerevar knows, and `scripts available --source \
+             <address>` has the host look for others."
         )),
         _ => Err(format!(
             "There is more than one {name}. Say which with --source: {}",
