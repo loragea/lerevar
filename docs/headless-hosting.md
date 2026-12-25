@@ -996,6 +996,17 @@ curl -X POST -H "$A" -H 'Content-Type: application/json' \
 The world does not go back with them. Neither do the files that scripts keep in
 `server/data/custom`.
 
+**If a script stops the game later,** `problem` names it with its error, until another choice
+counts or somebody has seen it:
+
+```
+curl -X POST -H "$A" "$H/friday/admin/scripts/dismiss"
+```
+
+**A copy of the world** is made at the first start with other scripts, and `worldCopies` says
+from when there is one. With a large world that start takes longer. Only you can
+[put a copy back](#day-2-operations).
+
 **Where they are:** in `data/.lerevar/scripts/` of the server, each choice in a folder of
 `sets/`. Do not change anything there. The game sees the scripts as `/lerevar/scripts`, which
 it cannot write. `server/scripts/customScripts.lua` and `server/scripts/custom` stay yours and

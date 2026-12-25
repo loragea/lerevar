@@ -38,9 +38,12 @@ use crate::instance_setup::{
 };
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::{
-    launch_tes3mp_server, launch_tes3mp_server_requiring, ProcessManager, ProcessRole,
+    launch_tes3mp_server, launch_tes3mp_server_requiring, ChosenScripts, ProcessManager,
+    ProcessRole,
 };
+use crate::server_scripts::problem::{keep_problem, GameOutput};
 use crate::server_scripts::sets::StartWith;
+use crate::server_scripts::Recipe;
 use crate::sync_host::{set_hosting_password_and_name, SyncHostState};
 
 /// How long the loop waits for what.
@@ -78,6 +81,8 @@ pub struct GameServer {
     supervising: AtomicBool,
     should_run: AtomicBool,
     starting_or_stopping: Mutex<()>,
+    /// While a start copies the world, which can take long.
+    is_preparing: AtomicBool,
     /// How many times it was launched.
     launches: AtomicU64,
     state: Mutex<State>,
@@ -89,10 +94,26 @@ struct State {
     launched: Option<Instant>,
     /// What the cfg said when it was launched the last time.
     started_with: Option<Tes3mpServerSettings>,
-    /// The number of the set of server scripts that it was launched with, 0 for none.
-    started_with_scripts: u32,
+    scripts: StartedWithScripts,
     /// Since the server went down, until it has stayed up again.
     down: Option<Down>,
+}
+
+/// The server scripts that the game was launched with the last time.
+#[derive(Default)]
+struct StartedWithScripts {
+    /// The number of the set, 0 for none.
+    set: u32,
+    recipes: Vec<Recipe>,
+    /// `None` for a set without scripts.
+    output: Option<Arc<GameOutput>>,
+}
+
+impl std::fmt::Debug for StartedWithScripts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The output is that of the game, and has its password.
+        write!(f, "StartedWithScripts({})", self.set)
+    }
 }
 
 #[derive(Debug)]
@@ -147,6 +168,12 @@ impl GameServer {
 
     fn should_run(&self) -> bool {
         self.should_run.load(Ordering::SeqCst)
+    }
+
+    /// Whether a start of the game is taking longer than one does, because the world is copied
+    /// before other scripts run in it. Whoever keeps others from something does not wait.
+    pub(crate) fn is_preparing(&self) -> bool {
+        self.is_preparing.load(Ordering::SeqCst)
     }
 
     fn still_wanted(&self) -> Result<(), StartError> {
@@ -272,7 +299,7 @@ pub(crate) fn started_with(ctx: &ServerContext) -> Option<Tes3mpServerSettings> 
 /// The number of the set of server scripts that the game which runs now was started with, and
 /// `None` when none runs.
 pub(crate) fn started_with_scripts(ctx: &ServerContext) -> Option<u32> {
-    let set = ctx.game_server.state().started_with_scripts;
+    let set = ctx.game_server.state().scripts.set;
     (is_running(ctx) == Some(true)).then_some(set)
 }
 
@@ -297,12 +324,13 @@ pub(crate) fn hold_to_write_cfg(ctx: &ServerContext) -> MutexGuard<'_, ()> {
     held
 }
 
-/// Waits until the game server has been launched once, or could not be. Blocking,
-/// for a few seconds at most: that is how long a start waits for the game port.
+/// Waits until the game server has been launched once, or could not be, or its world is being
+/// copied. Blocking, for a few seconds at most: that is how long a start waits for the game
+/// port.
 pub fn wait_for_first_start(ctx: &ServerContext) {
     let server = &ctx.game_server;
     let tried = || server.launches.load(Ordering::SeqCst) > 0 || server.state().down.is_some();
-    while server.is_supervising() && server.should_run() && !tried() {
+    while server.is_supervising() && server.should_run() && !tried() && !server.is_preparing() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -355,6 +383,7 @@ fn look(ctx: &ServerContext) -> Result<bool, String> {
 
     let ended = server.state().launched.take();
     if let Some(launched) = ended {
+        keep_the_problem(ctx, &supervised.data_dir);
         let how = supervised
             .manager
             .last_exit(&supervised.id, ProcessRole::Server)
@@ -391,7 +420,8 @@ fn look(ctx: &ServerContext) -> Result<bool, String> {
 /// one that is down without waiting for the next try.
 ///
 /// Blocking: the old server has time to end in order, and a start that has begun ends
-/// first. The app waits 45 seconds for the answer, and this takes 30 at most.
+/// first. The app waits 45 seconds for the answer, and this takes 30 at most. With the copy of
+/// a large world before it, it can take longer, and goes on when nobody waits any more.
 pub fn restart(ctx: &ServerContext) -> Result<RestartOutcome, StartError> {
     let server = &ctx.game_server;
     let launches = server.launches.load(Ordering::SeqCst);
@@ -481,6 +511,11 @@ fn start(
     let label = &ctx.log_label;
     server.still_wanted()?;
 
+    // One that has just ended by itself, which the loop has not seen yet.
+    if server.state().launched.is_some() && !supervised.is_running()? {
+        keep_the_problem(ctx, data_dir);
+    }
+
     // Before the stop, so that a refusal leaves a running server up.
     let settings = settings_to_start_with(ctx, root)?;
     scripts_to_start_with(manager, data_dir)?;
@@ -504,25 +539,34 @@ fn start(
     }
 
     scripts.clear_left_behind(&ctx.admin_write_lock);
+    server.is_preparing.store(true, Ordering::SeqCst);
     scripts.prepare(data_dir, root, || !server.should_run());
+    server.is_preparing.store(false, Ordering::SeqCst);
     server.still_wanted()?;
 
     // An apply that ends after this finds the server up and sets it again.
     ctx.tes3mp_plugin_list_stale.store(false, Ordering::Relaxed);
     let (password, name) = (settings.password.clone(), ctx.display_name());
+    let chosen = scripts.lua_folder().map(|folder| ChosenScripts {
+        folder,
+        output: GameOutput::new(Some(&password)),
+    });
     set_hosting_password_and_name(&ctx.sync_host, id, password, name)?;
     server.state().started_with = Some(settings);
     let (sink, manager) = (ctx.sink.clone(), Arc::clone(manager));
     let required = &manifest.required_data_files;
-    let lua = scripts.lua_folder();
+    server.state().scripts = StartedWithScripts {
+        set: scripts.number(),
+        recipes: scripts.recipes(),
+        output: chosen.as_ref().map(|chosen| chosen.output.clone()),
+    };
     if required.is_empty() {
         // One from before manifests carried the list.
-        launch_tes3mp_server(sink, manager, id, root, data_dir, lua.as_deref())?;
+        launch_tes3mp_server(sink, manager, id, root, data_dir, chosen.as_ref())?;
     } else {
-        launch_tes3mp_server_requiring(sink, manager, id, root, required, lua.as_deref())?;
+        launch_tes3mp_server_requiring(sink, manager, id, root, required, chosen.as_ref())?;
     }
     server.note_launch();
-    server.state().started_with_scripts = scripts.number();
     scripts.note();
     log::info!("{label}TES3MP dedicated server launched for instance \"{id}\" on port {port}");
     Ok(())
@@ -539,6 +583,32 @@ fn settings_to_start_with(
     require_server_password(ctx.open_servers_allowed, &settings.password)
         .map_err(|error| StartError::Refused(format!("{error} Set one in its settings.")))?;
     Ok(settings)
+}
+
+/// Keeps for co-admins which script stopped the game, which has ended without being asked to.
+fn keep_the_problem(ctx: &ServerContext, data_dir: &Path) {
+    /// How long the last lines of a game that is gone may take to arrive.
+    const PATIENCE: Duration = Duration::from_secs(2);
+
+    // Each game has one end.
+    let StartedWithScripts {
+        set,
+        recipes,
+        output,
+    } = std::mem::take(&mut ctx.game_server.state().scripts);
+    let recipes: Vec<_> = recipes.iter().collect();
+    let problem = output.and_then(|output| output.what_stopped_it(&recipes, PATIENCE));
+    let Some(problem) = problem else {
+        return;
+    };
+    let label = &ctx.log_label;
+    log::error!(
+        "{label}The server script {} stopped the game",
+        problem.script
+    );
+    if let Err(error) = keep_problem(data_dir, set, problem) {
+        log::error!("{label}{error}");
+    }
 }
 
 /// The server scripts that co-admins have chosen, if a server may be started with them.
