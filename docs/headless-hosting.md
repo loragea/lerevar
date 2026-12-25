@@ -37,6 +37,7 @@ own copy of Morrowind. Everything after this part is for looking things up.
 library that a fresh system lacks, `libluajit-5.1-2`:
 
 ```sh
+sudo apt update
 sudo apt install ./lerevar-host_<version>_amd64.deb libluajit-5.1-2 curl
 ```
 
@@ -154,6 +155,7 @@ Every release publishes a Debian package of the daemon and a plain tarball:
 <https://github.com/loragea/lerevar/releases>.
 
 ```sh
+sudo apt update
 sudo apt install ./lerevar-host_<version>_amd64.deb
 ```
 
@@ -176,9 +178,24 @@ instance up first ([below](#set-up-an-instance-without-the-gui)) and then
 
 `lerevar-host --version` should answer straight away.
 
-The package recommends `bubblewrap`, and `apt` installs it along. The daemon runs without
-it, but then a game server can reach whatever the daemon can:
-[The fence round the game server](#the-fence-round-the-game-server).
+`apt` installs two packages along that this one recommends. The daemon runs without them, but
+
+- without `bubblewrap` a game server can reach whatever the daemon can:
+  [The fence round the game server](#the-fence-round-the-game-server);
+- without `libluajit-5.1-2` official TES3MP does not start. `apt` finds it only after an
+  `apt update`, and says nothing when it does not. `--check` names every library that is missing.
+
+**To upgrade,** install the newer package the same way. A daemon that runs is then restarted,
+which ends the game for everyone who is playing, so choose the hour. One that you have stopped
+stays stopped.
+
+The prerelease `v0.2.0-rc` was called `nerevar-host`. That is another package, and this one does
+not take its place or its servers. Remove it first, since both want the same ports.
+
+**To remove it,** `sudo apt remove lerevar-host` ends the game servers in order and takes the
+programs away. Your config in `/etc/lerevar/`, the user `lerevar` and everything in
+`/srv/lerevar` stay, after `apt purge` too. After `remove`, a new installation is enabled as
+before and starts at the next boot. After `purge` it is disabled.
 
 **Not on a Debian derivative?** Three other routes, same contents:
 
@@ -207,7 +224,8 @@ user, `/etc/lerevar/`, and the systemd unit are yours to create — see
 [Run it under systemd](#run-it-under-systemd). The example unit's `ExecStart`
 points at `/usr/local/bin`, which is where the commands above put the binary;
 the packages rewrite it to `/usr/bin`. Install `bubblewrap` too, for
-[the fence](#the-fence-round-the-game-server).
+[the fence](#the-fence-round-the-game-server), and LuaJIT, which official TES3MP needs:
+`libluajit-5.1-2` on Debian and Ubuntu, `luajit` on Fedora and Arch.
 
 ## Set up an instance without the GUI
 
@@ -248,7 +266,12 @@ Unpack a TES3MP release into `tes3mp/`. Of the
 [official releases](https://github.com/TES3MP/TES3MP/releases), take the archive with
 `tes3mp-server` in its name. It is the same build as the one that players get, and of what a
 fresh Debian or Ubuntu lacks it needs only `libluajit-5.1-2`. The full archive has the game
-in it too, whose libraries (Qt and OpenGL among them) its server also asks for.
+in it too, whose libraries (Qt and OpenGL among them) its server also asks for. All of it has to
+belong to the daemon's user, which writes in there:
+
+```sh
+sudo -u lerevar tar -xz -C /srv/lerevar/mundus/tes3mp < tes3mp-server-*.tar.gz
+```
 
 Any layout works as long as
 `tes3mp-server`, `tes3mp-server-default.cfg` and `server/data/` are somewhere
@@ -296,10 +319,10 @@ machine can: co-admins have no way to change it.
 One directory per package under `data/`, each shaped like a Morrowind data
 directory (loose `meshes/`, `textures/`, `.esp`/`.esm` files at the package
 root, and so on) — exactly what the app's data manager builds. Copy them in
-however you like:
+however you like, so that they belong to the user of the daemon. With `rsync`:
 
 ```sh
-sudo -u lerevar rsync -a --delete "Better Bodies/" /srv/lerevar/mundus/data/"Better Bodies"/
+sudo rsync -a --delete --chown=lerevar:lerevar "Better Bodies/" /srv/lerevar/mundus/data/"Better Bodies"/
 ```
 
 Do not put base-game data files in a package — see the mod-redistribution notice
@@ -333,7 +356,9 @@ setting when it starts, so restart it after a change.
 `/etc/lerevar/config.json`, the service-account default the daemon looks for
 when `--config` is not given (a desktop user's per-user GUI config is checked
 first — see [Run it](#run-it)). The daemon **never creates it**: unlike the app,
-there is no onboarding to walk you through.
+there is no onboarding to walk you through. Write it as root, with
+`sudo nano /etc/lerevar/config.json` for example. The user of the daemon has to be able to read
+it.
 
 ```json
 {
@@ -1531,7 +1556,8 @@ of system calls. No root is needed for it.
 - runs 200 processes and threads at most, and none of them outlives it.
 
 **It cannot** read the tokens of co-admins, the key of the certificate, the config, another
-server's files or anybody's home; change its own programs, scripts and settings; make a TCP
+server's files or anybody's home; change its own programs, scripts and settings; make a
+program that runs as the daemon's user for whoever starts it (setuid); make a TCP
 connection, to the daemon or anywhere else; talk to other programs on the host through a local
 socket; or see or signal their processes.
 
@@ -1554,6 +1580,10 @@ So install scripts from people you trust, all the same.
 `--check` tries it, and so does the daemon at its start. Run the check as the user of the
 daemon, since root may be allowed more:
 
+```sh
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json --check
+```
+
 ```
   fence:          works, game servers run away from the rest of the host
 ```
@@ -1575,8 +1605,9 @@ What is in the way, as a rule:
 | A container | Docker's usual settings do not allow namespaces. LXC with nesting does. |
 | Another processor than x86-64 | There is no filter for it yet, and so no fence. |
 
-Restart the daemon after a change. Once the fence has worked at its start, the daemon starts no
-game server without it.
+Restart the daemon after a change. What the service itself found, with the limits of its unit,
+is in its log: `journalctl -u lerevar-host | grep fence`. Once the fence has worked at its start,
+the daemon starts no game server without it.
 
 ### Scripts of your own that need more
 
@@ -1623,7 +1654,8 @@ fails the unit before any port is bound, `Restart=on-failure` covers a crash of
 the daemon itself ([the game server's](#when-the-game-server-goes-down) it handles
 on its own), and the filesystem-hardening block assumes the instances live under
 `/srv/lerevar`. If you harden the unit further, leave user, mount, process, IPC and host name
-namespaces allowed: [the fence](#the-fence-round-the-game-server) is made of them.
+namespaces allowed: [the fence](#the-fence-round-the-game-server) is made of them. Leave
+`RestrictSUIDSGID=` out too: `bubblewrap` 0.12, which Debian 12 and 13 have, does not work with it.
 
 ```sh
 sudo install -m 0644 packaging/systemd/lerevar-host.service /etc/systemd/system/
@@ -1657,7 +1689,7 @@ paths at a directory you own, then `systemctl --user daemon-reload && systemctl
 **Add or update mods.** Copy the package directories in, rescan, restart:
 
 ```sh
-sudo -u lerevar rsync -a "New Mod/" /srv/lerevar/mundus/data/"New Mod"/
+sudo rsync -a --chown=lerevar:lerevar "New Mod/" /srv/lerevar/mundus/data/"New Mod"/
 sudo -u lerevar lerevar-host --config /etc/lerevar/config.json --scan --check
 sudo systemctl restart lerevar-host
 ```

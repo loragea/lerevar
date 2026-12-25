@@ -164,3 +164,97 @@ jobs:
 
       - name: Check that the committed ts-rs bindings are up to date
         run: git diff --exit-code -- src/types
+
+  # The daemon as its owner has it: from the package, under systemd, on the systems that
+  # the package is for. The fence round the game server depends on the unit, on the kernel's
+  # settings and on AppArmor, and no other job sees those. It takes a few minutes, so it runs
+  # only when something that it can catch has changed.
+  host-package:
+    name: package of the daemon
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    outputs:
+      wanted: ${{ steps.changed.outputs.wanted }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: See whether anything about it changed
+        id: changed
+        env:
+          BEFORE: ${{ github.event.before }}
+          TARGET: ${{ github.base_ref || 'dev' }}
+        run: |
+          base="$(git merge-base "origin/$TARGET" HEAD)"
+          # On the target itself: since the last push, or in doubt all of it.
+          if [ "$base" = "$(git rev-parse HEAD)" ]; then base="$BEFORE"; fi
+          if git diff --quiet "$base" HEAD -- packaging .github/workflows/ci.yml \
+            .github/scripts/host-package.sh .github/scripts/in-a-vm.sh \
+            src-tauri/crates/lerevar-core/src/process_manager; then
+            echo "wanted=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "wanted=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.changed.outputs.wanted == 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.changed.outputs.wanted == 'true'
+        with:
+          workspaces: src-tauri
+
+      # Twice, so that there is one to upgrade to.
+      - name: Build the package
+        if: steps.changed.outputs.wanted == 'true'
+        run: |
+          packaging/build-host-deb.sh --out-dir out
+          packaging/build-host-deb.sh --out-dir out --version 999.0.0 \
+            --bin-dir src-tauri/target/release
+
+      - uses: actions/upload-artifact@v4
+        if: steps.changed.outputs.wanted == 'true'
+        with:
+          name: host-package
+          path: out/*.deb
+          retention-days: 1
+
+  host-package-on:
+    name: package of the daemon on ${{ matrix.system }}
+    needs: host-package
+    if: needs.host-package.outputs.wanted == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Ubuntu 22.04
+            image: https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img
+          - system: Ubuntu 24.04
+            image: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+          - system: Debian 12
+            image: https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2
+          - system: Debian 13
+            image: https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TES3MP: https://github.com/TES3MP/TES3MP/releases/download/tes3mp-0.8.1/tes3mp-server-GNU+Linux-x86_64-release-0.8.1-68954091c5-6da3fdea59.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-package
+          path: out
+
+      - name: Install the virtual machine
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils
+
+      - name: Follow the guide
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o out/tes3mp-server.tar.gz "$TES3MP"
+          .github/scripts/in-a-vm.sh "${{ matrix.image }}" .github/scripts/host-package.sh out/*

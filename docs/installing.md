@@ -52,6 +52,7 @@ terminal.
 The daemon package is installed the same way:
 
 ```sh
+sudo apt update
 sudo apt install ./lerevar-host_<version>_amd64.deb
 ```
 

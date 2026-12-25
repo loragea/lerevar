@@ -40,6 +40,11 @@ configure)
 
 	if [ -d /run/systemd/system ]; then
 		systemctl daemon-reload >/dev/null 2>&1 || true
+		# On an upgrade ($2 is the version before) the old program would go on
+		# running. A daemon that is not running stays so.
+		if [ -n "$2" ] && systemctl --quiet is-active lerevar-host.service; then
+			deb-systemd-invoke restart lerevar-host.service || true
+		fi
 	fi
 	;;
 

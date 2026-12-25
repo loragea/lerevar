@@ -1,6 +1,6 @@
 #!/bin/sh
-# Stops the daemon before its binary goes away. Nothing is disabled on an
-# upgrade — systemd restarts the unit from postinst's daemon-reload path.
+# Stops the daemon before its binary goes away. On an upgrade it goes on, and
+# postinst restarts it.
 set -e
 
 case "$1" in

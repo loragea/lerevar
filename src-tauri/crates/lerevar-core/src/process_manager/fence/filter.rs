@@ -108,6 +108,29 @@ const NEW_NAMESPACES: u32 = 0x7E02_0000;
 /// Of the type of a socket, without the flags that can come with it.
 const SOCKET_TYPE: u32 = 0xF;
 
+/// `S_ISUID` and `S_ISGID`: whoever starts such a file runs it with the rights of its owner,
+/// here the user of the daemon, and outside the fence.
+const RUNS_AS_ITS_OWNER: u32 = 0o6000;
+
+/// `O_CREAT` and what `O_TMPFILE` has beside `O_DIRECTORY`. Without them `open` looks at no
+/// mode, and there may be anything in its place.
+const MAKES_A_FILE: u32 = 0o20_000_100;
+
+/// The calls that say with which rights a file is, and which argument has them.
+const WITH_A_MODE: [(c_long, u32); 7] = [
+    (libc::SYS_chmod, 1),
+    (libc::SYS_fchmod, 1),
+    (libc::SYS_fchmodat, 2),
+    (452, 2), // fchmodat2
+    (libc::SYS_creat, 1),
+    (libc::SYS_mknod, 1),
+    (libc::SYS_mknodat, 2),
+];
+
+/// The same for those that look at them only when they make a file, which the argument
+/// before says.
+const OPENING: [(c_long, u32); 2] = [(libc::SYS_open, 2), (libc::SYS_openat, 3)];
+
 /// Puts characters into a terminal as if they had been typed there.
 const TERMINAL_INPUT: [u32; 2] = [
     0x5412, // TIOCSTI
@@ -184,9 +207,11 @@ pub(super) fn program(tcp: bool) -> Vec<u8> {
     for number in REFUSED {
         steps.extend([if_equal(*number as u32, 0, 1), REFUSE]);
     }
-    // What it is called with lies in memory, where a filter cannot look. Without it the C
-    // library uses `clone`.
-    steps.extend([if_equal(libc::SYS_clone3 as u32, 0, 1), UNKNOWN]);
+    // What these are called with lies in memory, where a filter cannot look. Without them
+    // programs use `clone` and `openat`.
+    for number in [libc::SYS_clone3, libc::SYS_openat2] {
+        steps.extend([if_equal(number as u32, 0, 1), UNKNOWN]);
+    }
 
     let mut looking_at = |number: c_long, block: &[Step]| {
         steps.push(if_equal(number as u32, 0, block.len() as u8));
@@ -211,6 +236,30 @@ pub(super) fn program(tcp: bool) -> Vec<u8> {
             ALLOW,
         ],
     );
+    for (number, mode) in WITH_A_MODE {
+        looking_at(
+            number,
+            &[
+                load_argument(mode),
+                if_any_bit(RUNS_AS_ITS_OWNER, 0, 1),
+                REFUSE,
+                ALLOW,
+            ],
+        );
+    }
+    for (number, mode) in OPENING {
+        looking_at(
+            number,
+            &[
+                load_argument(mode - 1),
+                if_any_bit(MAKES_A_FILE, 0, 3),
+                load_argument(mode),
+                if_any_bit(RUNS_AS_ITS_OWNER, 0, 1),
+                REFUSE,
+                ALLOW,
+            ],
+        );
+    }
     let (udp, stream) = (libc::IPPROTO_UDP as u32, libc::SOCK_STREAM as u32);
     // What no socket is, as the kernel has it.
     let stream = if tcp { stream } else { SOCKET_TYPE + 1 };

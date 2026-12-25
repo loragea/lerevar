@@ -63,6 +63,8 @@ TimeoutStopSec=30
 # writes its config file. Point ReadWritePaths at wherever the instances live.
 # The daemon puts each game server into a fence of its own on top of this, made of
 # namespaces: RestrictNamespaces= or a SystemCallFilter= without @mount would take it away.
+# So would RestrictSUIDSGID=, since it refuses the call openat2, without which bubblewrap 0.12
+# does not work. The fence itself keeps game servers from making setuid and setgid files.
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/srv/lerevar
@@ -71,7 +73,6 @@ NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictSUIDSGID=true
 RestrictRealtime=true
 LockPersonality=true
 
