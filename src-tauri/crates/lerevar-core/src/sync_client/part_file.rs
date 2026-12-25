@@ -11,6 +11,7 @@ use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use same_file::Handle;
 use sha2::{Digest, Sha256};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -157,12 +158,21 @@ impl PartFile {
 
     /// Makes the finished file the one at `dest`. If that fails, the next sync has only
     /// this left to do.
+    ///
+    /// What is there then has to be the file that was checked: a host can list another one
+    /// under the name of this part, which may have come into its place meanwhile.
     pub(super) async fn put_in_place(self, dest: &Path) -> Result<(), String> {
+        let failed = |e| format!("Failed to finalize {}: {e}", dest.display());
         let Self { path, file, .. } = self;
-        drop(file);
-        tokio::fs::rename(&path, dest)
-            .await
-            .map_err(|e| format!("Failed to finalize {}: {e}", dest.display()))
+        let checked = Handle::from_file(file.into_std().await).map_err(failed)?;
+        tokio::fs::rename(&path, dest).await.map_err(failed)?;
+        match Handle::from_path(dest).map_err(failed)? == checked {
+            true => Ok(()),
+            false => Err(format!(
+                "Another file came in the place of {} while it was downloaded",
+                dest.display()
+            )),
+        }
     }
 
     pub(super) async fn discard(self) {

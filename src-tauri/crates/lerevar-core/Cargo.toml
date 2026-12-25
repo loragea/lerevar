@@ -38,6 +38,8 @@ tower = { version = "0.5", features = ["util"] }
 netstat2 = "0.11.2"
 sysinfo = "0.37.2"
 sha2 = "0.10.9"
+# Whether a path leads to a file that is open. In the lock file already, under tauri.
+same-file = "1"
 # OS CSPRNG for co-admin tokens. Already in the lock file as a transitive
 # dependency; named here so `admin::store` may call it directly.
 getrandom = "0.4.2"

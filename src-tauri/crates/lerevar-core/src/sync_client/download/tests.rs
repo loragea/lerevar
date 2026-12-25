@@ -510,3 +510,65 @@ async fn a_file_that_is_listed_twice_is_downloaded_once() {
     assert_eq!(host.asked().len(), 1);
     assert!(player.has_only(&file));
 }
+
+/// The one that is listed under that name is put there while the other is still written.
+#[tokio::test]
+async fn a_file_that_takes_the_place_of_a_part_does_not_count_for_the_other() {
+    let (sky, other) = (mod_file(1, 5000), mod_file(2, 5000));
+    let player = Player::new();
+    let mut manifest = lists(&sky);
+    let entry = manifest.packages[0].files[0].clone();
+    let place = part_path(
+        &player.folder.join("Sky").join(&entry.path),
+        &entry.checksum,
+    );
+    let name = place.file_name().unwrap().to_str().unwrap().to_string();
+    let mut second = lists(&other).packages[0].files[0].clone();
+    second.path = format!("Textures/{name}");
+    manifest.packages[0].files.push(second);
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let sent = [sky.clone(), other.clone()];
+    std::thread::spawn(move || {
+        // Both are asked for, and so both parts are there, before either is answered.
+        let mut asked: Vec<_> = (0..2)
+            .map(|_| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0; 4096];
+                let length = stream.read(&mut request).unwrap();
+                let request = String::from_utf8_lossy(&request[..length]).into_owned();
+                (!request.contains(&name), stream)
+            })
+            .collect();
+        asked.sort_by_key(|(is_sky, _)| *is_sky);
+        let _ = asked[0].1.write_all(&whole(&sent[1], ALL));
+        let begun = Instant::now();
+        while fs::read(&place).ok().as_ref() != Some(&sent[1]) && begun.elapsed().as_secs() < 30 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = asked[1].1.write_all(&whole(&sent[0], ALL));
+    });
+
+    let run = download_with_pauses(
+        player.sink.clone(),
+        "test",
+        "127.0.0.1",
+        port,
+        None,
+        &player.folder,
+        &manifest,
+        false,
+        Arc::new(AtomicBool::new(false)),
+        &[],
+    );
+    let limit = Duration::from_secs(60);
+    let outcome = tokio::time::timeout(limit, run).await.expect("it ends");
+    let state = load_sync_state(&player.folder, &manifest).unwrap();
+    let in_place = fs::read(player.folder.join("Sky").join(&entry.path)).unwrap_or_default();
+    assert!(
+        !is_verified_in(&state.completed, "pkg", &entry) || in_place == sky,
+        "another file counts as checked"
+    );
+    assert!(outcome.is_err());
+}
