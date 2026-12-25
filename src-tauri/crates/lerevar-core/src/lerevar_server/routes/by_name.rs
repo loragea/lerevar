@@ -15,7 +15,7 @@ use axum::Router;
 use tower::ServiceExt as _;
 
 use super::admin::error_response;
-use super::{host_admin, server_router, settings};
+use super::{host_admin, script_sources, server_router, settings};
 use crate::hosted_servers::{check_server_name, is_route, Found, HostedServers, NotHosted};
 use crate::lerevar_server::state::ServerContext;
 
@@ -24,12 +24,17 @@ use crate::lerevar_server::state::ServerContext;
 pub fn host_router(first: Arc<ServerContext>, servers: Arc<HostedServers>) -> Router {
     server_router(first.clone())
         .merge(host_admin::router(first.clone(), servers.clone()))
+        .merge(script_sources::router(first.clone()))
         .merge(settings::router(first, servers.clone()))
         .merge(Router::new().fallback(by_name).with_state(servers))
 }
 
 fn is_the_list_of_servers(path: &str) -> bool {
     path == "admin/servers" || path.starts_with("admin/servers/")
+}
+
+fn is_about_script_sources(path: &str) -> bool {
+    path == "admin/script-sources" || path.starts_with("admin/script-sources/")
 }
 
 async fn by_name(State(servers): State<Arc<HostedServers>>, mut request: Request) -> Response {
@@ -49,6 +54,13 @@ async fn by_name(State(servers): State<Arc<HostedServers>>, mut request: Request
             format!(
                 "The servers of this host are listed at its own address, without \"/{name}\": at \
                  /admin/servers."
+            ),
+        ),
+        Found::Server { .. } if is_about_script_sources(rest) => (
+            StatusCode::NOT_FOUND,
+            format!(
+                "The sources of server scripts are those of the whole host. They are at its own \
+                 address, without \"/{name}\": at /admin/script-sources."
             ),
         ),
         Found::Server { ctx, router } => {

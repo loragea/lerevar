@@ -184,10 +184,12 @@ instance up first ([below](#set-up-an-instance-without-the-gui)) and then
 
 `lerevar-host --version` should answer straight away.
 
-`apt` installs two packages along that this one recommends. The daemon runs without them, but
+`apt` installs three packages along that this one recommends. The daemon runs without them, but
 
 - without `bubblewrap` a game server can reach whatever the daemon can:
   [The fence round the game server](#the-fence-round-the-game-server);
+- without `git` or without `bubblewrap` co-admins can choose no
+  [server scripts](#which-server-scripts-co-admins-may-choose);
 - without `libluajit-5.1-2` official TES3MP does not start. `apt` finds it only after an
   `apt update`, and says nothing when it does not. `--check` names every library that is missing.
 
@@ -230,8 +232,9 @@ user, `/etc/lerevar/`, and the systemd unit are yours to create — see
 [Run it under systemd](#run-it-under-systemd). The example unit's `ExecStart`
 points at `/usr/local/bin`, which is where the commands above put the binary;
 the packages rewrite it to `/usr/bin`. Install `bubblewrap` too, for
-[the fence](#the-fence-round-the-game-server), and LuaJIT, which official TES3MP needs:
-`libluajit-5.1-2` on Debian and Ubuntu, `luajit` on Fedora and Arch.
+[the fence](#the-fence-round-the-game-server), `git`, for
+[server scripts](#which-server-scripts-co-admins-may-choose), and LuaJIT, which official
+TES3MP needs: `libluajit-5.1-2` on Debian and Ubuntu, `luajit` on Fedora and Arch.
 
 ## Set up an instance without the GUI
 
@@ -594,7 +597,8 @@ lerevar-host [--config <path>] [--instance <id-or-name>] [--port <n>]
 
 With no subcommand it runs as the daemon, as below. `lerevar-host admin …`
 manages co-admin tokens and exits without binding anything — see
-[Co-admins](#co-admins).
+[Co-admins](#co-admins). So does `lerevar-host scripts …`, which says
+[which server scripts co-admins may choose](#which-server-scripts-co-admins-may-choose).
 
 | Flag | Effect |
 | --- | --- |
@@ -888,6 +892,9 @@ path.
 On a host with several servers, `https://mw.example.org/friday` is the address to change
 `friday` at, in the app, with `lerevar-cli admin --host` and in every request below. An
 `admins.json` in another server's folder is not read.
+
+Co-admins can also choose server scripts, once you have said where from:
+[Which server scripts co-admins may choose](#which-server-scripts-co-admins-may-choose).
 
 ### In the desktop app
 
@@ -1387,8 +1394,8 @@ tried.
 
 Each admin record carries a **role**, and a role is a named set of
 capabilities (`status`, `stage`, `apply`, `restart`, `settings`, `servers`,
-`manage-admins`) declared in one table in the code. Only `admin` exists today and it grants all of them,
-which is why `--role` can be left off. Routes ask for a capability, never for
+`scripts`, `manage-admins`) declared in one table in the code. Only `admin` exists today and it
+grants all of them, which is why `--role` can be left off. Routes ask for a capability, never for
 "is this an admin", so narrower roles are a table entry rather than a rewrite.
 A role name in `admins.json` that this build does not know authenticates
 nothing — the daemon warns once and treats those records as inert.
@@ -1695,6 +1702,134 @@ fence, and `--check` lists them. Move the files into the folder, or open theirs 
 or its start script would read before the server's own. A script could leave one there and so
 choose the settings of the next start. In the fence it does not count, and is renamed to
 `tes3mp-server.cfg.unused`.
+
+## Which server scripts co-admins may choose
+
+Co-admins can give a server scripts, without a shell. They choose from repositories that you
+have approved, and nobody can approve one but whoever has a shell on this host. Until you do,
+they can choose none.
+
+The host needs [the fence](#the-fence-round-the-game-server) for it, and `git`. The packages
+recommend both. If `git` is not there: `sudo apt install git`.
+
+Lerevar knows the scripts that groups most often want, and what each needs. This approves the
+repositories that they are in and fetches a copy of each:
+
+```sh
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json scripts approve --suggested
+```
+
+It prints each address that is approved then, and why one is not. Run it as the user of the
+daemon, `lerevar` here, as the daemon could not read what root writes. A daemon that runs need
+not be started again.
+
+| Command | What it does |
+| --- | --- |
+| `scripts approve <address>…` | Approves other repositories, by the addresses that a browser shows, such as `https://github.com/ada/scripts`. For one that is approved already it fetches what is new. |
+| `scripts list` | Shows what is approved, when it was fetched, and what is wrong. |
+| `scripts withdraw <address>` | Takes an approval back and deletes the copy. A server keeps the scripts that it has from there, and co-admins can only take them out. |
+| `scripts accept-rewritten <address>` | See [below](#when-the-history-of-a-repository-has-changed). |
+| `scripts save-copies <folder> <address>…` | For [a host without internet](#a-host-without-internet). |
+
+**To approve a repository is to trust its author** with what they publish now and later, and
+whoever gets into the author's account. Scripts are programs. The fence keeps them from the rest
+of the host, and [does not stop everything](#the-fence-round-the-game-server).
+
+**The copies** lie in `data/.lerevar/script-sources/` of the first server, with all versions, so
+that a script can still be had when its author deletes it. The list is `script-sources.json`
+beside `admins.json`. The host looks for news when a co-admin asks for it, at most once in ten
+minutes for one repository, and never by itself. A server goes on with the version it has until
+a co-admin chooses another.
+
+A copy may have 50 MB and take two minutes to fetch. For a larger repository say so when you
+approve it: `--limit 200`. `git` runs in a fence of its own, which shows it that one copy and no
+other file of yours.
+
+`--check` says how many are approved, and what is wrong with one:
+
+```
+  scripts:        8 sources approved
+```
+
+What a message means, as a rule:
+
+| It says | What to do |
+| --- | --- |
+| `There is no public repository at …` | The address has a mistake in it, or the repository is private or gone. |
+| `cannot find the server of …`, `cannot connect to the server of …` | The host has no way to the internet. Let it connect to `github.com` on port 443, or see [below](#a-host-without-internet). |
+| `The proxy … does not let this host through` | Allow `github.com:443` in the proxy. |
+| `git is not installed on this host` | Install `git`. |
+| `taken only where there is a fence` | [See that it works](#see-that-it-works). |
+
+**If the host needs a proxy,** the command and the daemon each have to be told, since `sudo`
+and systemd pass nothing on. The command: `sudo -u lerevar env https_proxy=http://proxy:3128
+lerevar-host …`. The daemon: `sudo systemctl edit lerevar-host`, and in there
+
+```ini
+[Service]
+Environment=https_proxy=http://proxy:3128
+```
+
+### A host without internet
+
+Fetch the copies on another Linux machine and bring them over. It needs internet, `git` and the
+same `lerevar-host`, which is one file from the tarball of the release and needs no setup there.
+On that machine:
+
+```sh
+lerevar-host scripts save-copies script-copies --suggested
+rsync -r script-copies/ you@your-host:/tmp/script-copies/
+```
+
+It makes the folder `script-copies` with one file for each repository, about 1 MB in all. You can
+name addresses in place of `--suggested`. Then on the host:
+
+```sh
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json \
+    scripts approve --suggested --from /tmp/script-copies
+rm -r /tmp/script-copies
+```
+
+Say the same after `approve` as after `save-copies`: `--suggested`, or the same addresses. The
+files are checked as if they came from the internet. If `lerevar` cannot read the folder, run
+`chmod -R a+rX /tmp/script-copies` first.
+
+For newer versions do the same again. A co-admin who asks this host for news is told that it has
+no way to the internet, and the copies that are there go on serving. When the host gets one
+later, it goes on from them, and nothing has to be done again.
+
+### When the history of a repository has changed
+
+A new version goes on from the one before. If the versions that were there are not in the
+history any more, the author has rewritten it, or somebody else has the address now. The host
+then keeps its copy as it was, and `scripts list` says `REWRITTEN`. Look at the address in a
+browser. If it is still the author's, accept it. The versions from before stay as well:
+
+```sh
+sudo -u lerevar lerevar-host --config /etc/lerevar/config.json \
+    scripts accept-rewritten https://github.com/ada/scripts
+```
+
+If it is not, `scripts withdraw` it.
+
+### The sources over HTTP
+
+What the app and `lerevar-cli` ask, with `$A` and `$H` as [above](#using-a-token). It is about the
+whole host and so has no server's name in it:
+
+```
+curl -H "$A" "$H/admin/script-sources"                      # what is approved, and the scripts in it
+curl -G -H "$A" "$H/admin/script-sources/versions" \
+     --data-urlencode "source=https://github.com/ada/scripts" --data-urlencode "path=bank.lua"
+curl -X POST -H "$A" -H 'Content-Type: application/json' \
+     --data '{"source": null}' "$H/admin/script-sources/fetch"   # looks for news in all of them
+```
+
+`versions` has up to 100, the newest first. `path` is a file or a folder, and empty for the whole
+repository. `changes`, with `from` and `to` besides, has what is different between two versions.
+`fetch` answers `202` at once, and the list says `fetching` until it is done. A source or a version
+that is not there is a `404`, and a script that the host does not take, for its size or the names
+of its files, a `409`.
 
 ## Run it under systemd
 

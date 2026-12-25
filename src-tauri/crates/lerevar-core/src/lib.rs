@@ -36,6 +36,7 @@ pub mod port_conflict;
 pub mod process_manager;
 pub mod reporter;
 pub mod runtime;
+pub mod server_scripts;
 pub mod supervisor;
 pub mod sync_auth;
 pub mod sync_client;

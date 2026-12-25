@@ -154,6 +154,20 @@ impl AdminClient {
         self.send(self.quick(self.http.get(self.url(path)))).await
     }
 
+    /// A GET with a question after its path, each value percent-encoded.
+    pub async fn get_asking(
+        &self,
+        path: &str,
+        asked: &[(&str, &str)],
+    ) -> Result<Response, AdminProblem> {
+        let asked: Vec<_> = asked
+            .iter()
+            .map(|(name, value)| format!("{name}={}", urlencoding::encode(value)))
+            .collect();
+        let url = format!("{}?{}", self.url(path), asked.join("&"));
+        self.send(self.quick(self.http.get(url))).await
+    }
+
     /// See [`AdminClient::post`] for `revision`.
     pub async fn delete(
         &self,

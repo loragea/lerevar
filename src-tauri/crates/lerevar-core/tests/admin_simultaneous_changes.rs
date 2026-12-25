@@ -172,7 +172,7 @@ async fn uploads_at_the_same_time_share_one_limit() {
         not_applied: 10 << 20,
         ..UploadLimits::default()
     };
-    let host = CoAdminHost::start_with(&[], limits).await;
+    let host = CoAdminHost::start_with(&[], |ctx, _| ctx.with_upload_limits(limits)).await;
     let mut first = open_request(&host, "PUT /admin/packages/First", 6 << 20).await;
     first.write_all(b"PK").await.unwrap();
     wait_until("the first upload has begun", || {
@@ -200,7 +200,7 @@ async fn what_a_stopped_host_left_of_an_upload_does_not_count() {
         not_applied: 10 << 20,
         stays_free: 0,
     };
-    let host = CoAdminHost::start_with(&[], limits).await;
+    let host = CoAdminHost::start_with(&[], |ctx, _| ctx.with_upload_limits(limits)).await;
     let uploads = host.data_dir.join(".lerevar/uploads");
     std::fs::create_dir_all(&uploads).unwrap();
     let left = std::fs::File::create(uploads.join("left.part")).unwrap();

@@ -16,6 +16,7 @@ use lerevar_core::runtime::{
     inspect, load_download_page, normalize_runtime_hint, server_build, server_cannot_start,
     RuntimeHint, RuntimeSource,
 };
+use lerevar_core::server_scripts::sources::{lacking, ScriptSources};
 
 use crate::config::ResolvedConfig;
 use crate::manifest::missing_game_files_warning;
@@ -198,6 +199,9 @@ pub fn run_check(
         resolved.config.root_path.as_deref(),
     );
     let fence = check_fence(resolved, instance_root, &data_dir, tls);
+    for line in script_lines(&ScriptSources::of_host(&data_dir)) {
+        println!("{line}");
+    }
     let servers_fence = fence.clone().unwrap_or_default();
     print_servers(resolved, instance, &data_dir, sync_only, servers_fence);
 
@@ -271,6 +275,29 @@ fn check_fence(
         println!("  fence note:     {note}");
     }
     Some(fence)
+}
+
+/// How many repositories co-admins may choose server scripts from, and what is wrong.
+fn script_lines(sources: &ScriptSources) -> Vec<String> {
+    let listed = match sources.states() {
+        Ok(listed) => listed,
+        Err(error) => {
+            return vec![format!(
+                "  scripts:        UNREADABLE, none approved ({error})"
+            )]
+        }
+    };
+    let mut lines = vec![match listed.len() {
+        0 => "  scripts:        no source approved, so co-admins can choose none".to_string(),
+        1 => "  scripts:        1 source approved".to_string(),
+        many => format!("  scripts:        {many} sources approved"),
+    }];
+    lines.extend(lacking().map(|why| format!("  scripts note:   {why}")));
+    let faulty = listed
+        .into_iter()
+        .filter_map(|source| Some((source.address, source.error?)));
+    lines.extend(faulty.map(|(address, error)| format!("  scripts note:   {address}: {error}")));
+    lines
 }
 
 /// What keeps the server in `root` from starting in the fence, or its owner may miss there.
@@ -439,6 +466,21 @@ mod tests {
     use super::*;
     use crate::tls::tests::{scratch, self_signed_pair, Scratch};
     use lerevar_core::instance_data::{scan_and_merge_load_order, ProgressEmitter};
+
+    /// The daemon goes on without one that cannot be used, so the owner hears of it here.
+    #[test]
+    fn a_list_of_script_sources_that_cannot_be_used_is_said() {
+        let dir = scratch("script-sources");
+        let sources = ScriptSources::of_host(&dir.0.join("data"));
+        assert!(script_lines(&sources)[0].contains("no source approved"));
+        std::fs::create_dir_all(dir.0.join("data/.lerevar")).unwrap();
+        std::fs::write(sources.list_path(), "{").unwrap();
+        let said = script_lines(&sources).join("\n");
+        assert!(
+            said.contains("UNREADABLE") && said.contains("script-sources.json"),
+            "{said}"
+        );
+    }
 
     /// A hostable instance on disk plus the config that points at it — the
     /// minimum `run_check` needs to reach a verdict, so that the only thing

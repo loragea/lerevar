@@ -27,6 +27,9 @@ pub enum Capability {
     Settings,
     /// Make, remove, restore and delete the servers of the host.
     Servers,
+    /// Choose the scripts of a server from what the host's owner has approved, change their
+    /// settings, and have the host look for newer versions.
+    Scripts,
     /// Create and revoke other admins.
     ManageAdmins,
 }
@@ -41,6 +44,7 @@ impl Capability {
             Capability::Restart => "restart",
             Capability::Settings => "settings",
             Capability::Servers => "servers",
+            Capability::Scripts => "scripts",
             Capability::ManageAdmins => "manage-admins",
         }
     }
@@ -66,6 +70,7 @@ const ROLE_TABLE: &[(&str, &[Capability])] = &[(
         Capability::Restart,
         Capability::Settings,
         Capability::Servers,
+        Capability::Scripts,
         Capability::ManageAdmins,
     ],
 )];
@@ -138,6 +143,7 @@ mod tests {
             Capability::Restart,
             Capability::Settings,
             Capability::Servers,
+            Capability::Scripts,
             Capability::ManageAdmins,
         ] {
             assert!(
@@ -158,6 +164,7 @@ mod tests {
             Capability::Restart,
             Capability::Settings,
             Capability::Servers,
+            Capability::Scripts,
             Capability::ManageAdmins,
         ] {
             assert!(
@@ -201,6 +208,7 @@ mod tests {
             Capability::Restart,
             Capability::Settings,
             Capability::Servers,
+            Capability::Scripts,
             Capability::ManageAdmins,
         ]
         .iter()

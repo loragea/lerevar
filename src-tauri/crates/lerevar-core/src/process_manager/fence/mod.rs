@@ -54,6 +54,20 @@ enum State {
     },
 }
 
+/// What a program gets that is no game server and still reads what strangers wrote.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Tool<'a> {
+    /// The one folder that it is about, where it is started.
+    pub folder: &'a Path,
+    /// Whether it may change what is in there.
+    pub writes: bool,
+    /// What else it may read.
+    pub reads: &'a [&'a Path],
+    /// The network of the host, TCP and the names of hosts included, or none at all.
+    pub network: bool,
+}
+
 impl Default for Fence {
     fn default() -> Self {
         Self::no("Only the game servers of lerevar-host run in a fence.")
@@ -131,6 +145,15 @@ impl Fence {
                 limits,
             } => bwrap::around(program, *limits, settings, instance_root, exe).map(Some),
             State::No { .. } => Ok(None),
+        }
+    }
+
+    /// The command that runs `program`, which is in `/usr`, in a fence of its own kind. An
+    /// error where there is no fence. It ends with the thread that starts it.
+    pub(crate) fn around_a_tool(&self, program: &Path, tool: &Tool) -> Result<Command, String> {
+        match &self.0 {
+            State::Up { bwrap, limits, .. } => bwrap::around_a_tool(bwrap, *limits, program, tool),
+            State::No { why, .. } => Err(why.clone()),
         }
     }
 

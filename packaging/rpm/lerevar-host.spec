@@ -30,6 +30,8 @@ Requires(pre):  shadow-utils
 Recommends:     bubblewrap
 # Official TES3MP servers need it and do not bring it along.
 Recommends:     luajit
+# Fetches the server scripts that co-admins choose.
+Recommends:     git
 %{?systemd_requires}
 
 %description

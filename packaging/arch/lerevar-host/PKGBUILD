@@ -21,7 +21,8 @@ license=('GPL-3.0-only')
 depends=('glibc' 'gcc-libs')
 makedepends=('rust' 'cargo')
 optdepends=('bubblewrap: keep server scripts away from the rest of the host'
-            'luajit: official TES3MP servers need it')
+            'luajit: official TES3MP servers need it'
+            'git: fetch the server scripts that co-admins choose')
 backup=()
 install="$pkgname.install"
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
