@@ -172,6 +172,10 @@ pub(crate) fn show(server: Server) -> AdminServerScripts {
     let sets = server.sets();
     let current = server.current();
     let number = current.as_ref().map_or(0, |set| set.number);
+    let (by, at) = current
+        .as_ref()
+        .map(|set| (set.by.clone(), set.at.clone()))
+        .unzip();
     let has = current.map(|set| set.scripts).unwrap_or_default();
     let approved = server.approved();
     let sources = server.ctx.approved_scripts.as_ref();
@@ -229,6 +233,8 @@ pub(crate) fn show(server: Server) -> AdminServerScripts {
         can_change: because.is_none(),
         cannot_change_because: because,
         set: number,
+        by,
+        at,
         wait_for_restart: started.is_some_and(|started| started != number),
         own_files: own_files(server.instance_root),
         scripts: scripts.collect(),

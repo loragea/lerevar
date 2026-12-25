@@ -325,11 +325,15 @@ async fn a_choice_counts_from_the_next_start_on_and_brings_what_it_needs() {
     server.copies.publish("helper", 1, "echo helper is here");
     let before = server.show().await;
     assert_eq!(before["set"], 0);
+    assert_eq!([&before["by"], &before["at"]], [&Value::Null; 2]);
     assert_eq!(before["canChange"], true, "{before}");
 
     let (status, shown) = server.choose(0, &[("needy", 1)]).await;
     assert_eq!(status, 200, "{shown}");
     assert_eq!(shown["set"], 1);
+    assert_eq!(shown["by"], "ada");
+    let at = shown["at"].as_str().unwrap();
+    chrono::DateTime::parse_from_rfc3339(at).unwrap();
     assert_eq!(shown["waitForRestart"], true);
     assert_eq!(names(&shown), ["helper", "needy"]);
     assert_eq!(shown["scripts"][0]["addedUnasked"], true);
