@@ -151,10 +151,12 @@ function Scripts({
   const close = () => setOpen(null);
   const blocked = disabled || action !== null;
 
-  // The host may give this as its reason too. It has a better answer than a sentence.
-  const noSources = sources.sources?.length === 0;
+  // The host gives this as its reason too where there are no scripts, and there is a better
+  // answer than its sentence. A server that has some is kept from changing by something else.
+  const noSources =
+    sources.sources?.length === 0 &&
+    (now.canChange || now.scripts.length === 0);
   const mayAdd = now.canChange && !noSources;
-  const mayRemove = now.canChange || noSources;
   const added = [...draft.added.values()];
   const opened = open && "name" in open ? open.name : null;
   const openedScript = now.scripts.find(({ name }) => name === opened);
@@ -178,7 +180,6 @@ function Scripts({
               draft={draft}
               disabled={blocked}
               canChange={now.canChange}
-              mayRemove={mayRemove}
               onDraft={setDraft}
               onOpen={setOpen}
             />
@@ -353,7 +354,6 @@ function ScriptRow({
   draft,
   disabled,
   canChange,
-  mayRemove,
   onDraft,
   onOpen,
 }: {
@@ -362,7 +362,6 @@ function ScriptRow({
   draft: ScriptDraft;
   disabled: boolean;
   canChange: boolean;
-  mayRemove: boolean;
   onDraft: (draft: ScriptDraft) => void;
   onOpen: (open: Open) => void;
 }) {
@@ -428,7 +427,7 @@ function ScriptRow({
                   </Button>
                 </>
               ) : null}
-              {mayRemove && forAdded.length === 0 ? (
+              {canChange && forAdded.length === 0 ? (
                 <Button
                   size="sm"
                   variant="outline"
