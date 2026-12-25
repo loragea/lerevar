@@ -21,18 +21,23 @@ pub fn check_port_conflicts(
     check_startup_conflicts(&guard.lerevar_config)
 }
 
-/// Ends a program that keeps Lerevar from a port of its own, and no other: it may have
-/// ended since the dialog named it, and its number belongs to another program by now.
+/// Ends a game server that an earlier Lerevar left on a port of this one, and no other
+/// program: it may have ended since the dialog named it, and its number belongs to another
+/// program by now.
 #[tauri::command]
 pub fn kill_port_process(state: State<'_, Mutex<AppState>>, pid: u32) -> Result<(), String> {
-    if !is_in_the_way(pid, &check_port_conflicts(state)?) {
-        return Err("That program no longer uses the port, so it was left alone.".to_string());
+    if !may_be_ended(pid, &check_port_conflicts(state)?) {
+        return Err(
+            "That is no game server that Lerevar left behind, so it was left alone.".to_string(),
+        );
     }
     kill_process(pid)
 }
 
-fn is_in_the_way(pid: u32, conflicts: &[PortConflict]) -> bool {
-    conflicts.iter().any(|conflict| conflict.pid == pid)
+fn may_be_ended(pid: u32, conflicts: &[PortConflict]) -> bool {
+    conflicts
+        .iter()
+        .any(|conflict| conflict.pid == pid && conflict.left_by_lerevar)
 }
 
 #[tauri::command]
@@ -64,18 +69,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_program_on_one_of_our_ports_is_ended() {
-        let conflict = PortConflict {
-            port: 25567,
-            role: PortRole::LerevarSync,
+    fn only_a_leftover_on_one_of_our_ports_is_ended() {
+        let leftover = PortConflict {
+            port: 25565,
+            role: PortRole::Tes3mpServer,
             pid: 4242,
-            process_name: "something".to_string(),
+            process_name: "tes3mp-server".to_string(),
             executable_path: None,
             instance_id: None,
             instance_name: None,
+            left_by_lerevar: true,
         };
-        assert!(is_in_the_way(4242, &[conflict.clone()]));
-        assert!(!is_in_the_way(4243, &[conflict]));
-        assert!(!is_in_the_way(4242, &[]));
+        let another = PortConflict {
+            pid: 4243,
+            left_by_lerevar: false,
+            ..leftover.clone()
+        };
+        let conflicts = [leftover, another];
+        assert!(may_be_ended(4242, &conflicts));
+        assert!(!may_be_ended(4243, &conflicts));
+        assert!(!may_be_ended(4244, &conflicts));
+        assert!(!may_be_ended(4242, &[]));
     }
 }

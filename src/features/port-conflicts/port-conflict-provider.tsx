@@ -14,7 +14,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { PortConflict } from "@/types";
-import { Loader2, Skull } from "lucide-react";
+import { Loader2, RefreshCw, Skull } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -43,6 +43,20 @@ function roleLabel(conflict: PortConflict) {
   return "TES3MP server";
 }
 
+/** What gets the port back. The app ends only what an earlier Lerevar left behind. */
+function whatToDo(conflict: PortConflict) {
+  if (conflict.leftByLerevar) {
+    return "This is a game server that an earlier Lerevar left running. End it to host here again. Whoever still plays on it is disconnected.";
+  }
+  const close =
+    conflict.pid > 0
+      ? "Lerevar did not start this program and does not end it. Close it yourself"
+      : "Lerevar cannot tell which program it is. Find and close it yourself";
+  return conflict.role === "lerevarSync"
+    ? `${close}, or choose another sync port in Lerevar's settings and tell your players the new one.`
+    : `${close}, or give this instance another game port in its settings.`;
+}
+
 export function PortConflictProvider({
   children,
 }: {
@@ -52,7 +66,7 @@ export function PortConflictProvider({
   const onboardingComplete = config?.onboardingComplete ?? false;
   const [conflicts, setConflicts] = useState<PortConflict[]>([]);
   const [open, setOpen] = useState(false);
-  const [killingPid, setKillingPid] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const refreshConflicts = useCallback(async () => {
     if (!isTauri() || !onboardingComplete) {
@@ -103,9 +117,8 @@ export function PortConflictProvider({
     return (
       <div className="space-y-3 text-left text-sm leading-relaxed text-muted-foreground">
         <p>
-          Lerevar could not use port {activeConflict.port} because another
-          process is already listening on it. This often happens after Lerevar
-          or TES3MP did not shut down cleanly.
+          Another program uses port {activeConflict.port}, which Lerevar needs
+          for this:
         </p>
         <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 space-y-1">
           <p className="font-display text-base text-foreground">
@@ -128,49 +141,52 @@ export function PortConflictProvider({
             is resolved.
           </p>
         ) : null}
-        <p>
-          End the blocking process to let Lerevar take over the port. Any
-          unsaved work in that process will be lost.
-        </p>
+        <p>{whatToDo(activeConflict)}</p>
       </div>
     );
   }, [activeConflict, conflicts.length]);
 
-  const handleKill = async () => {
-    if (!activeConflict || activeConflict.pid <= 0) {
-      toast.error("Could not identify which process is using this port.");
-      return;
-    }
+  /** Looks again, after ending the program where that is ours to do. */
+  const handleRetry = async () => {
+    if (!activeConflict) return;
 
-    setKillingPid(activeConflict.pid);
+    setBusy(true);
     try {
-      await invoke("kill_port_process", { pid: activeConflict.pid });
-
-      const hadSyncConflict = conflicts.some(
-        (conflict) => conflict.role === "lerevarSync",
-      );
-
-      const remaining = await invoke<PortConflict[]>("check_port_conflicts");
-      setConflicts(remaining);
-
-      if (remaining.length === 0) {
-        setOpen(false);
-        if (hadSyncConflict) {
-          await invoke("retry_sync_server");
+      const look = () => invoke<PortConflict[]>("check_port_conflicts");
+      const leftover = (conflict: PortConflict) =>
+        conflict.leftByLerevar && conflict.pid === activeConflict.pid;
+      let remaining = await look();
+      if (activeConflict.leftByLerevar && remaining.some(leftover)) {
+        await invoke("kill_port_process", { pid: activeConflict.pid });
+        // The system takes a moment to end it.
+        for (let tries = 0; tries < 10 && remaining.some(leftover); tries++) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          remaining = await look();
         }
-        toast.success("Port cleared — Lerevar can bind now");
-        return;
       }
 
-      if (hadSyncConflict && !remaining.some((c) => c.role === "lerevarSync")) {
+      const isSync = (conflict: PortConflict) =>
+        conflict.role === "lerevarSync";
+      if (conflicts.some(isSync) && !remaining.some(isSync)) {
         await invoke("retry_sync_server");
       }
+      setConflicts(remaining);
 
-      toast.success("Process ended — check remaining port conflicts");
+      const samePort = remaining.some(
+        (conflict) =>
+          conflict.port === activeConflict.port &&
+          conflict.role === activeConflict.role,
+      );
+      if (samePort) {
+        toast.error(`Port ${activeConflict.port} is still in use`);
+      } else {
+        toast.success(`Port ${activeConflict.port} is free now`);
+      }
+      setOpen(remaining.length > 0);
     } catch (error) {
       toast.error(String(error));
     } finally {
-      setKillingPid(null);
+      setBusy(false);
     }
   };
 
@@ -181,7 +197,7 @@ export function PortConflictProvider({
         <AlertDialog
           open={open}
           onOpenChange={(nextOpen) => {
-            if (!killingPid) {
+            if (!busy) {
               setOpen(nextOpen);
             }
           }}
@@ -196,27 +212,27 @@ export function PortConflictProvider({
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="flex-col gap-2 sm:flex-row sm:justify-end">
-              <AlertDialogCancel disabled={killingPid !== null}>
-                Not now
-              </AlertDialogCancel>
+              <AlertDialogCancel disabled={busy}>Not now</AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
-                disabled={
-                  killingPid !== null ||
-                  !activeConflict ||
-                  activeConflict.pid <= 0
+                variant={
+                  activeConflict.leftByLerevar ? "destructive" : "default"
                 }
+                disabled={busy}
                 onClick={(event) => {
                   event.preventDefault();
-                  void handleKill();
+                  void handleRetry();
                 }}
               >
-                {killingPid !== null ? (
+                {busy ? (
                   <Loader2 className="animate-spin" data-icon="inline-start" />
-                ) : (
+                ) : activeConflict.leftByLerevar ? (
                   <Skull data-icon="inline-start" />
+                ) : (
+                  <RefreshCw data-icon="inline-start" />
                 )}
-                End process and retry
+                {activeConflict.leftByLerevar
+                  ? "End it and look again"
+                  : "Look again"}
               </AlertDialogAction>
             </AlertDialogFooter>
             {conflicts.length > 1 ? (
@@ -225,7 +241,7 @@ export function PortConflictProvider({
                 variant="ghost"
                 size="sm"
                 className="mx-6 mb-2 w-fit text-xs"
-                disabled={killingPid !== null}
+                disabled={busy}
                 onClick={() => {
                   setConflicts((current) => current.slice(1));
                 }}
