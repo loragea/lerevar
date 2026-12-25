@@ -40,10 +40,11 @@
 //! discard takes whatever is staged. A caller that says which state it read
 //! ([`EXPECTED_REVISION_HEADER`]) gets a `412` when that state is gone.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use axum::body::{Body, BodyDataStream, Bytes};
@@ -683,9 +684,13 @@ struct ReceivedArchive(PathBuf);
 /// means harm, would otherwise take up room for ever.
 const LONGEST_SILENCE: Duration = Duration::from_secs(10 * 60);
 
-/// How long an upload may have received nothing before it counts as left behind
-/// by a host that was stopped. One that is whole may still wait for an apply to end.
-const ABANDONED_UPLOAD_AGE: Duration = Duration::from_secs(3 * 60 * 60);
+/// The names of the files that uploads arrive in now. Any other was left behind by a host
+/// that was stopped, and would count as an upload on its way.
+static ARRIVING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn arriving() -> MutexGuard<'static, BTreeSet<String>> {
+    ARRIVING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl ReceivedArchive {
     fn create_in(data_dir: &Path) -> Result<Self, String> {
@@ -693,18 +698,23 @@ impl ReceivedArchive {
         std::fs::create_dir_all(&dir)
             .map_err(|error| format!("Failed to create {}: {error}", dir.display()))?;
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let age = entry.metadata().and_then(|file| file.modified());
-            if age.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > ABANDONED_UPLOAD_AGE)) {
+            if !arriving().contains(&*entry.file_name().to_string_lossy()) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
-        Ok(Self(dir.join(format!("{}.part", uuid::Uuid::new_v4()))))
+        let name = format!("{}.part", uuid::Uuid::new_v4());
+        let path = dir.join(&name);
+        // Before there is a file.
+        arriving().insert(name);
+        Ok(Self(path))
     }
 }
 
 impl Drop for ReceivedArchive {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        let name = self.0.file_name().unwrap_or_default().to_string_lossy();
+        arriving().remove(&*name);
     }
 }
 

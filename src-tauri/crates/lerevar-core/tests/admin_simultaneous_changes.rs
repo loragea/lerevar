@@ -191,6 +191,33 @@ async fn uploads_at_the_same_time_share_one_limit() {
     assert_eq!(unfinished_uploads(&host).len(), 1);
 }
 
+/// It has the size that was announced, and nobody could take it back.
+#[tokio::test]
+async fn what_a_stopped_host_left_of_an_upload_does_not_count() {
+    use lerevar_core::admin::UploadLimits;
+
+    let limits = UploadLimits {
+        not_applied: 10 << 20,
+        stays_free: 0,
+    };
+    let host = CoAdminHost::start_with(&[], limits).await;
+    let uploads = host.data_dir.join(".lerevar/uploads");
+    std::fs::create_dir_all(&uploads).unwrap();
+    let left = std::fs::File::create(uploads.join("left.part")).unwrap();
+    left.set_len(10 << 20).unwrap();
+    drop(left);
+
+    let answer = reqwest::Client::new()
+        .put(format!("{}/admin/packages/New", host.address))
+        .bearer_auth(&host.token)
+        .body(zip(&["New/new.esp"]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), 200, "{}", answer.text().await.unwrap());
+    assert!(unfinished_uploads(&host).is_empty());
+}
+
 #[tokio::test]
 async fn an_upload_that_is_broken_off_leaves_nothing_on_the_host() {
     let host = CoAdminHost::start(&[]).await;
