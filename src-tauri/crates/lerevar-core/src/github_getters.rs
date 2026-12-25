@@ -5,8 +5,8 @@
 
 use crate::data::GithubReleaseResponse;
 use crate::runtime::{normalize_repo, DEFAULT_TES3MP_REPO};
+use crate::sync_client::patient_client;
 use log::{error, info};
-use reqwest::Client;
 
 /// Lists the releases of a TES3MP repository — `repo` when the caller named
 /// one, [`DEFAULT_TES3MP_REPO`] otherwise.
@@ -36,7 +36,7 @@ pub(crate) async fn fetch_github_releases(
     label: &str,
 ) -> Result<Vec<GithubReleaseResponse>, String> {
     info!("Attempting to fetch all {label} releases from GitHub...");
-    let client = Client::new();
+    let client = patient_client()?;
     let url = format!("https://api.github.com/repos/{repo}/releases");
 
     let response = match client

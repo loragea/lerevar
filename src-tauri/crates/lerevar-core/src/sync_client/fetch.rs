@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -13,6 +15,28 @@ use crate::sync_paths::refuse_escaping_paths;
 
 use super::host_address::{base_url, sync_port};
 use super::types::RemoteManifestSummary;
+
+/// How long to wait for a connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// After so long without a byte nothing more is expected. How long a transfer takes
+/// altogether has no limit.
+const SILENCE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long a host may take for a `/ping`, for which it has nothing to look up.
+const PING_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// More than any host has to list: 60,000 files take 9 MB.
+const MAX_ANSWER_BYTES: usize = 256 * 1024 * 1024;
+
+/// A client for transfers of any length, which gives up on a server that goes silent.
+pub(crate) fn patient_client() -> Result<Client, String> {
+    Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(SILENCE_TIMEOUT)
+        .build()
+        .map_err(|e| format!("Failed to build the HTTP client: {e}"))
+}
 
 /// Formats a transport failure against the base URL the request actually used —
 /// never a rebuilt one, so a URL host is reported exactly as it was reached.
@@ -36,7 +60,9 @@ fn connection_error(
             ),
         }
     } else if err.is_timeout() {
-        format!("{context} at {base}: request timed out.")
+        format!(
+            "{context} at {base}: the server stopped answering. Try again later. If that does not help, tell whoever runs it."
+        )
     } else {
         format!("{context} at {base}: {err}")
     }
@@ -60,11 +86,24 @@ const PASSWORD_REFUSED: &str =
 /// More than a host has to say.
 const MAX_SAID_BYTES: usize = 4 * 1024;
 
+/// The beginning of an answer in words, which may be anything.
+async fn words_of(response: &mut reqwest::Response) -> String {
+    let mut said = Vec::new();
+    while let Ok(Some(piece)) = response.chunk().await {
+        said.extend_from_slice(&piece);
+        if said.len() > MAX_SAID_BYTES {
+            said.truncate(MAX_SAID_BYTES);
+            break;
+        }
+    }
+    host_words(String::from_utf8_lossy(&said).trim())
+}
+
 /// Why a host serves nothing at this address, in its own words: it has no such
 /// server, or the server is not ready. `None` for a host without anything to
 /// add, and for an answer that is not a Lerevar host's. A web server in front of
 /// one answers with a page.
-async fn host_says(mut response: reqwest::Response) -> Option<String> {
+async fn host_says(response: &mut reqwest::Response) -> Option<String> {
     use reqwest::StatusCode;
 
     let kind = response.headers().get(reqwest::header::CONTENT_TYPE)?;
@@ -77,15 +116,7 @@ async fn host_says(mut response: reqwest::Response) -> Option<String> {
     {
         return None;
     }
-    let mut said = Vec::new();
-    while let Some(piece) = response.chunk().await.ok()? {
-        said.extend_from_slice(&piece);
-        if said.len() > MAX_SAID_BYTES {
-            said.truncate(MAX_SAID_BYTES);
-            break;
-        }
-    }
-    let words = host_words(String::from_utf8_lossy(&said).trim());
+    let words = words_of(response).await;
     (!words.is_empty() && words != NOT_HOSTING).then(|| format!("The host says: {words}"))
 }
 
@@ -126,7 +157,7 @@ fn read_answer<T: DeserializeOwned>(answer: &[u8]) -> Result<T, String> {
 }
 
 pub async fn ping_lerevar_server(host: &str, port: u16) -> Result<(), String> {
-    probe_ping(&Client::new(), host, port)
+    probe_ping(&patient_client()?, host, port)
         .await
         .map_err(ProbeError::into_message)
 }
@@ -173,9 +204,10 @@ pub(crate) fn root_cause(err: &(dyn std::error::Error + 'static)) -> String {
 pub(crate) async fn probe_ping(client: &Client, host: &str, port: u16) -> Result<(), ProbeError> {
     let base = base_url(host, port).map_err(ProbeError::Other)?;
     let url = format!("{base}/ping");
-    let response = client
+    let mut response = client
         .get(&url)
         .header("User-Agent", crate::USER_AGENT)
+        .timeout(PING_TIMEOUT)
         .send()
         .await
         .map_err(|e| {
@@ -196,7 +228,7 @@ pub(crate) async fn probe_ping(client: &Client, host: &str, port: u16) -> Result
 
     let status = response.status();
     if !status.is_success() {
-        let said = host_says(response).await;
+        let said = host_says(&mut response).await;
         return Err(ProbeError::Other(said.unwrap_or_else(|| {
             format!("Lerevar server ping failed (HTTP {status})")
         })));
@@ -204,53 +236,64 @@ pub(crate) async fn probe_ping(client: &Client, host: &str, port: u16) -> Result
     Ok(())
 }
 
+/// Asks a host for `route` and returns the whole answer. `what` is said when that fails.
+async fn ask(
+    host: &str,
+    port: u16,
+    route: &str,
+    what: &str,
+    sync_password: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    use reqwest::StatusCode;
+
+    let base = base_url(host, port)?;
+    let failed = |error| connection_error(what, &base, sync_port(host, port), error);
+    let request = patient_client()?
+        .get(format!("{base}{route}"))
+        .header("User-Agent", crate::USER_AGENT);
+    let request = apply_sync_password(request, sync_password);
+    let mut response = request.send().await.map_err(failed)?;
+
+    match response.status() {
+        StatusCode::SERVICE_UNAVAILABLE => {
+            let said = host_says(&mut response).await;
+            return Err(said.unwrap_or_else(|| NOT_HOSTING_YET.to_string()));
+        }
+        StatusCode::UNAUTHORIZED => return Err(PASSWORD_REFUSED.to_string()),
+        status if !status.is_success() => {
+            let said = words_of(&mut response).await;
+            return Err(format!("{what} at {base} (HTTP {status}): {said}"));
+        }
+        _ => {}
+    }
+
+    let answer = whole_answer(&mut response, MAX_ANSWER_BYTES).await;
+    let answer = answer.map_err(failed)?;
+    answer.ok_or_else(|| format!("{what} at {base}: the answer is too long."))
+}
+
+/// `None` for one that is longer than `limit`.
+async fn whole_answer(
+    response: &mut reqwest::Response,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, reqwest::Error> {
+    let mut answer = Vec::new();
+    while let Some(piece) = response.chunk().await? {
+        if answer.len() + piece.len() > limit {
+            return Ok(None);
+        }
+        answer.extend_from_slice(&piece);
+    }
+    Ok(Some(answer))
+}
+
 pub async fn fetch_manifest_summary(
     host: &str,
     port: u16,
     sync_password: Option<&str>,
 ) -> Result<RemoteManifestSummary, String> {
-    let client = Client::new();
-    let base = base_url(host, port)?;
-    let url = format!("{base}/");
-    let request = apply_sync_password(
-        client.get(&url).header("User-Agent", crate::USER_AGENT),
-        sync_password,
-    );
-    let response = request.send().await.map_err(|e| {
-        connection_error(
-            "Failed to fetch manifest summary",
-            &base,
-            sync_port(host, port),
-            e,
-        )
-    })?;
-
-    if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
-        let said = host_says(response).await;
-        return Err(said.unwrap_or_else(|| NOT_HOSTING_YET.to_string()));
-    }
-
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(PASSWORD_REFUSED.to_string());
-    }
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "Manifest summary request failed (HTTP {status}): {body}"
-        ));
-    }
-
-    let answer = response.bytes().await.map_err(|e| {
-        connection_error(
-            "Failed to fetch manifest summary",
-            &base,
-            sync_port(host, port),
-            e,
-        )
-    })?;
-    read_answer(&answer)
+    let what = "Failed to fetch manifest summary";
+    read_answer(&ask(host, port, "/", what, sync_password).await?)
 }
 
 pub async fn fetch_full_manifest(
@@ -258,35 +301,8 @@ pub async fn fetch_full_manifest(
     port: u16,
     sync_password: Option<&str>,
 ) -> Result<LerevarManifest, String> {
-    let client = Client::new();
-    let base = base_url(host, port)?;
-    let url = format!("{base}/manifest");
-    let request = apply_sync_password(
-        client.get(&url).header("User-Agent", crate::USER_AGENT),
-        sync_password,
-    );
-    let response = request.send().await.map_err(|e| {
-        connection_error("Failed to fetch manifest", &base, sync_port(host, port), e)
-    })?;
-
-    if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
-        let said = host_says(response).await;
-        return Err(said.unwrap_or_else(|| NOT_HOSTING_YET.to_string()));
-    }
-
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(PASSWORD_REFUSED.to_string());
-    }
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Manifest request failed (HTTP {status}): {body}"));
-    }
-
-    let answer = response.bytes().await.map_err(|e| {
-        connection_error("Failed to fetch manifest", &base, sync_port(host, port), e)
-    })?;
+    let what = "Failed to fetch manifest";
+    let answer = ask(host, port, "/manifest", what, sync_password).await?;
     let mut manifest: LerevarManifest = read_answer(&answer)?;
     // Every caller writes to and deletes from the folders this manifest names.
     refuse_escaping_paths(&manifest)?;
@@ -401,5 +417,58 @@ mod tests {
         let summary = include_bytes!("../../tests/sent_by_0.2.0-rc/summary.json");
         let summary: RemoteManifestSummary = read_answer(summary).unwrap();
         assert_eq!(summary.package_count, 1);
+    }
+
+    /// Answers one request with `answer`, and then says nothing more and does not hang up.
+    async fn silent_after(answer: &'static str) -> (u16, tokio::sync::oneshot::Receiver<()>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (silent, is_silent) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut player, _) = listener.accept().await.unwrap();
+            player.read_buf(&mut Vec::new()).await.unwrap();
+            player.write_all(answer.as_bytes()).await.unwrap();
+            let _ = silent.send(());
+            std::future::pending::<()>().await;
+        });
+        (port, is_silent)
+    }
+
+    #[tokio::test]
+    async fn a_host_that_goes_silent_is_given_up() {
+        let half = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                    content-length: 100\r\n\r\n{\"version\":";
+        for answer in ["", half] {
+            let (port, is_silent) = silent_after(answer).await;
+            let fetch =
+                tokio::spawn(async move { fetch_full_manifest("127.0.0.1", port, None).await });
+            is_silent.await.unwrap();
+            // From here on the clock jumps to whatever is waited for next.
+            tokio::time::pause();
+            let given_up = tokio::time::timeout(10 * SILENCE_TIMEOUT, fetch).await;
+            tokio::time::resume();
+            let error = given_up.expect("still waiting").unwrap().unwrap_err();
+            assert!(error.contains("stopped answering"), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_an_end_is_not_read_to_the_end() {
+        let endless = || async {
+            let piece = axum::body::Bytes::from_static(&[b' '; 64 * 1024]);
+            let pieces = futures_util::stream::repeat(Ok::<_, std::convert::Infallible>(piece));
+            axum::body::Body::from_stream(pieces)
+        };
+        let router = axum::Router::new().route("/", axum::routing::get(endless));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let mut response = reqwest::get(format!("http://{address}/")).await.unwrap();
+        let answer = whole_answer(&mut response, 1_000_000);
+        let answer = tokio::time::timeout(Duration::from_secs(60), answer).await;
+        assert_eq!(answer.expect("still reading").unwrap(), None);
     }
 }

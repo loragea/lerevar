@@ -1,4 +1,5 @@
-//! What a player's folder holds after syncs with a host whose mods change.
+//! A player's sync with a host: what the folder holds afterwards when mods change, what the
+//! host tells, and how a sync ends that does not succeed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,7 +12,9 @@ use lerevar_core::lerevar_server::state::ServerContext;
 use lerevar_core::lerevar_server::{router, serve, try_bind};
 use lerevar_core::reporter::CollectingEventSink;
 use lerevar_core::runtime::TrustedRuntimeRepos;
-use lerevar_core::sync_client::{sync_if_needed, SyncCoordinator, SyncOutcome};
+use lerevar_core::sync_client::{
+    refresh_instance_host, sync_if_needed, SyncCoordinator, SyncOutcome,
+};
 use lerevar_core::sync_host::{new_shared_hosting_manifest_cache, new_shared_sync_host};
 use serde_json::json;
 
@@ -197,4 +200,85 @@ async fn a_host_sends_none_of_its_own_paths() {
             "{route}: {sent}"
         );
     }
+}
+
+/// A host that never answers a request for `silent`, and any other with nothing. The receiver
+/// hears when that request has come.
+async fn host_silent_at(silent: &'static str) -> (u16, tokio::sync::oneshot::Receiver<()>) {
+    let (came, has_come) = tokio::sync::oneshot::channel();
+    let came = Arc::new(std::sync::Mutex::new(Some(came)));
+    let answer = move |uri: axum::http::Uri| async move {
+        if uri.path() == silent {
+            if let Some(came) = came.lock().unwrap().take() {
+                let _ = came.send(());
+            }
+            std::future::pending::<()>().await;
+        }
+        axum::http::StatusCode::OK
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let router = axum::Router::new().fallback(answer);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (port, has_come)
+}
+
+const LONG_ENOUGH: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[tokio::test]
+async fn a_sync_is_cancelled_while_the_host_keeps_it_waiting() {
+    for silent in ["/ping", "/", "/manifest"] {
+        let trial = Trial::new();
+        let (port, has_come) = host_silent_at(silent).await;
+        let mut player = trial.player(port);
+        let coordinator = Arc::new(SyncCoordinator::new());
+        let sink = Arc::new(CollectingEventSink::default());
+        let sync = {
+            let (coordinator, sink) = (coordinator.clone(), sink.clone());
+            tokio::spawn(async move {
+                refresh_instance_host(&coordinator, &mut player).await?;
+                let trusted = TrustedRuntimeRepos::builtin_only();
+                sync_if_needed(sink, coordinator, &player, false, &trusted, None, &[]).await
+            })
+        };
+        let has_come = tokio::time::timeout(LONG_ENOUGH, has_come).await;
+        has_come.expect(silent).unwrap();
+        assert!(coordinator.cancel("player"), "{silent}");
+
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), sync).await;
+        let ended = ended.unwrap_or_else(|_| panic!("still waiting for {silent}"));
+        assert_eq!(ended.unwrap().unwrap_err(), "Sync cancelled", "{silent}");
+        // The app shows a sync as running until it hears of its end.
+        if silent != "/ping" {
+            assert_eq!(last_phase(&sink), "cancelled", "{silent}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_sync_that_fails_says_that_it_is_over() {
+    let trial = Trial::new();
+    let (port, _) = host_silent_at("nowhere").await;
+    let sink = Arc::new(CollectingEventSink::default());
+    let failed = sync_if_needed(
+        sink.clone(),
+        Arc::new(SyncCoordinator::new()),
+        &trial.player(port),
+        false,
+        &TrustedRuntimeRepos::builtin_only(),
+        None,
+        &[],
+    )
+    .await;
+    assert!(failed.is_err());
+    assert_eq!(last_phase(&sink), "failed");
+}
+
+fn last_phase(sink: &CollectingEventSink) -> String {
+    let events = sink.events();
+    let (_, last) = events
+        .iter()
+        .rfind(|(name, _)| *name == "sync-progress")
+        .unwrap();
+    last["phase"].as_str().unwrap().to_string()
 }

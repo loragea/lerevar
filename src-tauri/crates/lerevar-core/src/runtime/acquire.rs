@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use flate2::read::GzDecoder;
 use log::{info, warn};
-use reqwest::Client;
 use tar::Archive;
 use tokio::io::AsyncWriteExt;
 
 use crate::instance_data::{BackgroundOperationPhase, ProgressEmitter};
 use crate::reporter::EventSink;
+use crate::sync_client::patient_client;
 
 use super::github::{fetch_release_by_id, select_release_asset};
 use super::health::{check_runtime_health, RuntimeHealth};
@@ -554,7 +554,7 @@ async fn stream_asset_to_file(
     asset_name: &str,
     progress: &mut ProgressEmitter,
 ) -> Result<u64, String> {
-    let client = Client::new();
+    let client = patient_client()?;
     let mut response = client
         .get(url)
         .header("User-Agent", crate::USER_AGENT)

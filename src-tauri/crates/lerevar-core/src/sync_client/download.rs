@@ -27,7 +27,7 @@ const MAX_CONCURRENT_DOWNLOADS: usize = 16;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
-const CANCELLED: &str = "Sync cancelled";
+pub(super) const CANCELLED: &str = "Sync cancelled";
 
 fn sync_download_client() -> Result<Client, String> {
     Client::builder()
@@ -207,7 +207,7 @@ fn collect_download_jobs(
 
 /// Waits for the network until the sync is cancelled. A host that has stopped
 /// answering must not hold a cancel up.
-async fn unless_cancelled<T>(
+pub(super) async fn unless_cancelled<T>(
     cancel: &AtomicBool,
     network: impl Future<Output = T>,
 ) -> Result<T, String> {
@@ -377,12 +377,14 @@ pub async fn download_manifest_files(
         let sink_for_adopt = sink.clone();
         let instance_for_adopt = instance_id.to_string();
         let throttler_for_adopt = progress_throttler.clone();
+        let cancel_for_adopt = cancel.clone();
         tokio::task::spawn_blocking(move || {
             adopt_existing_files_into_state(
                 &data_dir_owned,
                 &manifest_owned,
                 &state_for_adopt,
                 package_abs_path,
+                &cancel_for_adopt,
                 Some(Box::new(
                     move |bytes_done, bytes_total, files_done, files_total, current| {
                         maybe_emit_progress(
@@ -404,6 +406,13 @@ pub async fn download_manifest_files(
         })
         .await
         .map_err(|e| format!("Verify task failed: {e}"))??;
+        if cancel.load(Ordering::Relaxed) {
+            let (bytes_done, _) = count_verified_in_manifest(manifest, &state.completed_snapshot());
+            return Ok(DownloadOutcome::Cancelled {
+                bytes_done,
+                bytes_total,
+            });
+        }
     }
 
     let completed = state.completed_snapshot();

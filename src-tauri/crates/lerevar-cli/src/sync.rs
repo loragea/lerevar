@@ -319,7 +319,7 @@ pub async fn run(args: SyncArgs) -> Result<i32, String> {
 
     // The rule the app's join flow applies to a typed address: a bare host
     // that only answers over HTTPS is stored as `https://{host}` from now on.
-    if refresh_instance_host(&mut instance).await? {
+    if refresh_instance_host(&coordinator, &mut instance).await? {
         persist_synced_instance(&args.config, &mut config, instance.clone())?;
     }
 

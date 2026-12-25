@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
@@ -292,12 +292,14 @@ struct AdoptCandidate {
 /// Progress: `(bytes_verified, bytes_total, files_verified, files_total, current_file)`.
 pub type AdoptProgressFn = Box<dyn Fn(u64, u64, u64, u64, Option<&str>) + Send + Sync>;
 
-/// Files on disk from an older sync that are not yet in sync-state.
+/// Files on disk from an older sync that are not yet in sync-state. Once `cancel` is set no
+/// further file is read. Those that were checked by then count.
 pub fn adopt_existing_files_into_state(
     data_dir: &Path,
     manifest: &LerevarManifest,
     state: &SharedSyncState,
     package_abs: fn(&Path, &str) -> PathBuf,
+    cancel: &AtomicBool,
     progress: Option<AdoptProgressFn>,
 ) -> Result<u64, String> {
     let completed = state.completed_snapshot();
@@ -355,6 +357,7 @@ pub fn adopt_existing_files_into_state(
 
     let adopted_items: Vec<(String, ManifestFileEntry, String)> = candidates
         .par_iter()
+        .filter(|_| !cancel.load(Ordering::Relaxed))
         .map(|candidate| {
             let checksum = hash_file_checksum(&candidate.path)?;
             let processed = progress_counter.fetch_add(1, Ordering::Relaxed) + 1;
@@ -472,5 +475,33 @@ mod tests {
     #[test]
     fn file_key_is_stable() {
         assert_eq!(file_key("pkg", "textures/a.dds"), "pkg\x1ftextures/a.dds");
+    }
+
+    #[test]
+    fn a_cancelled_sync_reads_no_further_file() {
+        let dir = std::env::temp_dir().join(format!("lerevar-adopt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("Mod")).unwrap();
+        std::fs::write(dir.join("Mod/a.esp"), "a").unwrap();
+        let checksum = hash_file_checksum(&dir.join("Mod/a.esp")).unwrap();
+        let manifest: LerevarManifest = serde_json::from_value(serde_json::json!({
+            "version": 1, "instanceId": "x", "instanceName": "x", "generatedAt": "now",
+            "packages": [{
+                "id": "x", "name": "x", "kind": "mod", "relativeDir": "Mod", "priority": 1,
+                "treeChecksum": "x", "totalSizeBytes": 1, "fileCount": 1,
+                "files": [{"path": "a.esp", "size": 1, "checksum": checksum}],
+            }],
+            "resolved": {"encoding": "win1252", "dataPaths": [], "content": []},
+            "totalDownloadBytes": 1,
+        }))
+        .unwrap();
+        let state = SharedSyncState::load(&dir, &manifest).unwrap();
+        let adopt = |cancelled| {
+            let cancel = AtomicBool::new(cancelled);
+            let package = crate::instance_data::package_abs_path;
+            adopt_existing_files_into_state(&dir, &manifest, &state, package, &cancel, None)
+        };
+        let (cancelled, not) = (adopt(true), adopt(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((cancelled, not), (Ok(0), Ok(1)));
     }
 }
