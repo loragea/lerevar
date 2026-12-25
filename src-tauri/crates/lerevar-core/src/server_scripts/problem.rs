@@ -438,7 +438,7 @@ stack traceback:
         // One that is cut in the middle where the line is.
         let password = format!("{}sword", "fish".repeat(20));
         let error = error(&password.repeat(100), &password);
-        assert!(!error.contains("fish"), "{error}");
+        assert!(!error.contains("fi"), "{error}");
         let printed = "[Lerevar] loading event\nswordfish";
         let (_, error) = stopped(printed, "", "swordfish").unwrap();
         assert!(error.ends_with("said: (not shown)"), "{error}");
