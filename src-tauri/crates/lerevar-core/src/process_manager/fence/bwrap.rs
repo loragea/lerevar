@@ -197,12 +197,18 @@ fn command(
                 return Err(std::io::Error::last_os_error());
             }
             // The kernel hands the memory of a program that crashes to one that often runs
-            // as root and outside. One byte is how it is told not to; 0 would not do.
-            let one = libc::rlimit {
-                rlim_cur: 1,
-                rlim_max: 1,
+            // as root and outside. One byte is how it is told not to; 0 would not do. But
+            // whoever starts the daemon may have set 0 for good, as sudo does.
+            let mut core = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
             };
-            if libc::setrlimit(libc::RLIMIT_CORE, &one) == -1 {
+            if libc::getrlimit(libc::RLIMIT_CORE, &mut core) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            core.rlim_max = core.rlim_max.min(1);
+            core.rlim_cur = core.rlim_max;
+            if libc::setrlimit(libc::RLIMIT_CORE, &core) == -1 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
@@ -374,6 +380,28 @@ mod tests {
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&ended.stdout), "up\n");
         assert_eq!(ended.status.code(), Some(3));
+    }
+
+    /// `sudo -u lerevar lerevar-host --check` is how an owner looks whether there is a fence.
+    #[test]
+    fn a_fence_can_be_had_where_no_core_dumps_are_allowed() {
+        let mut this = Command::new("sh");
+        this.args(["-c", "ulimit -c 0 && exec \"$@\"", "sh"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "--nocapture"])
+            .arg("process_manager::fence::bwrap::tests::try_it_out");
+        let ended = run_for(&mut this, Duration::from_secs(60)).unwrap();
+        assert!(ended.said.contains("1 passed"), "{}", ended.said);
+    }
+
+    #[test]
+    #[ignore = "run by the test above, with a limit that a process cannot take back"]
+    fn try_it_out() {
+        if let Err(why) = try_out(&FenceSettings::default()) {
+            // Where there is none without the limit either, nothing is tested.
+            assert!(std::env::var_os("CI").is_none(), "{why}");
+            assert!(!why.contains("os error"), "{why}");
+        }
     }
 
     /// A daemon that waited for ever would not host either.
