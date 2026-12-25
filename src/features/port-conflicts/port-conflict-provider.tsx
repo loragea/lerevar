@@ -231,7 +231,7 @@ export function PortConflictProvider({
                   <RefreshCw data-icon="inline-start" />
                 )}
                 {activeConflict.leftByLerevar
-                  ? "End it and look again"
+                  ? "End process and retry"
                   : "Look again"}
               </AlertDialogAction>
             </AlertDialogFooter>
