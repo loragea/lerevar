@@ -1593,12 +1593,19 @@ whole host and so has no server's name in it:
 curl -H "$A" "$H/admin/script-sources"                      # what is approved, and the scripts in it
 curl -G -H "$A" "$H/admin/script-sources/versions" \
      --data-urlencode "source=https://github.com/ada/scripts" --data-urlencode "path=bank.lua"
+curl -G -H "$A" "$H/admin/script-sources/found" \
+     --data-urlencode "source=https://github.com/ada/scripts" --data-urlencode "commit=…"
 curl -X POST -H "$A" -H 'Content-Type: application/json' \
      --data '{"source": null}' "$H/admin/script-sources/fetch"   # looks for news in all of them
 ```
 
 `versions` has up to 100, the newest first. `path` is a file or a folder, and empty for the whole
 repository. `changes`, with `from` and `to` besides, has what is different between two versions.
+`found` has the scripts that the host finds in one version of the whole repository, each with how
+it is loaded, or with the question that is open. It reads the code and runs nothing of it. To
+answer, add `file=`, and `line=` with the line from the script's description that has `require` in
+it, or `needs=` with the names of the scripts that it needs, with commas between them. What is
+shown is not tried yet: that comes when a server chooses it.
 `fetch` answers `202` at once, and the list says `fetching` until it is done. A source or a version
 that is not there is a `404`, and a script that the host does not take, for its size or the names
 of its files, a `409`.

@@ -28,17 +28,18 @@ pub use address::normalize_address;
 pub use list::{ApprovedSource, HIGHEST_LIMIT_MB, USUAL_LIMIT_MB};
 pub use suggested::suggested_sources;
 
+use super::work_out::{self, Answers};
 use super::{ApprovedScripts, Recipe, ScriptFile, SourceProblem};
 use crate::admin::{
-    admins_file_path, AdminOfferedScript, AdminScriptChanges, AdminScriptSource,
+    admins_file_path, AdminFoundScripts, AdminOfferedScript, AdminScriptChanges, AdminScriptSource,
     AdminScriptSourceState, AdminScriptSources, AdminScriptVersion,
 };
 use address::{is_same_address, name_on_disk};
 use copy::{Copy, Fault, From, Record};
 use git::Git;
 use list::{list_path, read_list, write_list};
-use read::Reader;
-use suggested::{brings, suggested_in, suggested_named};
+use read::{Contents, Reader};
+use suggested::{brings, suggested, suggested_in, suggested_named};
 
 /// How long a source is left alone after it was asked for news, whatever came of it.
 const BETWEEN_TWO_FETCHES: TimeDelta = TimeDelta::minutes(10);
@@ -465,6 +466,35 @@ impl ScriptSources {
             version.tried = was_tried(address, path, &version.commit);
         }
         Ok(changes)
+    }
+
+    /// The scripts that are in a source at one version, or with `answers` the one that a
+    /// co-admin has named. Answers that cannot be used are refused. Blocks.
+    pub fn found(
+        &self,
+        address: &str,
+        commit: &str,
+        answers: Option<&Answers>,
+    ) -> Result<AdminFoundScripts, SourceProblem> {
+        let source = self.find(address)?.address;
+        let mut left_out = false;
+        let Contents { names, texts, cut } = self.ask(&source, |reader| {
+            reader.contents(commit, |files| {
+                let (wanted, cut) = work_out::wanted(files);
+                left_out = cut;
+                wanted
+            })
+        })?;
+        let known = suggested();
+        let found = match answers {
+            Some(answers) => work_out::answered(&source, &names, &texts, known, answers)
+                .map_err(SourceProblem::Refused)?,
+            None => work_out::work_out(&source, &names, &texts, known),
+        };
+        Ok(AdminFoundScripts {
+            cut: cut || left_out,
+            ..found
+        })
     }
 
     /// Has one source, or all of them, looked at for news, and returns at once. One that was

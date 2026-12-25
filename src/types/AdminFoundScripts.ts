@@ -8,8 +8,11 @@ import type { AdminLeftOutFile } from "./AdminLeftOutFile";
  *
  * With `file=…` it has that script and what comes along with it, made from what the co-admin
  * answered: `line=…`, the line with `require` from its description, and `needs=…`, the names
- * of other scripts with commas between them, or nothing. 400 with a sentence for an answer
+ * of other scripts with commas between them, or nothing. 409 with a sentence for an answer
  * that cannot be used.
+ *
+ * `commit` is a version of the whole source. A server chooses among the versions of the
+ * recipe's own `path`.
  */
 export type AdminFoundScripts = { 
 /**

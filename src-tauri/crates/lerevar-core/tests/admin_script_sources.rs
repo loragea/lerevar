@@ -14,11 +14,12 @@ use std::time::{Duration, Instant};
 use co_admin_host::CoAdminHost;
 use lerevar_core::admin::AdminScriptSourceState;
 use lerevar_core::admin_client::scripts::{
-    fetch_sources, read_changes, read_sources, read_versions,
+    fetch_sources, read_changes, read_found, read_sources, read_versions,
 };
 use lerevar_core::admin_client::{AdminClient, AdminProblemKind};
 use lerevar_core::process_manager::{Fence, FenceSettings};
 use lerevar_core::server_scripts::sources::ScriptSources;
+use lerevar_core::server_scripts::work_out::Answers;
 
 const ADDRESS: &str = "https://github.com/tes3mp-scripts/VisualHarvesting";
 
@@ -124,6 +125,24 @@ async fn a_co_admin_reads_the_approved_sources_and_asks_for_news() {
         .unwrap();
     assert!(changes.difference.contains("-1\n"), "{changes:?}");
     assert_eq!(changes.versions, versions[..1]);
+
+    let found = read_found(&client, ADDRESS, new, None).await.unwrap();
+    assert_eq!(found.left_out[0].file, "main.lua");
+    let mut answers = Answers {
+        file: "main.lua".to_string(),
+        line: Some("harvest = require(\"custom.harvest & more.main\")".to_string()),
+        needs: Some(vec!["DataManager".to_string()]),
+    };
+    let refused = read_found(&client, ADDRESS, new, Some(&answers)).await;
+    assert_eq!(refused.unwrap_err().kind, AdminProblemKind::Refused);
+    answers.line = Some("harvest = require(\"custom.harvest.main\")".to_string());
+    let found = read_found(&client, ADDRESS, new, Some(&answers))
+        .await
+        .unwrap();
+    let recipe = found.scripts[0].recipe.as_ref().unwrap();
+    assert_eq!(recipe.module, "custom.harvest.main");
+    assert_eq!(recipe.global.as_deref(), Some("harvest"));
+    assert_eq!(recipe.needs, ["DataManager"]);
 }
 
 /// The desktop app hosts as well, and takes no scripts.

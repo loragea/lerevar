@@ -35,7 +35,9 @@ Tauri 2 application, three parts:
     that starts a headless host's dead game server again (`game_server.rs`), the approved
     sources of server scripts (`server_scripts/sources/`: `list.rs` is what the owner has
     approved, `copy.rs` fetches a repository and takes it in, `read.rs` is all that comes out
-    of one, and `git.rs` the only code that runs `git`, in a fence of its own), config (`config/`), the client-pulled
+    of one, and `git.rs` the only code that runs `git`, in a fence of its own), how a
+    script without a recipe is loaded (`server_scripts/work_out/`: `mod.rs` decides,
+    `lines.rs` and `prose.rs` read descriptions, `lua.rs` reads code), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
     build comes from — a release of any GitHub repository over the releases
     API (`github_getters.rs`; official `tes3mp/tes3mp` by default), a

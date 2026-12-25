@@ -20,6 +20,7 @@ use super::admin::{authenticate, blocking, error_response, require_capability};
 use crate::admin::{AdminScriptSourceFetch, AdminScriptSources, Capability};
 use crate::lerevar_server::state::ServerContext;
 use crate::server_scripts::sources::ScriptSources;
+use crate::server_scripts::work_out::Answers;
 use crate::server_scripts::SourceProblem;
 
 pub fn router(first: Arc<ServerContext>) -> Router {
@@ -28,6 +29,7 @@ pub fn router(first: Arc<ServerContext>) -> Router {
         .route("/admin/script-sources", get(list))
         .route("/admin/script-sources/versions", get(versions))
         .route("/admin/script-sources/changes", get(changes))
+        .route("/admin/script-sources/found", get(found))
         .route_layer(needs(Capability::Status));
     let asking = Router::new()
         .route("/admin/script-sources/fetch", post(fetch))
@@ -129,6 +131,42 @@ async fn changes(
     };
     answer(ctx, StatusCode::OK, move |sources| {
         sources.changes(&of.source, &of.path, &of.from, &of.to)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct FoundWhere {
+    source: String,
+    commit: String,
+    file: Option<String>,
+    line: Option<String>,
+    needs: Option<String>,
+}
+
+/// The scripts in a source at one version, or one of them by a co-admin's answers.
+async fn found(
+    State(ctx): State<Arc<ServerContext>>,
+    asked: Result<Query<FoundWhere>, QueryRejection>,
+) -> Response {
+    let Ok(Query(asked)) = asked else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Ask for scripts with \"source\", an address, and \"commit\", a version of it.",
+        );
+    };
+    let (line, needs) = (asked.line, asked.needs);
+    let answers = asked.file.map(|file| Answers {
+        file,
+        line,
+        needs: needs.map(|needs| {
+            let names = needs.split(',').map(str::trim);
+            let names = names.filter(|name| !name.is_empty());
+            names.map(str::to_string).collect()
+        }),
+    });
+    answer(ctx, StatusCode::OK, move |sources| {
+        sources.found(&asked.source, &asked.commit, answers.as_ref())
     })
     .await
 }
