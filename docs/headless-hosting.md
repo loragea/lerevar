@@ -2004,6 +2004,9 @@ shown is not tried yet: that comes when a server chooses it.
 that is not there is a `404`, and a script that the host does not take, for its size or the names
 of its files, a `409`.
 
+The host works on two of `versions`, `changes` and `found` at a time. Another one waits, and gets a
+`503` with `Retry-After` if neither is done within ten seconds.
+
 ## Run it under systemd
 
 [`packaging/systemd/lerevar-host.service`](../packaging/systemd/lerevar-host.service)

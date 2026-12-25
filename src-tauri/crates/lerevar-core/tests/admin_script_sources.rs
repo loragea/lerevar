@@ -149,6 +149,43 @@ async fn a_co_admin_reads_the_approved_sources_and_asks_for_news() {
     assert_eq!(recipe.needs, ["DataManager"]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn only_two_questions_have_git_read_at_a_time() {
+    let mut sources = None;
+    let host = CoAdminHost::start_with(&[], |context, instance| {
+        let of_host = Arc::new(ScriptSources::of_host(&instance.join("data")));
+        sources = Some(of_host.clone());
+        context.with_script_sources(of_host)
+    })
+    .await;
+    let sources = sources.unwrap();
+    let ask = async |below: &str| {
+        let address = format!("{}/admin/script-sources{below}", host.address);
+        let asked = reqwest::Client::new().get(address);
+        asked.bearer_auth(&host.token).send().await.unwrap()
+    };
+    let questions = [
+        "/versions?source=a&path=",
+        "/changes?source=a&path=&from=b&to=c",
+        "/found?source=a&commit=b",
+    ];
+    let first = sources.place_for_a_question().await.unwrap();
+    // Of an address that is not approved, so each is over at once.
+    for question in questions {
+        assert_eq!(ask(question).await.status(), 404, "{question}");
+    }
+    let second = sources.place_for_a_question().await.unwrap();
+    let (one, two, three) = tokio::join!(ask(questions[0]), ask(questions[1]), ask(questions[2]));
+    for refused in [one, two, three] {
+        assert_eq!(refused.status(), 503);
+        assert_eq!(refused.headers()["retry-after"], "10");
+        assert!(refused.text().await.unwrap().contains("is busy"));
+    }
+    assert_eq!(ask("").await.status(), 200);
+    drop((first, second));
+    assert_eq!(ask(questions[0]).await.status(), 404);
+}
+
 /// The desktop app hosts as well, and takes no scripts.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_that_takes_no_scripts_has_no_sources() {

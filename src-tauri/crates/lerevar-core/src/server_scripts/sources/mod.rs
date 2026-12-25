@@ -21,8 +21,10 @@ use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub use address::normalize_address;
 pub use list::{ApprovedSource, HIGHEST_LIMIT_MB, USUAL_LIMIT_MB};
@@ -90,12 +92,20 @@ impl std::fmt::Display for NotDone {
     }
 }
 
+/// How many questions of co-admins have `git` read at the same time, on the whole host. Each
+/// can keep a processor busy, which the games need.
+const MOST_QUESTIONS: usize = 2;
+
+/// How long a question waits for a place.
+const PATIENCE: Duration = Duration::from_secs(10);
+
 /// What the host has of its approved sources. One for the whole host, in the folder of its
 /// first server.
 pub struct ScriptSources {
     lerevar_dir: PathBuf,
     news: Mutex<News>,
     known: Mutex<HashMap<String, Known>>,
+    questions: Arc<Semaphore>,
     /// Where tests have a repository instead of on the internet, by its address.
     #[cfg(any(test, feature = "test-util"))]
     stand_ins: HashMap<String, PathBuf>,
@@ -129,9 +139,18 @@ impl ScriptSources {
             lerevar_dir: lerevar_dir.parent().unwrap_or(first_data_dir).to_path_buf(),
             news: Mutex::default(),
             known: Mutex::default(),
+            questions: Arc::new(Semaphore::new(MOST_QUESTIONS)),
             #[cfg(any(test, feature = "test-util"))]
             stand_ins: HashMap::new(),
         }
+    }
+
+    /// A place for a question of a co-admin that has `git` read a copy, or `None` when none
+    /// gets free soon. The place is taken until the permit is dropped, so that goes with the
+    /// work.
+    pub async fn place_for_a_question(&self) -> Option<OwnedSemaphorePermit> {
+        let place = self.questions.clone().acquire_owned();
+        tokio::time::timeout(PATIENCE, place).await.ok()?.ok()
     }
 
     /// Has the repository in `folder` answer for `address`.
