@@ -584,7 +584,7 @@ function DraftBox({
         <Notice>
           <p>
             {refused.kind === "noAnswer"
-              ? "The host's answer did not get here."
+              ? "The host's answer did not get here, and it may still be trying these scripts. Refresh the page in a few minutes. If the server has not got them by then, send them again."
               : "The host did not take these scripts. The server goes on as it was, and nobody who is playing has noticed. Your changes are still here."}
           </p>
           <ProgramText>{refused.message}</ProgramText>
