@@ -5,10 +5,12 @@ use super::client::AdminClient;
 use super::host_text::{host_name, host_words};
 use super::problem::{AdminProblem, AdminProblemKind};
 use crate::admin::{
-    AdminScriptChanges, AdminScriptSettings, AdminScriptSourceFetch, AdminScriptSources,
-    AdminScriptVersion, AdminScriptsBack, AdminScriptsChange, AdminServerScripts,
+    AdminFoundScripts, AdminScriptChanges, AdminScriptQuestion, AdminScriptSettings,
+    AdminScriptSourceFetch, AdminScriptSources, AdminScriptVersion, AdminScriptsBack,
+    AdminScriptsChange, AdminServerScripts,
 };
 use crate::server_scripts::recipe::is_script_name;
+use crate::server_scripts::work_out::Answers;
 
 const SCRIPTS_ROUTE: &str = "/admin/scripts";
 const SOURCES_ROUTE: &str = "/admin/script-sources";
@@ -55,6 +57,32 @@ fn cleaned_sources(mut sources: AdminScriptSources) -> AdminScriptSources {
         }
     }
     sources
+}
+
+/// Files keep their names, as the host is asked for them by those.
+fn cleaned_found(mut found: AdminFoundScripts) -> AdminFoundScripts {
+    let name = |text: &mut String| *text = host_name(text);
+    let words = |text: &mut String| *text = host_words(text);
+    for script in &mut found.scripts {
+        name(&mut script.name);
+        script.for_version.iter_mut().for_each(name);
+        script.notes.iter_mut().for_each(words);
+        if let Some(recipe) = &mut script.recipe {
+            words(&mut recipe.about);
+        }
+        match &mut script.question {
+            Some(AdminScriptQuestion::WhatItNeeds { maybe, lacks }) => {
+                maybe.iter_mut().chain(lacks).for_each(name);
+            }
+            Some(AdminScriptQuestion::CannotBeLoaded { why }) => words(why),
+            Some(AdminScriptQuestion::WhichLine) | None => {}
+        }
+    }
+    found
+        .left_out
+        .iter_mut()
+        .for_each(|file| words(&mut file.why));
+    found
 }
 
 /// The scripts of one server.
@@ -151,6 +179,26 @@ pub async fn read_changes(
         difference: changes.difference.chars().filter(is_shown).collect(),
         ..changes
     })
+}
+
+/// The scripts that the host finds in a source at one version, or with `answers` the one that
+/// they are about and what it needs.
+pub async fn read_found(
+    host: &AdminClient,
+    source: &str,
+    commit: &str,
+    answers: Option<&Answers>,
+) -> Result<AdminFoundScripts, AdminProblem> {
+    let mut asked = vec![("source", source), ("commit", commit)];
+    let needs = answers.and_then(|answers| Some(answers.needs.as_ref()?.join(",")));
+    if let Some(answers) = answers {
+        asked.push(("file", &answers.file));
+        asked.extend(answers.line.as_deref().map(|line| ("line", line)));
+        asked.extend(needs.as_deref().map(|needs| ("needs", needs)));
+    }
+    let route = format!("{SOURCES_ROUTE}/found");
+    let reply = host.get_asking(&route, &asked).await?;
+    Ok(cleaned_found(reply.into_success()?.parse()?))
 }
 
 /// Has the host look for news, of one source or of all.

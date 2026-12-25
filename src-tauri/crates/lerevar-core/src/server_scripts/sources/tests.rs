@@ -682,6 +682,48 @@ fn only_plain_files_with_plain_names_come_out() {
 }
 
 #[test]
+fn the_scripts_in_a_version_are_found() {
+    let Some(host) = host("found") else { return };
+    let author = host.author();
+    let bank = "-- Bank = require(\"custom.bank\")\ncustomEventHooks.a()";
+    let folder = author.tree(&[("100644", &author.blob(bank.as_bytes()), "bank.lua")]);
+    let link = author.blob(b"/etc/passwd");
+    let large = author.blob(&vec![b'-'; 1_100_000]);
+    let tree = author.tree(&[
+        ("40000", &folder, "deep"),
+        ("100644", &large, "large.lua"),
+        ("120000", &link, "link.lua"),
+        ("100644", &author.blob(b"\xff\nx = 1"), "other.lua"),
+    ]);
+    let commit = author.publish_tree(&tree);
+    let sources = host.sources();
+    sources.approve(ADDRESS, None, None).unwrap();
+    let found = sources.found(ADDRESS, &commit, None).unwrap();
+    assert!(found.cut, "one is too large");
+    let recipe = found.scripts[0].recipe.as_ref().unwrap();
+    assert_eq!(
+        (&*recipe.path, &*recipe.module),
+        ("deep/bank.lua", "custom.bank")
+    );
+    assert_eq!(recipe.source, ADDRESS);
+    let left_out: Vec<_> = found.left_out.iter().map(|file| &*file.file).collect();
+    assert_eq!(left_out, ["other.lua"]);
+    // It is what the host takes from the copy then.
+    let files = sources.files(ADDRESS, &commit, &recipe.path).unwrap();
+    assert_eq!(files[0].contents, bank.as_bytes());
+
+    let mut answers = Answers {
+        file: "other.lua".to_string(),
+        ..Answers::default()
+    };
+    let found = sources.found(ADDRESS, &commit, Some(&answers)).unwrap();
+    assert_eq!(found.scripts[0].name, "other");
+    answers.file = "link.lua".to_string();
+    refused(sources.found(ADDRESS, &commit, Some(&answers)), "link.lua");
+    is_no_version(sources.found(ADDRESS, &"0".repeat(40), None));
+}
+
+#[test]
 fn nothing_in_a_repository_is_run() {
     let Some(host) = host("hooks") else { return };
     let author = host.author();

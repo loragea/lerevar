@@ -3,7 +3,7 @@
 //! The repository is a stranger's. Every list has an end, a size is asked for before
 //! anything is read, and only regular files with plain names come out.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -30,6 +30,15 @@ const MOST_PARENTS: usize = 16;
 /// Not what waits to be accepted.
 const REACHING: [&str; 3] = ["refs/heads", "refs/tags", "refs/old"];
 const FROM_THERE: [&str; 3] = ["--branches", "--tags", "--glob=refs/old/*"];
+
+/// The whole of a repository at one version, for a look at what is in it.
+pub(super) struct Contents {
+    pub names: Vec<String>,
+    /// Of those that were asked for.
+    pub texts: BTreeMap<String, String>,
+    /// Whether there are more files than are listed.
+    pub cut: bool,
+}
 
 pub(super) struct Reader<'a> {
     pub git: &'a Git,
@@ -364,6 +373,63 @@ impl Reader<'_> {
             return Err(refuse(format!("it is larger than {most} MB.")));
         }
         self.read(found)
+    }
+
+    /// Every plain file in `commit`, and the texts of those that `choose` names, which gets
+    /// each path with its size. What is no plain file is left out, as nothing is taken here.
+    pub fn contents(
+        &self,
+        commit: &str,
+        choose: impl FnOnce(&[(String, u64)]) -> Vec<String>,
+    ) -> Result<Contents, SourceProblem> {
+        self.is_reached(commit)?;
+        let mut call = Call::reading(self.repository, ["ls-tree", "-r", "-z", "-l", commit]);
+        call.most_output = MOST_LISTED;
+        let (listed, cut) = match self.git.run(call) {
+            Ok(listed) => (listed, false),
+            Err(Trouble::TooMuch(mut beginning)) => {
+                // Without the one in whose middle it ends.
+                let whole = beginning.iter().rposition(|b| *b == 0).unwrap_or(0);
+                beginning.truncate(whole);
+                (beginning, true)
+            }
+            Err(trouble) => return Err(trouble.into()),
+        };
+        let listed = entries(&listed)
+            .ok_or_else(|| SourceProblem::Failed("git listed no files".to_string()))?;
+        let plain = |entry: Entry| {
+            let name = String::from_utf8(entry.name.clone()).ok()?;
+            let is_file = matches!(entry.mode.as_str(), "100644" | "100755");
+            (is_file && is_path_in_a_repository(&name)).then_some((name, entry))
+        };
+        let mut files: BTreeMap<String, Entry> = listed.into_iter().filter_map(plain).collect();
+        let sizes: Vec<_> = files
+            .iter()
+            .map(|(name, entry)| (name.clone(), entry.size))
+            .collect();
+        let wanted = choose(&sizes).into_iter();
+        let wanted: Vec<_> = wanted
+            .filter_map(|name| files.remove_entry(&name))
+            .collect();
+        let bytes = wanted.iter().map(|(_, entry)| entry.size);
+        if bytes.fold(0, u64::saturating_add) > MOST_BYTES {
+            return Err(SourceProblem::Refused(format!(
+                "{} is too large to be read.",
+                self.address
+            )));
+        }
+        let read = self.read(wanted)?.into_iter();
+        let text = |file: ScriptFile| {
+            (
+                file.path,
+                String::from_utf8_lossy(&file.contents).into_owned(),
+            )
+        };
+        Ok(Contents {
+            names: sizes.into_iter().map(|(name, _)| name).collect(),
+            texts: read.map(text).collect(),
+            cut,
+        })
     }
 
     fn shown(&self, path: &str) -> String {

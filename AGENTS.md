@@ -37,10 +37,12 @@ Tauri 2 application, three parts:
     that starts a headless host's dead game server again (`game_server.rs`), the approved
     sources of server scripts (`server_scripts/sources/`: `list.rs` is what the owner has
     approved, `copy.rs` fetches a repository and takes it in, `read.rs` is all that comes out
-    of one, and `git.rs` the only code that runs `git`, in a fence of its own), the scripts
-    that co-admins choose from them (`server_scripts/sets/`: a set is written once, tried by
-    `trial.rs` in `process_manager/trial.rs`, and counts from the next start of the game;
-    `loader.lua` is what TES3MP loads, and `choice.rs` what makes a set of a choice;
+    of one, and `git.rs` the only code that runs `git`, in a fence of its own), how a
+    script without a recipe is loaded (`server_scripts/work_out/`: `mod.rs` decides,
+    `lines.rs` and `prose.rs` read descriptions, `lua.rs` reads code), the scripts
+    that co-admins choose from the sources (`server_scripts/sets/`: a set is written once,
+    tried by `trial.rs` in `process_manager/trial.rs`, and counts from the next start of the
+    game; `loader.lua` is what TES3MP loads, and `choice.rs` what makes a set of a choice;
     `server_scripts/settings/` finds what can be set in a script without running it, and
     `sets/settings.rs` keeps that with a set), config (`config/`), the client-pulled
     TES3MP runtime (`runtime/`: `RuntimeSource` says where an instance's
