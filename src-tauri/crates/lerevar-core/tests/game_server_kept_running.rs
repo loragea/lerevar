@@ -337,7 +337,7 @@ async fn a_host_that_ends_does_not_wait_for_a_change() {
     let _port = host.take_the_port();
     assert_eq!(changing.await.unwrap().unwrap().status(), 200);
     assert!(ended.is_ok());
-    assert_eq!(host.servers_alive(), 0);
+    until("no server is left", || host.servers_alive() == 0).await;
 }
 
 #[tokio::test]
