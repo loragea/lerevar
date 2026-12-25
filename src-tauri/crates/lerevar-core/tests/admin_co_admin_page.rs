@@ -375,7 +375,11 @@ async fn a_co_admin_reads_why_the_host_has_no_room() {
         assert_eq!(problem.clone().explained(), problem);
 
         let events = events.events();
-        let sent = events.last().unwrap().1["sentBytes"].as_u64().unwrap();
+        // There is none when the host answers before the first is due.
+        let sent = events
+            .last()
+            .map(|(_, progress)| progress["sentBytes"].clone());
+        let sent = sent.map_or(0, |sent| sent.as_u64().unwrap());
         assert!(sent < 1_000_000_000, "{sent}");
         let left = std::fs::read_dir(host.data_dir.join(".lerevar/uploads")).unwrap();
         assert_eq!(left.count(), 0);
