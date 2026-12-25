@@ -218,8 +218,15 @@ in full.
 
 ### 1. A service user and a home for the instances
 
+The Debian package has made the user and `/srv/lerevar`. Without it, do that first:
+
 ```sh
 sudo useradd --system --home-dir /srv/lerevar --create-home lerevar
+```
+
+Then make the folders of the instance:
+
+```sh
 sudo -u lerevar mkdir -p /srv/lerevar/mundus/tes3mp /srv/lerevar/mundus/data
 ```
 
@@ -237,10 +244,16 @@ The layout the daemon expects, using `/srv/lerevar/mundus` as the instance root:
 
 ### 2. A TES3MP server install
 
-Unpack a TES3MP release into `tes3mp/`. Any layout works as long as
+Unpack a TES3MP release into `tes3mp/`. Of the
+[official releases](https://github.com/TES3MP/TES3MP/releases), take the archive with
+`tes3mp-server` in its name. It is the same build as the one that players get, and of what a
+fresh Debian or Ubuntu lacks it needs only `libluajit-5.1-2`. The full archive has the game
+in it too, whose libraries (Qt and OpenGL among them) its server also asks for.
+
+Any layout works as long as
 `tes3mp-server`, `tes3mp-server-default.cfg` and `server/data/` are somewhere
 below it — the daemon searches a few levels deep, so
-`tes3mp/TES3MP-0.8.1/tes3mp-server` is fine. It does not look for them inside
+`tes3mp/TES3MP-server/tes3mp-server` is fine. It does not look for them inside
 `server/data/` itself: the server's scripts write there.
 
 If `home` under `[Plugins]` in the cfg names another folder than `./server`, the
@@ -264,6 +277,8 @@ password = choose-something
 # true lists the server in TES3MP's public server browser
 enabled = false
 ```
+
+The official cfg comes with no password and with `enabled = true`.
 
 A comment needs a line of its own. TES3MP takes everything after the `=` as the
 value, so one behind the password becomes part of it.
@@ -294,8 +309,10 @@ The host enforces this for the six official files (`Morrowind.esm`,
 at any depth): an admin upload containing one is refused, and the manifest
 build leaves any it finds in `data/` out of the manifest with a warning, so they
 are never served.
-Base game data lives outside the instance and is named once, in the load order's
-`baseGameData` field.
+The three `.esm` files have to be on the host all the same, in a folder outside the
+instance that [the load order](#5-a-load-order) names in `baseGameData`. The host reads
+them to compare them with the players' and never serves them. It does not need the `.bsa`
+archives.
 
 Your players need their own copy of each of the three `.esm` files that is in
 that folder, and it has to be an edition your server accepts: the English or the
@@ -797,21 +814,23 @@ from the sync password players use — so `admin list` and the daemon's log say
 *who* did something, and revoking one person does not change anyone else's
 credentials.
 
-Create one:
+Create one, as the daemon's user:
 
 ```
-lerevar-host [--config <path>] [--instance <id-or-name>] admin add ada
+sudo -u lerevar lerevar-host [--config <path>] [--instance <id-or-name>] admin add ada
 ```
+
+As root it would write a file that the daemon cannot read, and no token would work.
 
 The token — 64 hex characters, 32 random bytes — is printed to **stdout,
-alone**, so `lerevar-host admin add ada > ada.token` captures the secret and
+alone**, so `… admin add ada > ada.token` captures the secret and
 nothing else. Everything else the command says goes to stderr. It is shown
 once and cannot be recovered: only its SHA-256 is stored. If it is lost,
 revoke the name and add it again.
 
 ```
-lerevar-host admin list             # name, role, created-at (never hashes)
-lerevar-host admin revoke ada       # the token stops working immediately
+sudo -u lerevar lerevar-host admin list         # name, role, created-at (never hashes)
+sudo -u lerevar lerevar-host admin revoke ada   # the token stops working immediately
 ```
 
 The store is `<data dir>/.lerevar/admins.json` of the first server, owned by the daemon and
@@ -1226,7 +1245,7 @@ never printed and never appears in an error message.
 On the host, once:
 
 ```
-lerevar-host admin add ada > ada.token     # hand the file to Ada, privately
+sudo -u lerevar lerevar-host admin add ada > ada.token     # hand the file to Ada, privately
 ```
 
 Then, from anywhere Ada is:
