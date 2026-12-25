@@ -18,14 +18,13 @@ mod lines;
 mod lua;
 mod prose;
 mod repository;
-mod tes3mp;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::recipe::is_script_name;
-use super::Recipe;
+use super::{tes3mp, Recipe};
 use crate::admin::{AdminFoundScript, AdminFoundScripts, AdminLeftOutFile, AdminScriptQuestion};
 use lines::Line;
 pub use repository::wanted;
@@ -460,7 +459,7 @@ impl<'a> Work<'a> {
         };
         let own = [script.global.clone(), Some(own_name.clone())];
         let is_returned = lua.code.returns == Some(Some(own_name.clone()));
-        let is_free = !tes3mp::has_global(own_name) && !lua.code.makes.contains(own_name);
+        let is_free = !tes3mp::is_taken_global(own_name) && !lua.code.makes.contains(own_name);
         if is_returned && !script.is_told && is_free {
             // "If you required it in the standard way, it is the global DataManager."
             shown.global = Some(own_name.clone());
@@ -853,7 +852,11 @@ impl Work<'_> {
                 self.name_of(need)
             ));
         }
-        if script.global.as_deref().is_some_and(tes3mp::has_global) {
+        if script
+            .global
+            .as_deref()
+            .is_some_and(tes3mp::is_taken_global)
+        {
             told.obstacle = Some("It would take a name that TES3MP itself uses.".to_string());
         }
         let has_question = given.is_none() && !(told.maybe.is_empty() && shown.lacks.is_empty());

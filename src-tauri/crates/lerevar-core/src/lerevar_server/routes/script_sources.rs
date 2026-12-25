@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -22,6 +22,8 @@ use crate::lerevar_server::state::ServerContext;
 use crate::server_scripts::sources::ScriptSources;
 use crate::server_scripts::work_out::Answers;
 use crate::server_scripts::SourceProblem;
+
+const RETRY_AFTER_SECONDS: &str = "10";
 
 pub fn router(first: Arc<ServerContext>) -> Router {
     let needs = |capability| middleware::from_fn_with_state(capability, require_capability);
@@ -46,13 +48,47 @@ async fn answer<T: Serialize + Send + 'static>(
     status: StatusCode,
     question: impl FnOnce(&Arc<ScriptSources>) -> Result<T, SourceProblem> + Send + 'static,
 ) -> Response {
+    match ctx.script_sources.clone() {
+        Some(sources) => reply(status, move || question(&sources)).await,
+        None => takes_none(),
+    }
+}
+
+/// As [`answer`], for what can keep `git` busy: only a few of these run at a time.
+async fn answer_in_turn<T: Serialize + Send + 'static>(
+    ctx: Arc<ServerContext>,
+    question: impl FnOnce(&Arc<ScriptSources>) -> Result<T, SourceProblem> + Send + 'static,
+) -> Response {
     let Some(sources) = ctx.script_sources.clone() else {
-        return error_response(
-            StatusCode::NOT_FOUND,
-            "This host takes no server scripts. Only lerevar-host does.",
-        );
+        return takes_none();
     };
-    match blocking(move || Ok(question(&sources))).await {
+    let Some(place) = sources.place_for_a_question().await else {
+        let busy = error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The host is busy with other questions about scripts. Try again in a moment.",
+        );
+        return ([(header::RETRY_AFTER, RETRY_AFTER_SECONDS)], busy).into_response();
+    };
+    // The work goes on when the caller is gone, and the place is free when it ends.
+    let in_place = move || {
+        let _place = place;
+        question(&sources)
+    };
+    reply(StatusCode::OK, in_place).await
+}
+
+fn takes_none() -> Response {
+    error_response(
+        StatusCode::NOT_FOUND,
+        "This host takes no server scripts. Only lerevar-host does.",
+    )
+}
+
+async fn reply<T: Serialize + Send + 'static>(
+    status: StatusCode,
+    question: impl FnOnce() -> Result<T, SourceProblem> + Send + 'static,
+) -> Response {
+    match blocking(move || Ok(question())).await {
         Ok(Ok(answer)) => (status, Json(answer)).into_response(),
         Ok(Err(problem)) => {
             let status = match problem {
@@ -104,10 +140,7 @@ async fn versions(
             "Ask for versions with \"source\", an address, and \"path\", which may be empty.",
         );
     };
-    answer(ctx, StatusCode::OK, move |sources| {
-        sources.versions(&of.source, &of.path)
-    })
-    .await
+    answer_in_turn(ctx, move |sources| sources.versions(&of.source, &of.path)).await
 }
 
 #[derive(Deserialize)]
@@ -129,7 +162,7 @@ async fn changes(
              \"from\" and \"to\", two versions.",
         );
     };
-    answer(ctx, StatusCode::OK, move |sources| {
+    answer_in_turn(ctx, move |sources| {
         sources.changes(&of.source, &of.path, &of.from, &of.to)
     })
     .await
@@ -165,7 +198,7 @@ async fn found(
             names.map(str::to_string).collect()
         }),
     });
-    answer(ctx, StatusCode::OK, move |sources| {
+    answer_in_turn(ctx, move |sources| {
         sources.found(&asked.source, &asked.commit, answers.as_ref())
     })
     .await

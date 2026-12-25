@@ -147,9 +147,10 @@ pub async fn run(
                         )
                     }
                     None => {
-                        return Err("A script has stopped the game with each of the earlier \
-                                    choices. `scripts` lists them, and `scripts back <number>` \
-                                    goes back to one all the same. Nothing was changed."
+                        return Err("With each of the earlier choices a script has stopped the \
+                                    game, or the owner no longer allows a source. `scripts` \
+                                    lists them, and `scripts back <number>` goes back to one \
+                                    that stopped the game all the same. Nothing was changed."
                             .to_string())
                     }
                 },

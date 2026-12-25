@@ -3,11 +3,11 @@
 use std::path::Path;
 
 use super::change::{NotChanged, Reason};
-use super::{loader, Files, Set, SetScript, Sets};
+use super::{Files, Set, SetScript, Sets};
 use crate::admin::{AdminScriptChoice, AdminScriptVersion};
 use crate::instance_setup::{instance_tes3mp_dir, server_home};
 use crate::server_scripts::recipe::{is_commit, is_script_name};
-use crate::server_scripts::{ApprovedScripts, Recipe, ScriptFile, SourceProblem};
+use crate::server_scripts::{tes3mp, ApprovedScripts, Recipe, ScriptFile, SourceProblem};
 
 /// Far more than anybody wants, and a bound for what one request has the host do.
 const MOST_SCRIPTS: usize = 100;
@@ -355,7 +355,7 @@ fn refuse_collisions(recipes: &[&Recipe]) -> Result<(), NotChanged> {
         if let Some(global) = recipe
             .global
             .as_deref()
-            .filter(|&g| loader::is_taken_global(g))
+            .filter(|&g| tes3mp::is_taken_global(g))
         {
             return Err(bad(format!(
                 "{name} would take the name {global}, which TES3MP itself uses."

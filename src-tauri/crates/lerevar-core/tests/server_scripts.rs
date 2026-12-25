@@ -37,6 +37,10 @@ const STAND_IN: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
 echo "LUA_PATH is $LUA_PATH"
 scripts=/lerevar/scripts/lerevarScripts.lua
+own=server/scripts/customScripts.lua
+if grep -q "^# In shell" $own; then
+    . $own
+fi
 for name in $([ -f $scripts ] && sed -n 's/^    { name = "\([^"]*\)".*/\1/p' $scripts); do
     echo "[Lerevar] loading $name"
     . "/lerevar/scripts/custom/$name.lua"
@@ -512,6 +516,49 @@ async fn a_choice_that_somebody_was_faster_with_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn nobody_goes_back_to_a_script_from_a_withdrawn_source() {
+    let Some(fence) = fence() else { return };
+    let server = Server::start(fence).await;
+    for version in [1, 2] {
+        server.copies.publish("single", version, ":");
+    }
+    assert_eq!(server.choose(0, &[("single", 1)]).await.0, 200);
+    assert_eq!(server.choose(1, &[]).await.0, 200);
+    assert_eq!(server.choose(2, &[("single", 2)]).await.0, 200);
+    assert_eq!(server.choose(3, &[("single", 2)]).await.0, 200);
+    let why = |shown: &Value| -> Vec<(u64, bool)> {
+        let earlier = shown["earlier"].as_array().unwrap().iter();
+        earlier
+            .map(|set| {
+                let why = set["cannotGoBackBecause"].as_str();
+                assert!(why.is_none_or(|why| {
+                    why.contains(&format!("single from {SOURCE}"))
+                        && why.contains("scripts approve")
+                }));
+                (set["set"].as_u64().unwrap(), why.is_some())
+            })
+            .collect()
+    };
+    let can = [(3, false), (2, false), (1, false)];
+    assert_eq!(why(&server.show().await), can);
+
+    server.copies.withdraw();
+    // The server has the script of 3 now, at that version.
+    let shown = server.show().await;
+    assert_eq!(why(&shown), [(3, false), (2, false), (1, true)]);
+    let back = |seen: u32, to: u32| Some(json!({"set": seen, "to": to}));
+    let (status, refused) = server.ask(back(4, 1), "/back").await;
+    assert_eq!(status, 404, "{refused}");
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.contains(&format!("single from {SOURCE}")), "{error}");
+    assert_eq!(server.show().await["set"], 4);
+    assert_eq!(server.ask(back(4, 3), "/back").await.0, 200);
+    assert_eq!(server.ask(back(5, 2), "/back").await.0, 200);
+    // Not even the version that the server had a moment ago.
+    assert_eq!(server.ask(back(6, 3), "/back").await.0, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_last_ten_sets_are_kept_and_the_one_of_the_game() {
     let Some(fence) = fence() else { return };
     let server = Server::start(fence).await;
@@ -575,6 +622,51 @@ async fn a_list_that_cannot_be_read_stops_the_server_until_a_co_admin_chooses() 
         assert_eq!(names(&shown), ["single"]);
         server.restart().await.unwrap();
     }
+}
+
+/// The stand-in runs the owner's file if that says that it is shell. It says what the loader
+/// would.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owners_script_that_fails_in_every_trial_keeps_no_other_out() {
+    let Some(fence) = fence() else { return };
+    let server = Server::start(fence).await;
+    for name in ["single", "helper", "lost"] {
+        server.copies.publish(name, 1, ":");
+    }
+    let own = server.world().with_file_name("scripts/customScripts.lua");
+    let owner_has = |shell: &str| std::fs::write(&own, format!("# In shell\n{shell}\n")).unwrap();
+    const FAILED: &str = "echo \"[Lerevar] the server's own customScripts.lua failed: ";
+
+    owner_has(&format!("{FAILED}no database\""));
+    let (status, shown) = server.choose(0, &[("helper", 1)]).await;
+    assert_eq!(status, 200, "{shown}");
+    // Something else than before.
+    let only_with = |name: &str, not: &str| {
+        let there = format!("/lerevar/scripts/custom/{name}.lua");
+        format!("[ {not} -f {there} ] && {FAILED}no {name}\" || :")
+    };
+    owner_has(&only_with("helper", "!"));
+    let refusal = async |scripts: &[(&str, u8)]| {
+        let (status, refused) = server.choose(1, scripts).await;
+        assert_eq!(status, 409, "{refused}");
+        assert!(server.is_tidy());
+        refused["error"].as_str().unwrap().to_string()
+    };
+    let error = refusal(&[("single", 1)]).await;
+    assert!(
+        error.contains("did not fail so before: no helper"),
+        "{error}"
+    );
+
+    owner_has("echo \"[Lerevar] loading the server's own customScripts.lua\"; exit 3");
+    let error = refusal(&[("single", 1)]).await;
+    assert!(error.contains("The cause is none of them"), "{error}");
+
+    owner_has(&format!("{FAILED}no database\""));
+    server.copies.publish("lost", 1, "exit 3");
+    let error = refusal(&[("lost", 1)]).await;
+    assert!(error.contains("while lost was starting"), "{error}");
+    assert!(error.contains("had failed: no database"), "{error}");
 }
 
 /// Keeps its settings as DataManager does: it makes the file with its own defaults if there is
@@ -843,4 +935,116 @@ async fn the_real_server_tells_where_a_script_keeps_its_settings() {
     server.restart().await.unwrap();
     server.until_the_game_says("the shop: 7.5é \"b\"true").await;
     assert_eq!(server.values_of("shop").await, expected);
+}
+
+/// A folder that is gone after the test.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let name = format!("lerevar-opened-{}", uuid::Uuid::new_v4());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        Self(folder)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const CONTENT: &str = "the owner's script is content";
+
+/// What an owner's script may do that no trial lets it: reach a database, and write into a
+/// folder that the fence opens.
+fn needs_what_no_trial_has(port: u16, folder: &Path) -> [String; 2] {
+    let [high, low] = port.to_be_bytes();
+    let reach = format!(
+        r#"
+local ffi = require("ffi")
+ffi.cdef[[
+    int socket(int, int, int);
+    int connect(int, const void *, unsigned int);
+    char *strerror(int);
+]]
+local address = ffi.new("unsigned char[16]", {{2, 0, {high}, {low}, 127, 0, 0, 1}})
+local socket = ffi.C.socket(2, 1, 0)
+local answer = socket >= 0 and ffi.C.connect(socket, address, 16)
+if answer ~= 0 then
+    error("no database: " .. ffi.string(ffi.C.strerror(ffi.errno())))
+end
+print("{CONTENT}")
+"#
+    );
+    let write = format!(
+        r#"
+local file = assert(io.open("{}/statistics.txt", "w"))
+file:write("nobody yet")
+file:close()
+print("{CONTENT}")
+"#,
+        folder.display()
+    );
+    [reach, write]
+}
+
+/// As above.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a TES3MP 0.8.1 at $LEREVAR_TES3MP"]
+async fn the_real_server_takes_scripts_beside_an_owners_that_no_trial_can_run() {
+    let real = std::env::var_os("LEREVAR_TES3MP").expect("$LEREVAR_TES3MP is set");
+    let database = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let opened = Scratch::new();
+    let fence = Fence::try_out(Some(FenceSettings {
+        write: vec![opened.0.clone()],
+        tcp: true,
+    }));
+    let server = Server::start_with(fence, Some(real.into())).await;
+    server.copies.publish("helper", 1, HELPER);
+    let own = server.world().with_file_name("scripts/customScripts.lua");
+    let port = database.local_addr().unwrap().port();
+    let mut seen = 0;
+    for lua in needs_what_no_trial_has(port, &opened.0) {
+        let later =
+            format!("customEventHooks.registerHandler('OnServerPostInit', function() {lua} end)");
+        for lua in [lua, later] {
+            let content = format!("{CONTENT} {seen}");
+            std::fs::write(&own, lua.replace(CONTENT, &content)).unwrap();
+            let (status, shown) = server.choose(seen, &[("helper", 1)]).await;
+            assert_eq!(status, 200, "{lua}: {shown}");
+            seen += 1;
+            // It has both in the game.
+            server.restart().await.unwrap();
+            server.until_the_game_says(&content).await;
+        }
+    }
+
+    for (lua, error) in [
+        (
+            "while true do end",
+            "customScripts.lua did not come to an end",
+        ),
+        ("tes3mp.StopServer(1)", "customScripts.lua was starting"),
+    ] {
+        std::fs::write(&own, lua).unwrap();
+        let (status, refused) = server.choose(seen, &[("helper", 1)]).await;
+        assert_eq!(status, 409, "{lua}: {refused}");
+        let refused = refused["error"].as_str().unwrap();
+        assert!(refused.contains("The cause is none of them"), "{refused}");
+        assert!(refused.contains(error), "{refused}");
+    }
+
+    std::fs::write(&own, "require('custom.helper')").unwrap();
+    let (status, shown) = server.choose(seen, &[("helper", 1)]).await;
+    assert_eq!(status, 200, "{shown}");
+    server.copies.publish("single", 1, "print('alone')");
+    let (status, refused) = server.choose(seen + 1, &[("single", 1)]).await;
+    assert_eq!(status, 409, "{refused}");
+    let refused = refused["error"].as_str().unwrap();
+    assert!(
+        refused.contains("module 'custom.helper' not found"),
+        "{refused}"
+    );
 }

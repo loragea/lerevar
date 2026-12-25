@@ -6,6 +6,15 @@ pub fn has_global(name: &str) -> bool {
     GLOBALS.split_whitespace().any(|known| known == name)
 }
 
+/// Whether a script may not take `name` as its global. An event that a later TES3MP brings
+/// is one of its own as well.
+pub fn is_taken_global(name: &str) -> bool {
+    let is_event = name
+        .strip_prefix("On")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
+    is_event || has_global(name)
+}
+
 /// What `require` finds: TES3MP's own files and what LuaJIT has built in.
 pub fn has_module(name: &str) -> bool {
     let name = name.replace('/', ".");
@@ -49,3 +58,18 @@ const MODULES: &str = "
     recordstore.base recordstore.json speechCollections speechHelper stateHelper tableHelper time
     utils world.base world.json
 ";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_script_does_not_take_a_name_that_the_server_uses() {
+        for name in ["tes3mp", "Players", "string", "OnServerInit", "OnNewThing"] {
+            assert!(is_taken_global(name), "{name}");
+        }
+        for name in ["DataManager", "kanaBank", "Only", "Ontology"] {
+            assert!(!is_taken_global(name), "{name}");
+        }
+    }
+}
