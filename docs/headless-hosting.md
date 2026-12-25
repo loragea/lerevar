@@ -487,6 +487,10 @@ A start does not look for changed mods. The game server requires the plugins of 
 manifest that players are served, until a restart of the daemon or an apply builds a new
 one.
 
+TES3MP also begins a log file of its own at every start,
+`<instance>/profile/config/openmw/tes3mp-server-<time>.log`. The daemon keeps the ten newest
+of each server. What they say is in the daemon's log too, for as long as that goes back.
+
 A game server that you stop by hand comes back too. Stop the daemon instead, or run it
 with `--sync-only`.
 

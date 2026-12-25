@@ -17,10 +17,11 @@ use chrono::{DateTime, Utc};
 /// place. Nothing that is opened in it is behind a link.
 pub(crate) struct OpenFolder(system::Folder);
 
-/// What there is in a folder. A link is neither followed nor a folder.
+/// What there is in a folder. A link is neither followed nor a folder nor a file.
 pub(crate) struct Entry {
     pub name: std::ffi::OsString,
     pub is_dir: bool,
+    pub is_file: bool,
     pub modified: Option<DateTime<Utc>>,
 }
 
@@ -83,6 +84,40 @@ impl OpenFolder {
         }
         replaced
     }
+
+    /// Removes the file `name`, and of a link the link.
+    pub fn remove_file(&self, name: &str) -> Result<()> {
+        self.0.remove_file(name)
+    }
+
+    /// Whether some program has the file `name` open to write to it. Only Linux tells, and
+    /// not on every file system.
+    pub fn is_being_written(&self, name: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.0.open_to_read(name).is_ok_and(|file| {
+            use std::os::fd::AsRawFd as _;
+            /// libc has it for few systems only.
+            const F_SETSIG: libc::c_int = 10;
+            let fd = file.as_raw_fd();
+            // The system grants this lease on a file only while nobody has it open for
+            // writing, and it goes with `file`. Whoever opens the file for writing until
+            // then has the system send this process a signal: one that does nothing, in
+            // the place of SIGIO, which would end it.
+            // SAFETY: the descriptor is open, and the calls take no memory of ours.
+            let leased = unsafe {
+                if libc::fcntl(fd, F_SETSIG, libc::SIGURG) != 0 {
+                    return false;
+                }
+                libc::fcntl(fd, libc::F_SETLEASE, libc::F_RDLCK)
+            };
+            leased != 0 && Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock
+        });
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = name;
+            false
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -132,9 +167,11 @@ mod system {
                 // Not of the same width everywhere.
                 #[allow(clippy::unnecessary_cast)]
                 let modified = (about.st_mtime as i64, about.st_mtime_nsec as u32);
+                let kind = FileType::from_raw_mode(about.st_mode);
                 Some(Entry {
                     name: OsStr::from_bytes(name.to_bytes()).to_os_string(),
-                    is_dir: FileType::from_raw_mode(about.st_mode) == FileType::Directory,
+                    is_dir: kind == FileType::Directory,
+                    is_file: kind == FileType::RegularFile,
                     modified: DateTime::from_timestamp(modified.0, modified.1),
                 })
             }))
@@ -206,6 +243,7 @@ mod system {
                 Some(Entry {
                     name: entry.file_name(),
                     is_dir: about.is_dir(),
+                    is_file: about.is_file(),
                     modified: about.modified().ok().map(Into::into),
                 })
             }))
@@ -273,6 +311,36 @@ mod tests {
         std::fs::create_dir_all(data.join("folder/in the way")).unwrap();
         assert!(folder.replace("folder", b"new").is_err());
         assert_eq!(std::fs::read_dir(&data).unwrap().count(), 3);
+    }
+
+    /// A script that writes a log at the wrong moment must not end the daemon.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn whoever_opens_a_file_that_is_looked_at_does_no_harm() {
+        let scratch = scratch();
+        let data = scratch.0.join("data");
+        std::fs::write(data.join("log"), "").unwrap();
+        let folder = OpenFolder::open(&data).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    let mut options = std::fs::OpenOptions::new();
+                    drop(options.append(true).open(data.join("log")).unwrap());
+                }
+            });
+            let (mut free, mut written) = (0, 0);
+            // Until it was met both open and closed, many times, or never will be.
+            let begun = std::time::Instant::now();
+            while free.min(written) < 200 && begun.elapsed().as_secs() < 30 {
+                match folder.is_being_written("log") {
+                    true => written += 1,
+                    false => free += 1,
+                }
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(free > 0 && written > 0, "{free} {written}");
+        });
     }
 
     #[test]
