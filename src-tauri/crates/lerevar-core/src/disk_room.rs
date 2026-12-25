@@ -248,6 +248,11 @@ fn about_disk(folder: &Path) -> io::Result<libc::statvfs> {
 #[cfg(unix)]
 pub(crate) fn free_bytes(folder: &Path) -> io::Result<u64> {
     let about = about_disk(folder)?;
+    // Some network and user file systems do not say how large they are, and that is no
+    // full disk.
+    if about.f_blocks == 0 {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
     #[allow(clippy::unnecessary_cast)] // Not 64 bits wide everywhere.
     Ok((about.f_bavail as u64).saturating_mul(about.f_frsize as u64))
 }
@@ -331,6 +336,14 @@ mod tests {
         }
         assert!(taken <= 100 + (LOOK_EVERY >> 20), "{taken} MiB");
         assert!(allowance.refused().unwrap().disk_is_full);
+    }
+
+    /// `/proc` is such a one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_system_that_does_not_say_how_large_it_is_is_not_full() {
+        let room = RoomOnDisk::of(Path::new("/proc"), ROOM_TO_LEAVE);
+        assert_eq!(room.refuse_without(1), Ok(()));
     }
 
     #[test]
