@@ -19,7 +19,7 @@ use super::host_address::base_url;
 use super::progress::emit_sync_progress;
 use super::sync_state::{
     adopt_existing_files_into_state, clear_sync_state, count_verified_in_manifest, is_verified_in,
-    SharedSyncState,
+    FileLook, SharedSyncState,
 };
 use super::types::SyncPhase;
 
@@ -327,7 +327,9 @@ async fn download_one_file(
         .await
         .map_err(|e| format!("Failed to finalize {}: {e}", job.dest.to_string_lossy()))?;
 
-    state.mark_verified(&job.package_id, entry, &entry.checksum)?;
+    if let Some(look) = FileLook::at(&job.dest) {
+        state.mark_verified(&job.package_id, entry, look)?;
+    }
 
     Ok(entry.size)
 }
@@ -657,19 +659,13 @@ mod tests {
         let lerevar_dir = data_dir.join(".lerevar");
         fs::create_dir_all(&lerevar_dir).unwrap();
 
-        let content = b"verified";
-        let checksum = {
-            let path = data_dir.join("probe.bin");
-            fs::write(&path, content).unwrap();
-            let sum = hash_file_checksum(&path).unwrap();
-            let _ = fs::remove_file(&path);
-            sum
-        };
-
+        let path = data_dir.join("mods/foo/done.txt");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"verified").unwrap();
         let entry = ManifestFileEntry {
             path: "done.txt".to_string(),
-            size: content.len() as u64,
-            checksum,
+            size: 8,
+            checksum: hash_file_checksum(&path).unwrap(),
         };
         let manifest = empty_manifest(vec![sample_package(
             "pkg-1",
@@ -678,9 +674,7 @@ mod tests {
         )]);
 
         let mut state_file = load_sync_state(&data_dir, &manifest).unwrap();
-        state_file
-            .completed
-            .insert("pkg-1\x1fdone.txt".to_string(), entry.checksum.clone());
+        state_file.note("pkg-1", &entry, FileLook::at(&path).unwrap());
         crate::sync_client::sync_state::save_sync_state_file(&data_dir, &state_file).unwrap();
 
         let state = SharedSyncState::load(&data_dir, &manifest).unwrap();
