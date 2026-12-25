@@ -619,7 +619,7 @@ async fn players_and_co_admins_read_the_hosts_own_words() {
         new_shared_hosting_manifest_cache(),
     ));
     let nothing = join(&listen(nothing).await).await;
-    assert!(nothing.contains("Activate Lerevar syncing"), "{nothing}");
+    assert!(nothing.contains("offers no mods yet"), "{nothing}");
 
     let page = Router::new().fallback(async || {
         let page = axum::response::Html("<h1>404</h1>");
