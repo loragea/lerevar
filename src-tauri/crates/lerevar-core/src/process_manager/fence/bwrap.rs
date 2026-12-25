@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::view::View;
+use super::view::{profile_of_the_build, View};
 use super::FenceSettings;
 use crate::instance_setup::{instance_tes3mp_dir, server_home};
 use crate::process_manager::profile::PROFILE_DIR_NAME;
@@ -125,6 +125,19 @@ pub(super) fn around(
     let profile = instance_root.join(PROFILE_DIR_NAME);
     std::fs::create_dir_all(&profile)
         .map_err(|error| format!("Cannot make {}: {error}", profile.display()))?;
+    if let Some(of_the_build) = profile_of_the_build(exe) {
+        // The start script would, and cannot in the fence.
+        std::fs::create_dir_all(&of_the_build)
+            .map_err(|error| format!("Cannot make {}: {error}", of_the_build.display()))?;
+        let cfg = of_the_build.join("config/openmw/tes3mp-server.cfg");
+        if cfg.exists() {
+            log::warn!(
+                "{} does not count in the fence. The server's settings are in \
+                 tes3mp-server-default.cfg.",
+                cfg.display()
+            );
+        }
+    }
     let view = View::of_server(instance_root, exe, settings)?;
     let folder = exe.parent().unwrap_or(Path::new("/"));
     let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;

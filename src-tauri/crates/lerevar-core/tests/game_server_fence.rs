@@ -343,6 +343,36 @@ fn a_cfg_that_a_script_left_in_the_profile_does_not_count() {
     host.until_said("tes3mp-server.cfg does not count");
 }
 
+/// Some builds bring a start script that has the game write beside its program.
+#[test]
+fn a_build_that_writes_beside_its_program_writes_to_the_profile() {
+    let Some(fence) = fence(FenceSettings::default()) else {
+        return;
+    };
+    let host = Host::new("own-profile", fence);
+    let script = START_SCRIPT.replace(
+        "./tes3mp-server",
+        "export XDG_CONFIG_HOME=\"$PWD/userprofile/config\"\n\
+         mkdir -p \"$XDG_CONFIG_HOME/openmw\" || exit\n./tes3mp-server",
+    );
+    let written = Command::new("sh")
+        .args(["-c", r#"printf %s "$1" > "$2""#, "sh", &script])
+        .arg(host.tes3mp().join("tes3mp-server"))
+        .status();
+    assert!(written.unwrap().success());
+    // Of a script, and it does not count here either.
+    let config = host.root.join("friday/profile/config/openmw");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("tes3mp-server.cfg"), "").unwrap();
+    host.launch().unwrap();
+    let got = host.got();
+    assert_eq!(got["write to the profile"], "yes", "{got:#?}");
+    assert!(config.join("a.log").is_file());
+    assert!(!config.join("tes3mp-server.cfg").exists());
+    let beside = host.tes3mp().join("userprofile");
+    assert_eq!(std::fs::read_dir(beside).unwrap().count(), 0);
+}
+
 /// A fence that worked when the daemon started and does not now is no reason to do without.
 #[test]
 fn a_server_that_the_fence_cannot_hold_does_not_start() {

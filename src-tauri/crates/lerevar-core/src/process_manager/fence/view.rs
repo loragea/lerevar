@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 use super::FenceSettings;
@@ -44,11 +45,27 @@ const MOST_LINKS: usize = 40;
 /// How many folders are looked into for links that lead out of the view.
 const MOST_FOLDERS: usize = 20_000;
 
+/// Some builds have a start script that lets the game write its settings and logs here,
+/// beside the program, whatever it is told. In the fence this is the server's `profile`.
+const PROFILE_OF_THE_BUILD: &str = "userprofile";
+
+/// That folder, for a server whose program is `exe`, when its start script uses it.
+pub(super) fn profile_of_the_build(exe: &Path) -> Option<PathBuf> {
+    let mut start = Vec::new();
+    let file = std::fs::File::open(exe).ok()?;
+    file.take(64 * 1024).read_to_end(&mut start).ok()?;
+    let start = String::from_utf8_lossy(&start);
+    let named = start.starts_with("#!") && start.contains(PROFILE_OF_THE_BUILD);
+    named.then(|| exe.with_file_name(PROFILE_OF_THE_BUILD))
+}
+
 /// What is shown is in its real place, and the links that lead there are made again.
 #[derive(Debug, Default)]
 pub(super) struct View {
     /// What is shown, and whether it can be written.
     shown: BTreeMap<PathBuf, bool>,
+    /// What is seen in a place where something else is.
+    instead: BTreeMap<PathBuf, PathBuf>,
     links: BTreeMap<PathBuf, PathBuf>,
 }
 
@@ -89,7 +106,11 @@ impl View {
         // It is made before the first start.
         let profile = instance_root.join(PROFILE_DIR_NAME);
         if profile.exists() {
-            view.show(&profile, true)?;
+            let profile = view.show(&profile, true)?;
+            if let Some(of_the_build) = profile_of_the_build(exe).filter(|path| path.exists()) {
+                let place = view.show(&of_the_build, true)?;
+                view.instead.insert(place, profile);
+            }
         }
         for folder in &settings.write {
             view.show(folder, true)?;
@@ -208,7 +229,7 @@ impl View {
         // In the order of their paths, so that a folder comes before what is in it.
         for (path, writable) in &self.shown {
             let option = if *writable { "--bind" } else { "--ro-bind" };
-            add(option, &[path, path]);
+            add(option, &[self.instead.get(path).unwrap_or(path), path]);
         }
         for (link, target) in &self.links {
             if !self.shows(link) {

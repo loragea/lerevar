@@ -1450,6 +1450,11 @@ write that into the log. `Read-only file system` is one that writes elsewhere, a
 the server follows. Any other link to a place outside the TES3MP folder leads nowhere in the
 fence, and `--check` lists them. Move the files into the folder, or open theirs with `write`.
 
+**A TES3MP build that writes beside its program,** into `userprofile/`, writes into the server's
+`profile/` in the fence. What is in `userprofile/` from before stays there and is not read, a
+`tes3mp-server.cfg` in it included. A build that writes elsewhere in its folder says
+`Read-only file system` and does not start: open that one folder with `write`.
+
 **A `tes3mp-server.cfg` in `profile/`** (`config/openmw` or `.config/openmw`) is one that TES3MP
 or its start script would read before the server's own. A script could leave one there and so
 choose the settings of the next start. In the fence it does not count, and is renamed to
