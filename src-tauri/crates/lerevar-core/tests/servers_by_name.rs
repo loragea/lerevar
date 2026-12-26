@@ -500,7 +500,7 @@ async fn the_co_admin_page_works_at_a_servers_own_address() {
 
     let archive = host.root.join("New Mod.zip");
     write(&archive, &zip(&["new.esp"]));
-    let uploads = AdminUploads::default();
+    let uploads = AdminUploads::new(host.root.join("repacked"));
     let chosen = uploads.choose(&archive);
     let sink: Arc<dyn EventSink> = Arc::new(CollectingEventSink::default());
     uploads

@@ -429,7 +429,11 @@ pub fn run() {
             app.manage(Arc::new(ProcessManager::new()));
             session_end::end_the_server_first(app);
             app.manage(SavedHosts::beside(&config::lerevar_config_file_path()));
-            app.manage(AdminUploads::default());
+            // Not where the system keeps such files: on many a Linux that is in memory.
+            app.manage(AdminUploads::new(
+                lerevar_core::config::lerevar_user_data_dir()
+                    .unwrap_or_else(|_| std::env::temp_dir()),
+            ));
             if let Err(err) = lerevar_core::openmw_ini_importer::restore_interrupted_openmw_launch()
             {
                 log::error!("Could not put back the OpenMW config of the last session: {err}");

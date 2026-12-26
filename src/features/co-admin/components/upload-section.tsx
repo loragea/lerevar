@@ -78,7 +78,7 @@ export function UploadSection({
   return (
     <Section
       title="Upload mods"
-      description="Choose the archives as you downloaded them, as .zip or .tar.gz. Each becomes one package on the server. To update a mod, upload it under the name it has there."
+      description="Choose the archives as you downloaded them, as .zip, .7z, .rar or .tar.gz. Each becomes one package on the server. To update a mod, upload it under the name it has there."
     >
       {uploads.length > 0 ? (
         <ul className="flex flex-col gap-2">
@@ -225,8 +225,8 @@ function UploadRow({
 }
 
 function Sending({ upload }: { upload: CoAdminUpload }) {
-  const total = upload.archive.sizeBytes;
-  const percent = total > 0 ? (upload.sentBytes / total) * 100 : 0;
+  const total = upload.totalBytes;
+  const percent = total > 0 ? (upload.doneBytes / total) * 100 : 0;
   if (upload.allSent) {
     return (
       <p className={`${NOTE} flex items-center gap-2 text-foreground/75`}>
@@ -239,7 +239,10 @@ function Sending({ upload }: { upload: CoAdminUpload }) {
     <div className="flex flex-col gap-1">
       <Progress value={percent} className="h-2" />
       <p className={`${NOTE} text-foreground/75`}>
-        {formatByteSize(upload.sentBytes)} of {formatByteSize(total)} (
+        {upload.step === "repacking"
+          ? "Making a .zip of it, which is what the host takes: "
+          : null}
+        {formatByteSize(upload.doneBytes)} of {formatByteSize(total)} (
         {Math.floor(percent)}%)
       </p>
     </div>

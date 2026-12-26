@@ -89,6 +89,7 @@ export * from "./AdminServerScripts";
 export * from "./Recipe";
 export * from "./AdminStatus";
 export * from "./AdminUploadProgress";
+export * from "./AdminUploadStep";
 export * from "./ApplyChanges";
 export * from "./ChosenArchive";
 export * from "./EditedServer";

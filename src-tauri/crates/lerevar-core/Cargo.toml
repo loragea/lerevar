@@ -26,6 +26,12 @@ tokio-util = { version = "0.7", features = ["io"] }
 # reqwest; named here so this crate may use it directly.
 futures-util = "0.3"
 zip = "8.6.0"
+# To read `.7z` and `.rar` on a co-admin's computer (`admin_client/repack.rs`). `rars` and
+# not `unrar`, whose licence does not go with the GPL.
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
+rars = { version = "0.13.4", default-features = false, features = ["parallel"] }
+# A file without a name, which is gone with whoever opened it.
+tempfile = "3"
 flate2 = "1.1.9"
 tar = "0.4.46"
 crc32fast = "1.4.2"
@@ -75,5 +81,8 @@ windows-sys = { version = "0.61", features = [
 # active on that build. Mirrors the same pattern in ../../Cargo.toml (the
 # app crate depending on core with test-util enabled).
 lerevar-core = { path = ".", features = ["test-util"] }
+# To make the archives that tests read.
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["aes256", "compress"] }
+rars = { version = "0.13.4", default-features = false, features = ["encryption", "write"] }
 # A clock that jumps, for a host that takes an hour to answer.
 tokio = { version = "1.52.3", features = ["test-util"] }

@@ -1,0 +1,664 @@
+//! Making a `.zip` of a mod that comes as `.7z` or `.rar`, before it is sent.
+//!
+//! Most mods are published like that, and a host unpacks neither. That stays so: whoever
+//! has stolen a token can send a host anything, and code that reads two more formats is
+//! two more ways in. The co-admin's own computer reads an archive that they chose
+//! themselves, and the host gets an ordinary `.zip`, held to the same limits and checks as
+//! any other.
+//!
+//! The library that everybody uses for RAR may not be passed on with a program under the
+//! GPL. `rars` may.
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+use std::rc::Rc;
+
+use rars::{ArchiveMember, ArchiveReadOptions, AttrSource, ExtractionDecision};
+use sevenz_rust2::{ArchiveEntry, ArchiveReader, Password};
+use tokio_util::sync::CancellationToken;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
+
+use crate::lerevar_server::MAX_PACKAGE_UPLOAD_BYTES;
+
+/// An archive can ask for any amount of memory. The programs that pack them offer no more
+/// than this unless somebody goes looking for it.
+const MOST_MEMORY: u64 = 1 << 30;
+
+const UNPACK_IT: &str = "Unpack it, and pack its files as a .zip.";
+
+/// The formats that are made a `.zip` of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Repacked {
+    SevenZip,
+    Rar,
+}
+
+impl Repacked {
+    /// By how the file begins, since many are named as something else. `None` is any other
+    /// file.
+    pub fn of(archive: &Path) -> io::Result<Option<Self>> {
+        let mut start = Vec::new();
+        File::open(archive)?.take(6).read_to_end(&mut start)?;
+        Ok(match &start[..] {
+            b"7z\xbc\xaf\x27\x1c" => Some(Self::SevenZip),
+            b"Rar!\x1a\x07" => Some(Self::Rar),
+            _ => None,
+        })
+    }
+
+    /// Why no `.zip` can be made of it, as far as its list of files tells.
+    pub fn problem(self, archive: &Path) -> Result<(), String> {
+        or_in_words(|| match self {
+            Self::SevenZip => open_7z(archive).map(drop),
+            Self::Rar => open_rar(archive).map(drop),
+        })
+    }
+}
+
+/// The libraries may panic on an archive that nobody has thought of.
+fn or_in_words<T>(read: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(read))
+        .unwrap_or_else(|_| Err(format!("It cannot be unpacked here. {UNPACK_IT}")))
+}
+
+/// Makes a `.zip` of `archive` and returns it, ready to be read. It lies in `folder` without
+/// a name of its own, and is gone when it is closed, also after a crash.
+///
+/// `told` hears how many bytes are unpacked, and of how many.
+pub(super) fn repack(
+    archive: &Path,
+    format: Repacked,
+    folder: &Path,
+    stop: CancellationToken,
+    told: impl FnMut(u64, u64) + 'static,
+) -> Result<File, String> {
+    let no_file = |error: io::Error| {
+        format!(
+            "No .zip can be made of it in {}: {error}.",
+            folder.display()
+        )
+    };
+    std::fs::create_dir_all(folder).map_err(no_file)?;
+    let file = tempfile::tempfile_in(folder).map_err(no_file)?;
+    let zip = NewZip {
+        zip: ZipWriter::new(BufWriter::new(AtMost {
+            file,
+            at: 0,
+            most: MAX_PACKAGE_UPLOAD_BYTES,
+        })),
+        names: HashSet::new(),
+        done: 0,
+        total: 0,
+        stop,
+        told: Box::new(told),
+        problem: None,
+    };
+    or_in_words(|| match format {
+        Repacked::SevenZip => repack_7z(archive, zip),
+        Repacked::Rar => repack_rar(archive, zip),
+    })
+}
+
+fn open_7z(archive: &Path) -> Result<ArchiveReader<File>, String> {
+    let file = File::open(archive).map_err(|error| format!("It cannot be read: {error}."))?;
+    let reader = ArchiveReader::new_with_memory_limit(
+        file,
+        Password::empty(),
+        (MOST_MEMORY / 1024) as usize,
+    )
+    .map_err(|error| in_words_7z(&error))?;
+    let files = &reader.archive().files;
+    if (0..files.len()).any(|index| reader.archive().is_file_encrypted(index)) {
+        return Err(has_a_password());
+    }
+    for file in files {
+        if is_link_7z(file) {
+            return Err(holds_a_link(file.name()));
+        }
+        path_in_zip(file.name())?;
+    }
+    Ok(reader)
+}
+
+fn is_link_7z(entry: &ArchiveEntry) -> bool {
+    /// Then the upper half is what Unix keeps of a file.
+    const HAS_UNIX_MODE: u32 = 0x8000;
+    const REPARSE_POINT: u32 = 0x400;
+    let attributes = entry.windows_attributes();
+    let is_unix_link = attributes & HAS_UNIX_MODE != 0 && is_unix_link((attributes >> 16).into());
+    entry.has_windows_attributes && (is_unix_link || attributes & REPARSE_POINT != 0)
+}
+
+fn is_unix_link(mode: u64) -> bool {
+    mode & 0o170_000 == 0o120_000
+}
+
+fn repack_7z(archive: &Path, mut zip: NewZip) -> Result<File, String> {
+    let mut reader = open_7z(archive)?;
+    let files = reader.archive().files.iter();
+    zip.total = files.map(|file| file.size()).fold(0, u64::saturating_add);
+    let read = reader.for_each_entries(|entry, content| {
+        // It says that a file is to be deleted.
+        if entry.is_anti_item() {
+            return Ok(true);
+        }
+        if entry.is_directory() {
+            zip.begin_folder(entry.name())?;
+        } else {
+            zip.begin_file(entry.name(), entry.size())?;
+            io::copy(content, &mut zip)?;
+        }
+        Ok(true)
+    });
+    match (zip.problem.take(), read) {
+        (Some(problem), _) => Err(problem),
+        (None, Err(error)) => Err(in_words_7z(&error)),
+        (None, Ok(())) => zip.finish(),
+    }
+}
+
+fn in_words_7z(error: &sevenz_rust2::Error) -> String {
+    use sevenz_rust2::Error;
+    match error {
+        Error::PasswordRequired | Error::MaybeBadPassword(_) => has_a_password(),
+        Error::UnsupportedCompressionMethod(_)
+        | Error::Unsupported(_)
+        | Error::ExternalUnsupported
+        | Error::UnsupportedVersion { .. } => packed_unusually(),
+        Error::MaxMemLimited { .. } => takes_too_much_memory(),
+        other => cannot_be_unpacked(other),
+    }
+}
+
+/// What it takes to read a `.rar`, and no more than that.
+fn rar_options() -> ArchiveReadOptions<'static> {
+    ArchiveReadOptions::new()
+        .with_max_header_bytes(MOST_MEMORY / 4)
+        .with_max_rar50_dictionary_bytes(MOST_MEMORY)
+}
+
+fn open_rar(path: &Path) -> Result<rars::Archive, String> {
+    let archive = rars::ArchiveReader::read_path_with_options(path, rar_options())
+        .map_err(|error| in_words_rar(&error))?;
+    if archive.is_volume() {
+        return Err(format!(
+            "It is one part of an archive in several. {UNPACK_IT}"
+        ));
+    }
+    for member in archive.members() {
+        if member.meta.is_encrypted {
+            return Err(has_a_password());
+        }
+        let name = name_in_rar(&member);
+        if is_link_rar(&member) {
+            return Err(holds_a_link(&name));
+        }
+        path_in_zip(&name)?;
+    }
+    Ok(archive)
+}
+
+/// Also a file that is only noted as the same as another one in the archive.
+fn is_link_rar(member: &ArchiveMember) -> bool {
+    let is_unix = member.meta.attr_source() == AttrSource::Unix;
+    member.meta.is_redirection || (is_unix && is_unix_link(member.meta.file_attr))
+}
+
+/// Old ones hold names as DOS wrote them.
+fn name_in_rar(member: &ArchiveMember) -> String {
+    let raw = &member.meta.name;
+    let is_text = member.name_is_unicode() || std::str::from_utf8(raw).is_ok();
+    let of_dos = (!is_text).then_some(rars::filename::LegacyNameEncoding::Cp437);
+    let name = member.decoded_name(of_dos).unwrap_or(raw.into());
+    String::from_utf8_lossy(&name).into_owned()
+}
+
+fn repack_rar(path: &Path, mut zip: NewZip) -> Result<File, String> {
+    let archive = open_rar(path)?;
+    let sizes = archive.members().map(|member| member.meta.unpacked_size);
+    zip.total = sizes.fold(0, u64::saturating_add);
+    let zip = Rc::new(RefCell::new(zip));
+    let read = archive.extract_with_control(rar_options(), |member| {
+        let name = name_in_rar(member);
+        if member.meta.is_directory {
+            zip.borrow_mut().begin_folder(&name)?;
+            return Ok(ExtractionDecision::Extract(Box::new(io::sink())));
+        }
+        let size = member.meta.unpacked_size;
+        zip.borrow_mut().begin_file(&name, size)?;
+        Ok(ExtractionDecision::Extract(Box::new(Shared(zip.clone()))))
+    });
+    let problem = zip.borrow_mut().problem.take();
+    match (problem, read) {
+        (Some(problem), _) => Err(problem),
+        (None, Err(error)) => Err(in_words_rar(&error)),
+        (None, Ok(_)) => Rc::into_inner(zip)
+            .ok_or("The archive is still being unpacked.")?
+            .into_inner()
+            .finish(),
+    }
+}
+
+fn in_words_rar(error: &rars::Error) -> String {
+    use rars::ErrorKind;
+    match error.kind() {
+        ErrorKind::PasswordRequired | ErrorKind::BadPassword => has_a_password(),
+        ErrorKind::UnsupportedFeature | ErrorKind::UnsupportedFormat => packed_unusually(),
+        ErrorKind::ResourceLimit => takes_too_much_memory(),
+        _ => cannot_be_unpacked(error),
+    }
+}
+
+fn has_a_password() -> String {
+    format!("It is locked with a password. {UNPACK_IT}")
+}
+
+fn packed_unusually() -> String {
+    format!("It is packed in a way that Lerevar cannot read. {UNPACK_IT}")
+}
+
+fn takes_too_much_memory() -> String {
+    format!("It takes too much memory to unpack here. {UNPACK_IT}")
+}
+
+fn cannot_be_unpacked(error: &dyn std::fmt::Display) -> String {
+    format!("It cannot be unpacked, and may be damaged. Download it again. ({error})")
+}
+
+fn holds_a_link(name: &str) -> String {
+    format!("It holds a link, {name}, in place of a file. {UNPACK_IT}")
+}
+
+/// The path of a file as a zip has it. Both formats have been written with either slash.
+fn path_in_zip(name: &str) -> Result<String, String> {
+    let path = name.replace('\\', "/");
+    let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+    let parts: Vec<_> = parts.collect();
+    if parts.contains(&"..") || path.contains('\0') {
+        return Err(format!(
+            "It holds a file that would not land in the mod's folder, {name:?}. {UNPACK_IT}"
+        ));
+    }
+    Ok(parts.join("/"))
+}
+
+/// The `.zip` that is being made.
+struct NewZip {
+    zip: ZipWriter<BufWriter<AtMost>>,
+    names: HashSet<String>,
+    done: u64,
+    total: u64,
+    stop: CancellationToken,
+    told: Box<dyn FnMut(u64, u64)>,
+    /// Why it cannot go on. What reads the archive only hears that it does not.
+    problem: Option<String>,
+}
+
+impl NewZip {
+    fn begin_folder(&mut self, name: &str) -> io::Result<()> {
+        let path = path_in_zip(name).map_err(|problem| self.end_with(problem))?;
+        if path.is_empty() || !self.names.insert(path.clone()) {
+            return Ok(());
+        }
+        let begun = self.zip.add_directory(path, SimpleFileOptions::default());
+        begun.map_err(|error| self.not_written(error.into()))
+    }
+
+    fn begin_file(&mut self, name: &str, size: u64) -> io::Result<()> {
+        let path = path_in_zip(name).map_err(|problem| self.end_with(problem))?;
+        if !self.names.insert(path.clone()) {
+            return Err(self.end_with(format!("It holds {path} twice. {UNPACK_IT}")));
+        }
+        // A higher level takes ten times as long, and an upload gains two hundredths by it.
+        let options = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Zstd)
+            .compression_level(Some(9))
+            .large_file(size >= u32::MAX.into());
+        let begun = self.zip.start_file(path, options);
+        begun.map_err(|error| self.not_written(error.into()))
+    }
+
+    fn finish(self) -> Result<File, String> {
+        let written = self.zip.finish().map_err(io::Error::from);
+        let written = written.and_then(|file| Ok(file.into_inner()?.file));
+        let ready = written.and_then(|mut file| file.rewind().map(|()| file));
+        ready.map_err(|error| why_not_written(&error))
+    }
+
+    fn not_written(&mut self, error: io::Error) -> io::Error {
+        self.end_with(why_not_written(&error))
+    }
+
+    fn end_with(&mut self, problem: String) -> io::Error {
+        self.problem.get_or_insert(problem);
+        io::Error::other("no .zip is made of it")
+    }
+}
+
+impl Write for NewZip {
+    fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+        if self.stop.is_cancelled() {
+            return Err(self.end_with("It was cancelled.".to_string()));
+        }
+        let written = self.zip.write(piece);
+        let written = written.map_err(|error| self.not_written(error))?;
+        self.done += written as u64;
+        (self.told)(self.done, self.total.max(self.done));
+        Ok(written)
+    }
+
+    /// Not to the disk: this is called after each file.
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn why_not_written(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::FileTooLarge => {
+            "It is larger than 4 GiB as a .zip, which is the most a host takes.".to_string()
+        }
+        io::ErrorKind::StorageFull => {
+            "This computer's disk has no room for the .zip that is made of it.".to_string()
+        }
+        _ => format!("No .zip can be made of it: {error}."),
+    }
+}
+
+/// Where a file out of a `.rar` goes, which wants to own that.
+struct Shared(Rc<RefCell<NewZip>>);
+
+impl Write for Shared {
+    fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().write(piece)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A file that stops growing before a small archive fills the disk.
+struct AtMost {
+    file: File,
+    at: u64,
+    most: u64,
+}
+
+impl Write for AtMost {
+    fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+        if self.at + piece.len() as u64 > self.most {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let written = self.file.write(piece)?;
+        self.at += written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl Seek for AtMost {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.at = self.file.seek(to)?;
+        Ok(self.at)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rars::{ArchiveVersion, Builder};
+    use sevenz_rust2::{encoder_options::AesEncoderOptions, ArchiveWriter, EncoderMethod};
+    use std::path::PathBuf;
+
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Scratch {
+        fn new() -> Self {
+            let name = format!("lerevar-repack-{}", uuid::Uuid::new_v4());
+            let folder = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(folder.join("made")).unwrap();
+            Self(folder)
+        }
+
+        fn write(&self, name: &str, archive: &[u8]) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, archive).unwrap();
+            path
+        }
+
+        fn repack(&self, archive: &Path) -> Result<File, String> {
+            self.repack_until(archive, CancellationToken::new(), |_, _| ())
+        }
+
+        fn repack_until(
+            &self,
+            archive: &Path,
+            stop: CancellationToken,
+            told: impl FnMut(u64, u64) + 'static,
+        ) -> Result<File, String> {
+            let format = Repacked::of(archive).unwrap().expect("a .7z or .rar");
+            let made = repack(archive, format, &self.0.join("made"), stop, told);
+            let left = std::fs::read_dir(self.0.join("made")).unwrap().count();
+            assert_eq!(left, 0, "it has no name that could be left behind");
+            made
+        }
+    }
+
+    /// `None` is a folder.
+    type Files<'a> = &'a [(&'a str, Option<&'a [u8]>)];
+
+    fn seven_zip(files: Files, password: Option<&str>) -> Vec<u8> {
+        let mut writer = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
+        if let Some(password) = password {
+            let lock = AesEncoderOptions::new(Password::from(password));
+            writer.set_content_methods(vec![lock.into(), EncoderMethod::LZMA2.into()]);
+            writer.set_encrypt_header(false);
+        }
+        for (name, content) in files {
+            match content {
+                Some(content) => {
+                    let entry = ArchiveEntry::new_file(name);
+                    writer.push_archive_entry(entry, Some(*content)).unwrap();
+                }
+                None => {
+                    let entry = ArchiveEntry::new_directory(name);
+                    writer.push_archive_entry(entry, None::<&[u8]>).unwrap();
+                }
+            }
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn rar(version: ArchiveVersion, files: Files, password: Option<&str>) -> Vec<u8> {
+        let mut builder = Builder::new(version)
+            .solid(password.is_none())
+            .password(password.map(|password| password.as_bytes().to_vec()));
+        for (name, content) in files {
+            let name = name.as_bytes().to_vec();
+            match content {
+                Some(content) => builder.add_bytes(name, content.to_vec(), None, None),
+                None => builder.add_directory(name, None, None),
+            }
+            .unwrap();
+        }
+        builder.to_bytes().unwrap()
+    }
+
+    /// The same files in each format that is repacked.
+    fn in_each_format(files: Files, password: Option<&str>) -> [(&'static str, Vec<u8>); 3] {
+        [
+            ("mod.7z", seven_zip(files, password)),
+            ("new.rar", rar(ArchiveVersion::Rar50, files, password)),
+            ("old.rar", rar(ArchiveVersion::Rar29, files, password)),
+        ]
+    }
+
+    fn content(zip: File) -> Vec<(String, Vec<u8>)> {
+        let mut zip = zip::ZipArchive::new(zip).unwrap();
+        let mut files: Vec<_> = (0..zip.len())
+            .map(|index| {
+                let mut entry = zip.by_index(index).unwrap();
+                let mut content = Vec::new();
+                entry.read_to_end(&mut content).unwrap();
+                (entry.name().to_string(), content)
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn a_zip_holds_what_the_archive_held() {
+        let texture: Vec<u8> = (0..30_000u32).flat_map(u32::to_le_bytes).collect();
+        let files: Files = &[
+            ("Better Bodies", None),
+            ("Better Bodies/thing.esp", Some(b"TES3")),
+            ("Better Bodies/textures/häst.dds", Some(&texture)),
+            ("Better Bodies/textures/again.dds", Some(&texture)),
+            ("Better Bodies/empty.txt", Some(b"")),
+        ];
+        let expected = vec![
+            ("Better Bodies/".to_string(), vec![]),
+            ("Better Bodies/empty.txt".to_string(), vec![]),
+            (
+                "Better Bodies/textures/again.dds".to_string(),
+                texture.clone(),
+            ),
+            (
+                "Better Bodies/textures/häst.dds".to_string(),
+                texture.clone(),
+            ),
+            ("Better Bodies/thing.esp".to_string(), b"TES3".to_vec()),
+        ];
+        let all = 2 * texture.len() as u64 + 4;
+        let scratch = Scratch::new();
+        for (name, archive) in in_each_format(files, None) {
+            let path = scratch.write(name, &archive);
+            let last = Rc::new(RefCell::new((0, 0)));
+            let heard = last.clone();
+            let told = move |done, total| *heard.borrow_mut() = (done, total);
+            let zip = scratch.repack_until(&path, CancellationToken::new(), told);
+            assert_eq!(content(zip.unwrap()), expected, "{name}");
+            assert_eq!(*last.borrow(), (all, all), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_repacked_is_said_before_anything_is_unpacked() {
+        let scratch = Scratch::new();
+        let refused = |name: &str, archive: &[u8]| {
+            let path = scratch.write(name, archive);
+            let format = Repacked::of(&path).unwrap().unwrap();
+            format.problem(&path).unwrap_err()
+        };
+        for (name, archive) in in_each_format(&[("a.esp", Some(b"TES3"))], Some("secret")) {
+            let why = refused(name, &archive);
+            assert!(why.contains("password"), "{name}: {why}");
+        }
+        for outside in ["../a.esp", "Mod\\..\\..\\a.esp"] {
+            let why = refused("outside.7z", &seven_zip(&[(outside, Some(b"TES3"))], None));
+            assert!(why.contains("would not land"), "{outside}: {why}");
+        }
+
+        let mut link = ArchiveEntry::new_file("a.esp");
+        link.has_windows_attributes = true;
+        link.windows_attributes = 0o120_777 << 16 | 0x8000;
+        let mut writer = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
+        let leads_to: &[u8] = b"/etc/passwd";
+        writer.push_archive_entry(link, Some(leads_to)).unwrap();
+        let why = refused("link.7z", &writer.finish().unwrap().into_inner());
+        assert!(why.contains("holds a link, a.esp"), "{why}");
+        for version in [ArchiveVersion::Rar50, ArchiveVersion::Rar29] {
+            let mut builder = Builder::new(version);
+            let (name, to) = (b"a.esp".to_vec(), b"/etc/passwd".to_vec());
+            builder
+                .add_unix_symlink(name, to, false, None, None)
+                .unwrap();
+            let why = refused("link.rar", &builder.to_bytes().unwrap());
+            assert!(why.contains("holds a link, a.esp"), "{version:?}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_damaged_archive_makes_no_zip() {
+        let noise: Vec<u8> = (0..10_000u32)
+            .flat_map(|n| n.wrapping_mul(2_654_435_761).to_le_bytes())
+            .collect();
+        let scratch = Scratch::new();
+        for (name, archive) in in_each_format(&[("a.nif", Some(&noise))], None) {
+            let mut one_byte_off = archive.clone();
+            one_byte_off[archive.len() / 2] ^= 0x55;
+            for damaged in [&one_byte_off[..], &archive[..archive.len() / 2]] {
+                let path = scratch.write(name, damaged);
+                let why = scratch.repack(&path).unwrap_err();
+                assert!(why.contains("damaged"), "{name}: {why}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_there_twice_is_refused() {
+        let scratch = Scratch::new();
+        let twice: Files = &[("a/b.esp", Some(b"one")), ("a\\b.esp", Some(b"two"))];
+        let path = scratch.write("twice.7z", &seven_zip(twice, None));
+        let why = scratch.repack(&path).unwrap_err();
+        assert!(why.contains("a/b.esp twice"), "{why}");
+    }
+
+    #[test]
+    fn repacking_ends_when_it_is_cancelled() {
+        let large = vec![7; 100_000];
+        let files: Files = &[("a.nif", Some(&large)), ("b.nif", Some(&large))];
+        let scratch = Scratch::new();
+        for (name, archive) in in_each_format(files, None) {
+            let path = scratch.write(name, &archive);
+            let (stop, done) = (CancellationToken::new(), Rc::new(RefCell::new(0)));
+            let (stopped, last) = (stop.clone(), done.clone());
+            let made = scratch.repack_until(&path, stop, move |done, _| {
+                stopped.cancel();
+                *last.borrow_mut() = done;
+            });
+            assert!(made.unwrap_err().contains("cancelled"), "{name}");
+            assert!(*done.borrow() <= large.len() as u64, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_panic_is_put_in_words() {
+        let why = or_in_words::<()>(|| panic!("nobody has thought of this")).unwrap_err();
+        assert!(why.contains("cannot be unpacked here"), "{why}");
+    }
+
+    /// A small archive can unpack to more than any disk has.
+    #[test]
+    fn the_zip_does_not_grow_past_what_a_host_takes() {
+        let scratch = Scratch::new();
+        let mut file = AtMost {
+            file: File::create(scratch.0.join("zip")).unwrap(),
+            at: 0,
+            most: 10,
+        };
+        file.write_all(&[0; 8]).unwrap();
+        // The size of a file is written into the zip after the file.
+        file.seek(SeekFrom::Start(2)).unwrap();
+        file.write_all(&[0; 8]).unwrap();
+        let error = file.write_all(&[0; 1]).unwrap_err();
+        assert!(why_not_written(&error).contains("4 GiB"), "{error}");
+        assert_eq!(file.file.metadata().unwrap().len(), 10);
+    }
+}

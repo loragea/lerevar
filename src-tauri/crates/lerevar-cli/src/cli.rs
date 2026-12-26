@@ -125,10 +125,11 @@ pub enum AdminAction {
     /// What the host is hosting, how old its manifest is, and what is staged.
     Status,
 
-    /// Stage a package: upload an archive (`.zip` or `.tar.gz`), which apply
-    /// then installs into `data/`.
+    /// Stage a package: upload an archive (`.zip`, `.7z`, `.rar` or `.tar.gz`),
+    /// which apply then installs into `data/`.
     Upload {
-        /// The archive to send. Streamed, never read into memory.
+        /// The archive to send. Streamed, never read into memory. Of a `.7z` or
+        /// `.rar` a `.zip` is made first, which needs as much room on this disk.
         archive: PathBuf,
 
         /// Package directory name on the host. Defaults to the archive's
