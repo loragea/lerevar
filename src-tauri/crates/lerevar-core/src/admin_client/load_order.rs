@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::host_text::is_shown_as;
@@ -186,7 +186,7 @@ pub fn set_enabled(order: &mut LoadOrder, name: &str, enabled: bool) -> Result<S
 /// One change to a load order, as somebody means it rather than as the
 /// document that results. It can be made again on an order that somebody else
 /// has changed meanwhile, where a whole document would undo their change.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum LoadOrderEdit {
@@ -390,7 +390,7 @@ impl EntryIds {
 }
 
 /// Priorities 10, 20, 30 … in the sequence of `entries`.
-fn renumber(entries: &mut [LoadOrderEntry]) {
+pub(super) fn renumber(entries: &mut [LoadOrderEntry]) {
     for (index, entry) in entries.iter_mut().enumerate() {
         entry.priority = (index as u32 + 1).saturating_mul(PRIORITY_STEP);
     }

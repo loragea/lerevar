@@ -63,7 +63,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::admin::staging::{
     available_package_names, clear_staging, clear_unrecorded, data_package_names, load_pending,
-    save_pending, staged_archive_path, staged_package_dir, staging_dir, uploads_dir,
+    save_pending, says_the_same, staged_archive_path, staged_package_dir, staging_dir, uploads_dir,
     validate_pending_load_order, validate_staged_package_name,
 };
 use crate::admin::upload::not_applied_bytes;
@@ -75,7 +75,7 @@ use crate::admin::{
 };
 use crate::disk_room::{is_full, NoRoom, LOOK_EVERY};
 use crate::game_server::{self, StartError};
-use crate::instance_data::LoadOrder;
+use crate::instance_data::{load_load_order, LoadOrder};
 use crate::lerevar_server::state::ServerContext;
 use crate::process_manager::ProcessRole;
 use crate::reporter::emit_event;
@@ -195,6 +195,13 @@ pub fn router(ctx: Arc<ServerContext>) -> Router {
                     Capability::Stage,
                     require_capability,
                 )),
+        )
+        .route(
+            "/admin/packages/{name}/keep",
+            post(keep_package).route_layer(middleware::from_fn_with_state(
+                Capability::Stage,
+                require_capability,
+            )),
         )
         .layer(middleware::from_fn_with_state(ctx.clone(), authenticate))
         .with_state(ctx)
@@ -879,6 +886,47 @@ async fn delete_package(
     }
 }
 
+/// `POST /admin/packages/{name}/keep` — takes back that a package in `data/` is marked for
+/// removal, and leaves everything else that is staged as it is.
+async fn keep_package(
+    State(ctx): State<Arc<ServerContext>>,
+    AxumPath(name): AxumPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let hosted = match hosted_instance(&ctx) {
+        Ok(hosted) => hosted,
+        Err((status, message)) => return error_response(status, message),
+    };
+
+    let _guard = match write_lock(&ctx).await {
+        Ok(guard) => guard,
+        Err((status, message)) => return error_response(status, message),
+    };
+    if let Err((status, message)) = refuse_outdated(&headers, &hosted.data_dir) {
+        return error_response(status, message);
+    }
+
+    let (data_dir, target) = (hosted.data_dir.clone(), name.clone());
+    let kept = blocking(move || -> Result<bool, AdminError> {
+        let mut pending = load_pending(&data_dir)?;
+        let was_marked = pending.unmark_removal(&target);
+        if was_marked {
+            save_pending(&data_dir, &pending)?;
+        }
+        Ok(was_marked)
+    })
+    .await;
+
+    match kept {
+        Ok(true) => pending_response(&hosted.data_dir),
+        Ok(false) => error_response(
+            StatusCode::NOT_FOUND,
+            format!("\"{name}\" is not marked for removal"),
+        ),
+        Err(error) => error.into_response(),
+    }
+}
+
 async fn get_load_order(State(ctx): State<Arc<ServerContext>>) -> Response {
     let hosted = match hosted_instance(&ctx) {
         Ok(hosted) => hosted,
@@ -921,7 +969,8 @@ async fn set_load_order(
         let mut pending = load_pending(&data_dir)?;
         let available = available_package_names(&data_dir, &pending)?;
         validate_pending_load_order(&load_order, &available).map_err(AdminError::bad_request)?;
-        pending.load_order = Some(load_order);
+        let changes_nothing = says_the_same(&load_order, &load_load_order(&data_dir)?);
+        pending.load_order = (!changes_nothing).then_some(load_order);
         save_pending(&data_dir, &pending)?;
         Ok(())
     })
