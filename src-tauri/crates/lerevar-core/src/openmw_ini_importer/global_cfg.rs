@@ -104,7 +104,7 @@ impl Game {
             ProcessRefreshKind::nothing(),
         );
         let process = system.process(pid)?;
-        (process.status() != ProcessStatus::Zombie).then(|| Self {
+        (process.status() != ProcessStatus::Zombie && !has_ended(pid.as_u32())).then(|| Self {
             pid: pid.as_u32(),
             started: process.start_time(),
         })
@@ -114,6 +114,32 @@ impl Game {
         // Linux derives the time from the clock, which may have been set since.
         Self::find(self.pid).is_some_and(|now| now.started.abs_diff(self.started) <= 60)
     }
+}
+
+/// Whether a process that is still listed has ended. Windows lists it for a moment longer.
+#[cfg(windows)]
+fn has_ended(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+
+    // SAFETY: the handle is checked before it is used, and closed once.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let ended = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+        CloseHandle(process);
+        ended
+    }
+}
+
+/// Elsewhere such a process is a zombie.
+#[cfg(not(windows))]
+fn has_ended(_: u32) -> bool {
+    false
 }
 
 /// The player's own file from before the launch.
@@ -852,6 +878,28 @@ pub(crate) mod tests {
         assert_the_players_own(&paths);
 
         let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    /// Otherwise the player's files would stay away until Lerevar is started again.
+    #[test]
+    fn a_game_that_has_just_ended_does_not_run() {
+        let mut still_there = 0;
+        for _ in 0..100 {
+            let mut game = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" })
+                .args(if cfg!(windows) {
+                    &["-n", "60", "127.0.0.1"][..]
+                } else {
+                    &["60"]
+                })
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let found = Game::find(game.id());
+            game.kill().unwrap();
+            game.wait().unwrap();
+            still_there += u32::from(found.unwrap().is_running());
+        }
+        assert_eq!(still_there, 0, "of 100");
     }
 
     /// Lerevar is gone, by itself or killed, and the game writes its settings when it quits.
