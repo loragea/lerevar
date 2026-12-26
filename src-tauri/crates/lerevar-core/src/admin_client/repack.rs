@@ -17,17 +17,25 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::rc::Rc;
 
-use rars::{ArchiveMember, ArchiveReadOptions, AttrSource, ExtractionDecision};
-use sevenz_rust2::{ArchiveEntry, ArchiveReader, Password};
+use rars::{
+    ArchiveMember, ArchiveMemberDetail, ArchiveReadOptions, AttrSource, ErrorKind,
+    ExtractionDecision,
+};
+use sevenz_rust2::{ArchiveEntry, ArchiveReader, Block, EncoderMethod, Password};
 use tokio_util::sync::CancellationToken;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+use super::host_text::{host_name, host_words};
+use crate::admin::upload::MOST_FILES;
 use crate::lerevar_server::MAX_PACKAGE_UPLOAD_BYTES;
 
-/// An archive can ask for any amount of memory. The programs that pack them offer no more
-/// than this unless somebody goes looking for it.
+/// An archive can ask for any amount of memory for what is unpacked last, its dictionary. The
+/// programs that pack them offer no more than this unless somebody goes looking for it.
 const MOST_MEMORY: u64 = 1 << 30;
+
+/// Room for the longest list of files that a host takes, with some 300 bytes for each.
+const LONGEST_LIST: u64 = 64 << 20;
 
 const UNPACK_IT: &str = "Unpack it, and pack its files as a .zip.";
 
@@ -66,8 +74,8 @@ fn or_in_words<T>(read: impl FnOnce() -> Result<T, String>) -> Result<T, String>
         .unwrap_or_else(|_| Err(format!("It cannot be unpacked here. {UNPACK_IT}")))
 }
 
-/// Makes a `.zip` of `archive` and returns it, ready to be read. It lies in `folder` without
-/// a name of its own, and is gone when it is closed, also after a crash.
+/// Makes a `.zip` of `archive` and returns it, ready to be read. It lies in `folder` and is
+/// gone when it is closed, also by a crash. Only on Windows does it have a name until then.
 ///
 /// `told` hears how many bytes are unpacked, and of how many.
 pub(super) fn repack(
@@ -112,7 +120,14 @@ fn open_7z(archive: &Path) -> Result<ArchiveReader<File>, String> {
         (MOST_MEMORY / 1024) as usize,
     )
     .map_err(|error| in_words_7z(&error))?;
+    let blocks = &reader.archive().blocks;
+    if blocks.iter().any(|block| memory_7z(block) > MOST_MEMORY) {
+        return Err(takes_too_much_memory());
+    }
     let files = &reader.archive().files;
+    if files.len() as u64 > MOST_FILES {
+        return Err(holds_too_many_files());
+    }
     if (0..files.len()).any(|index| reader.archive().is_file_encrypted(index)) {
         return Err(has_a_password());
     }
@@ -123,6 +138,25 @@ fn open_7z(archive: &Path) -> Result<ArchiveReader<File>, String> {
         path_in_zip(file.name())?;
     }
     Ok(reader)
+}
+
+/// What the dictionaries of a block take. They are in memory together, and the library's limit
+/// is for each of them.
+fn memory_7z(block: &Block) -> u64 {
+    let dictionaries =
+        block.coders.iter().map(
+            |coder| match (coder.encoder_method_id(), coder.properties()) {
+                (EncoderMethod::ID_LZMA2, [size, ..]) => {
+                    let size = u64::from(*size).min(40);
+                    (2 | size & 1) << (size / 2 + 11)
+                }
+                (EncoderMethod::ID_LZMA | EncoderMethod::ID_PPMD, [_, a, b, c, d, ..]) => {
+                    u32::from_le_bytes([*a, *b, *c, *d]).into()
+                }
+                _ => 0,
+            },
+        );
+    dictionaries.sum()
 }
 
 fn is_link_7z(entry: &ArchiveEntry) -> bool {
@@ -178,21 +212,37 @@ fn in_words_7z(error: &sevenz_rust2::Error) -> String {
 /// What it takes to read a `.rar`, and no more than that.
 fn rar_options() -> ArchiveReadOptions<'static> {
     ArchiveReadOptions::new()
-        .with_max_header_bytes(MOST_MEMORY / 4)
+        .with_max_header_count(MOST_FILES)
+        .with_max_header_bytes(LONGEST_LIST)
         .with_max_rar50_dictionary_bytes(MOST_MEMORY)
 }
 
 fn open_rar(path: &Path) -> Result<rars::Archive, String> {
-    let archive = rars::ArchiveReader::read_path_with_options(path, rar_options())
-        .map_err(|error| in_words_rar(&error))?;
+    let archive =
+        rars::ArchiveReader::read_path_with_options(path, rar_options()).map_err(|error| {
+            match error.kind() {
+                ErrorKind::ResourceLimit => holds_too_many_files(),
+                _ => in_words_rar(&error),
+            }
+        })?;
     if archive.is_volume() {
         return Err(format!(
             "It is one part of an archive in several. {UNPACK_IT}"
         ));
     }
+    // What is missing would not be noticed otherwise.
+    if archive
+        .truncation()
+        .is_some_and(|cut| !cut.members_complete)
+    {
+        return Err(cannot_be_unpacked(&"it ends too early"));
+    }
     for member in archive.members() {
         if member.meta.is_encrypted {
             return Err(has_a_password());
+        }
+        if !member.meta.is_stored && dictionary_rar(&member) > MOST_MEMORY {
+            return Err(takes_too_much_memory());
         }
         let name = name_in_rar(&member);
         if is_link_rar(&member) {
@@ -201,6 +251,24 @@ fn open_rar(path: &Path) -> Result<rars::Archive, String> {
         path_in_zip(&name)?;
     }
     Ok(archive)
+}
+
+/// Before RAR 5 it was never more than 4 MiB.
+fn dictionary_rar(member: &ArchiveMember) -> u64 {
+    let ArchiveMemberDetail::Rar50Plus {
+        compression_info, ..
+    } = member.detail
+    else {
+        return 0;
+    };
+    // Those of RAR 7 come in steps between the powers of two.
+    let is_rar_7 = compression_info & 0x3f != 0;
+    let steps = if is_rar_7 {
+        compression_info >> 15 & 0x1f
+    } else {
+        0
+    };
+    (32 + steps) << (12 + (compression_info >> 10 & 0x1f))
 }
 
 /// Also a file that is only noted as the same as another one in the archive.
@@ -245,7 +313,6 @@ fn repack_rar(path: &Path, mut zip: NewZip) -> Result<File, String> {
 }
 
 fn in_words_rar(error: &rars::Error) -> String {
-    use rars::ErrorKind;
     match error.kind() {
         ErrorKind::PasswordRequired | ErrorKind::BadPassword => has_a_password(),
         ErrorKind::UnsupportedFeature | ErrorKind::UnsupportedFormat => packed_unusually(),
@@ -259,7 +326,14 @@ fn has_a_password() -> String {
 }
 
 fn packed_unusually() -> String {
-    format!("It is packed in a way that Lerevar cannot read. {UNPACK_IT}")
+    // What is locked together with its list of files is read as that too.
+    format!(
+        "It is locked with a password, or packed in a way that Lerevar cannot read. {UNPACK_IT}"
+    )
+}
+
+fn holds_too_many_files() -> String {
+    format!("Its list of files is too long. A host takes {MOST_FILES} files at most.")
 }
 
 fn takes_too_much_memory() -> String {
@@ -267,10 +341,12 @@ fn takes_too_much_memory() -> String {
 }
 
 fn cannot_be_unpacked(error: &dyn std::fmt::Display) -> String {
+    let error = host_words(&error.to_string());
     format!("It cannot be unpacked, and may be damaged. Download it again. ({error})")
 }
 
 fn holds_a_link(name: &str) -> String {
+    let name = host_name(name);
     format!("It holds a link, {name}, in place of a file. {UNPACK_IT}")
 }
 
@@ -281,7 +357,8 @@ fn path_in_zip(name: &str) -> Result<String, String> {
     let parts: Vec<_> = parts.collect();
     if parts.contains(&"..") || path.contains('\0') {
         return Err(format!(
-            "It holds a file that would not land in the mod's folder, {name:?}. {UNPACK_IT}"
+            "It holds a file that would not land in the mod's folder, {}. {UNPACK_IT}",
+            host_name(name)
         ));
     }
     Ok(parts.join("/"))
@@ -300,7 +377,15 @@ struct NewZip {
 }
 
 impl NewZip {
+    fn go_on(&mut self) -> io::Result<()> {
+        if self.stop.is_cancelled() {
+            return Err(self.end_with("It was cancelled.".to_string()));
+        }
+        Ok(())
+    }
+
     fn begin_folder(&mut self, name: &str) -> io::Result<()> {
+        self.go_on()?;
         let path = path_in_zip(name).map_err(|problem| self.end_with(problem))?;
         if path.is_empty() || !self.names.insert(path.clone()) {
             return Ok(());
@@ -310,8 +395,10 @@ impl NewZip {
     }
 
     fn begin_file(&mut self, name: &str, size: u64) -> io::Result<()> {
+        self.go_on()?;
         let path = path_in_zip(name).map_err(|problem| self.end_with(problem))?;
         if !self.names.insert(path.clone()) {
+            let path = host_name(&path);
             return Err(self.end_with(format!("It holds {path} twice. {UNPACK_IT}")));
         }
         // A higher level takes ten times as long, and an upload gains two hundredths by it.
@@ -342,9 +429,7 @@ impl NewZip {
 
 impl Write for NewZip {
     fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
-        if self.stop.is_cancelled() {
-            return Err(self.end_with("It was cancelled.".to_string()));
-        }
+        self.go_on()?;
         let written = self.zip.write(piece);
         let written = written.map_err(|error| self.not_written(error))?;
         self.done += written as u64;
@@ -441,7 +526,12 @@ mod tests {
             path
         }
 
-        fn repack(&self, archive: &Path) -> Result<File, String> {
+        fn problem(&self, name: &str, archive: &[u8]) -> Result<(), String> {
+            let path = self.write(name, archive);
+            Repacked::of(&path).unwrap().unwrap().problem(&path)
+        }
+
+        fn repack(&self, archive: &Path) -> Result<Held, String> {
             self.repack_until(archive, CancellationToken::new(), |_, _| ())
         }
 
@@ -450,14 +540,18 @@ mod tests {
             archive: &Path,
             stop: CancellationToken,
             told: impl FnMut(u64, u64) + 'static,
-        ) -> Result<File, String> {
+        ) -> Result<Held, String> {
             let format = Repacked::of(archive).unwrap().expect("a .7z or .rar");
             let made = repack(archive, format, &self.0.join("made"), stop, told);
+            let held = made.map(content);
             let left = std::fs::read_dir(self.0.join("made")).unwrap().count();
-            assert_eq!(left, 0, "it has no name that could be left behind");
-            made
+            assert_eq!(left, 0, "it is gone once it is closed");
+            held
         }
     }
+
+    /// The names in a zip, with what is in each.
+    type Held = Vec<(String, Vec<u8>)>;
 
     /// `None` is a folder.
     type Files<'a> = &'a [(&'a str, Option<&'a [u8]>)];
@@ -508,7 +602,7 @@ mod tests {
         ]
     }
 
-    fn content(zip: File) -> Vec<(String, Vec<u8>)> {
+    fn content(zip: File) -> Held {
         let mut zip = zip::ZipArchive::new(zip).unwrap();
         let mut files: Vec<_> = (0..zip.len())
             .map(|index| {
@@ -553,7 +647,7 @@ mod tests {
             let heard = last.clone();
             let told = move |done, total| *heard.borrow_mut() = (done, total);
             let zip = scratch.repack_until(&path, CancellationToken::new(), told);
-            assert_eq!(content(zip.unwrap()), expected, "{name}");
+            assert_eq!(zip.unwrap(), expected, "{name}");
             assert_eq!(*last.borrow(), (all, all), "{name}");
         }
     }
@@ -561,11 +655,7 @@ mod tests {
     #[test]
     fn what_cannot_be_repacked_is_said_before_anything_is_unpacked() {
         let scratch = Scratch::new();
-        let refused = |name: &str, archive: &[u8]| {
-            let path = scratch.write(name, archive);
-            let format = Repacked::of(&path).unwrap().unwrap();
-            format.problem(&path).unwrap_err()
-        };
+        let refused = |name: &str, archive: &[u8]| scratch.problem(name, archive).unwrap_err();
         for (name, archive) in in_each_format(&[("a.esp", Some(b"TES3"))], Some("secret")) {
             let why = refused(name, &archive);
             assert!(why.contains("password"), "{name}: {why}");
@@ -575,14 +665,16 @@ mod tests {
             assert!(why.contains("would not land"), "{outside}: {why}");
         }
 
-        let mut link = ArchiveEntry::new_file("a.esp");
-        link.has_windows_attributes = true;
-        link.windows_attributes = 0o120_777 << 16 | 0x8000;
-        let mut writer = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
-        let leads_to: &[u8] = b"/etc/passwd";
-        writer.push_archive_entry(link, Some(leads_to)).unwrap();
-        let why = refused("link.7z", &writer.finish().unwrap().into_inner());
-        assert!(why.contains("holds a link, a.esp"), "{why}");
+        for (of, attributes) in [("Unix", 0o120_777 << 16 | 0x8000), ("Windows", 0x400)] {
+            let mut link = ArchiveEntry::new_file("a.esp");
+            link.has_windows_attributes = true;
+            link.windows_attributes = attributes;
+            let mut writer = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
+            let leads_to: &[u8] = b"/etc/passwd";
+            writer.push_archive_entry(link, Some(leads_to)).unwrap();
+            let why = refused("link.7z", &writer.finish().unwrap().into_inner());
+            assert!(why.contains("holds a link, a.esp"), "{of}: {why}");
+        }
         for version in [ArchiveVersion::Rar50, ArchiveVersion::Rar29] {
             let mut builder = Builder::new(version);
             let (name, to) = (b"a.esp".to_vec(), b"/etc/passwd".to_vec());
@@ -591,6 +683,184 @@ mod tests {
                 .unwrap();
             let why = refused("link.rar", &builder.to_bytes().unwrap());
             assert!(why.contains("holds a link, a.esp"), "{version:?}: {why}");
+
+            let mut builder = Builder::new(version).store(true).volume_size(Some(1000));
+            let (name, content) = (b"a.nif".to_vec(), vec![7; 3000]);
+            builder.add_bytes(name, content, None, None).unwrap();
+            for part in builder.build_volumes(None).unwrap() {
+                let why = refused("mod.part1.rar", &part);
+                assert!(why.contains("one part of"), "{version:?}: {why}");
+            }
+        }
+    }
+
+    /// Of a `.7z` with a small file, packed as often as `sizes` has numbers. These are written
+    /// into it as the sizes of the dictionaries that unpacking takes, in LZMA2's own notation.
+    fn with_dictionaries(sizes: &[u8]) -> Vec<u8> {
+        let mut writer = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
+        writer.set_content_methods(vec![EncoderMethod::LZMA2.into(); sizes.len()]);
+        let (entry, content) = (ArchiveEntry::new_file("a.esp"), &b"TES3"[..]);
+        writer.push_archive_entry(entry, Some(content)).unwrap();
+        let mut archive = writer.finish().unwrap().into_inner();
+        // The start of a .7z says where its list of files is, and has a checksum of both.
+        let at = 32 + u64::from_le_bytes(archive[12..20].try_into().unwrap()) as usize;
+        let mut left = sizes.iter();
+        for index in at..archive.len() - 3 {
+            if archive[index..].starts_with(&[0x21, 0x21, 1]) {
+                archive[index + 3] = *left.next().unwrap();
+            }
+        }
+        assert_eq!(left.next(), None);
+        let list = crc32fast::hash(&archive[at..]).to_le_bytes();
+        archive[28..32].copy_from_slice(&list);
+        let start = crc32fast::hash(&archive[12..32]).to_le_bytes();
+        archive[8..12].copy_from_slice(&start);
+        archive
+    }
+
+    #[test]
+    fn what_takes_too_much_memory_is_refused_before_it_is_unpacked() {
+        const HALF: u8 = 34;
+        const ONE_AND_A_HALF: u8 = 37;
+        let scratch = Scratch::new();
+        let refused = |name: &str, archive: &[u8]| {
+            let why = scratch.problem(name, archive).unwrap_err();
+            assert!(why.contains("too much memory"), "{name}: {why}");
+        };
+        assert_eq!(
+            scratch.problem("a.7z", &with_dictionaries(&[HALF; 2])),
+            Ok(())
+        );
+        refused("one.7z", &with_dictionaries(&[ONE_AND_A_HALF]));
+        refused("three.7z", &with_dictionaries(&[HALF; 3]));
+
+        for (version, size, fits) in [
+            (ArchiveVersion::Rar50, 1 << 30, true),
+            (ArchiveVersion::Rar50, 2 << 30, false),
+            (ArchiveVersion::Rar70, (1 << 30) + (1 << 25), false),
+        ] {
+            let mut builder = Builder::new(version).dictionary_size(Some(size));
+            let (name, content) = (b"a.nif".to_vec(), vec![7; 1000]);
+            builder.add_bytes(name, content, None, None).unwrap();
+            let archive = builder.to_bytes().unwrap();
+            if fits {
+                assert_eq!(scratch.problem("a.rar", &archive), Ok(()));
+            } else {
+                refused("large.rar", &archive);
+            }
+        }
+    }
+
+    /// A header of RAR 5: a row of numbers, and the name if it is that of a file or folder.
+    fn header_of_rar(numbers: &[u64], name: &str) -> Vec<u8> {
+        let mut row = Vec::new();
+        for number in numbers {
+            let mut number = *number;
+            while number > 0x7f {
+                row.push(number as u8 | 0x80);
+                number >>= 7;
+            }
+            row.push(number as u8);
+        }
+        row.extend(name.bytes());
+        // The size of a header takes three bytes here, and is in the checksum.
+        let size =
+            [row.len() | 0x80, row.len() >> 7 | 0x80, row.len() >> 14].map(|part| part as u8);
+        row.splice(0..0, size);
+        [&crc32fast::hash(&row).to_le_bytes()[..], &row].concat()
+    }
+
+    /// A list of files takes many times its size in memory.
+    #[test]
+    fn a_list_of_files_without_an_end_is_not_read_to_the_end() {
+        let scratch = Scratch::new();
+        for (name, times) in [("a".to_string(), MOST_FILES), ("a".repeat(60_000), 1200)] {
+            let folder = header_of_rar(&[2, 0, 1, 0, 0, 0, 0, name.len() as u64], &name);
+            let begun = [&b"Rar!\x1a\x07\x01\x00"[..], &header_of_rar(&[1, 0, 0], "")].concat();
+            let sound = [&begun[..], &folder, &header_of_rar(&[5, 0, 0], "")].concat();
+            assert_eq!(scratch.problem("sound.rar", &sound), Ok(()));
+            let endless = [begun, folder.repeat(times as usize)].concat();
+            let why = scratch.problem("endless.rar", &endless).unwrap_err();
+            assert!(why.contains("list of files is too long"), "{why}");
+        }
+
+        let mut writer = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
+        for _ in 0..=MOST_FILES {
+            let entry = ArchiveEntry::new_file("a");
+            writer.push_archive_entry(entry, None::<&[u8]>).unwrap();
+        }
+        let archive = writer.finish().unwrap().into_inner();
+        let why = scratch.problem("endless.7z", &archive).unwrap_err();
+        assert!(why.contains("list of files is too long"), "{why}");
+    }
+
+    /// Whoever made the archive wrote them.
+    #[test]
+    fn names_out_of_an_archive_cannot_rearrange_the_screen() {
+        let scratch = Scratch::new();
+        let odd = format!("\u{1b}[2J\u{202e}{}", "x".repeat(20_000));
+        let outside = seven_zip(&[(&format!("../{odd}"), Some(b"TES3"))], None);
+        let twice = seven_zip(&[(&odd, Some(b"TES3")), (&odd, Some(b"TES3"))], None);
+        let mut link = Builder::new(ArchiveVersion::Rar50);
+        let (name, to) = (odd.clone().into_bytes(), b"a.esp".to_vec());
+        link.add_unix_symlink(name, to, false, None, None).unwrap();
+        for (name, archive) in [
+            ("outside.7z", outside),
+            ("twice.7z", twice),
+            ("link.rar", link.to_bytes().unwrap()),
+        ] {
+            let path = scratch.write(name, &archive);
+            let why = scratch.repack(&path).unwrap_err();
+            assert!(why.contains("[2Jxxx") && why.len() < 500, "{name}: {why}");
+            assert!(!why.contains(['\u{1b}', '\u{202e}']), "{name}: {why:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_no_file_of_the_mod_is_left_out_and_old_names_are_read() {
+        let scratch = Scratch::new();
+        let mut deleted = ArchiveEntry::new_file("gone.esp");
+        deleted.is_anti_item = true;
+        let mut writer = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
+        writer.push_archive_entry(deleted, None::<&[u8]>).unwrap();
+        let (entry, content) = (ArchiveEntry::new_file("a.esp"), &b"TES3"[..]);
+        writer.push_archive_entry(entry, Some(content)).unwrap();
+        let path = scratch.write("patch.7z", &writer.finish().unwrap().into_inner());
+        let held = scratch.repack(&path).unwrap();
+        assert_eq!(held, [("a.esp".to_string(), b"TES3".to_vec())]);
+
+        let mut old = Builder::new(ArchiveVersion::Rar29);
+        let (name, content) = (b"h\x84st.esp".to_vec(), b"TES3".to_vec());
+        old.add_bytes(name, content, None, None).unwrap();
+        let path = scratch.write("old.rar", &old.to_bytes().unwrap());
+        let held = scratch.repack(&path).unwrap();
+        assert_eq!(held, [("häst.esp".to_string(), b"TES3".to_vec())]);
+    }
+
+    /// As a download that broke off.
+    #[test]
+    fn an_archive_that_ends_too_early_is_no_smaller_mod() {
+        let scratch = Scratch::new();
+        let files: Files = &[
+            ("a.esp", Some(b"TES3 a")),
+            ("b.esp", Some(b"TES3 b")),
+            ("c.esp", Some(b"TES3 c")),
+        ];
+        for (name, archive) in in_each_format(files, None) {
+            let unnoticed = (8..archive.len()).filter(|length| {
+                scratch.problem(name, &archive[..*length]).is_ok()
+                    && scratch
+                        .repack(&scratch.0.join(name))
+                        .is_ok_and(|held| held.len() < files.len())
+            });
+            // An old one that ends just between two of its parts looks whole. Those are the
+            // start, a note of the library that made it, and the files.
+            let expected = if name == "old.rar" {
+                1 + files.len()
+            } else {
+                0
+            };
+            assert_eq!(unnoticed.count(), expected, "{name}");
         }
     }
 
@@ -635,6 +905,15 @@ mod tests {
             });
             assert!(made.unwrap_err().contains("cancelled"), "{name}");
             assert!(*done.borrow() <= large.len() as u64, "{name}");
+        }
+        // Not only in the middle of a file.
+        let empty: Files = &[("a", None), ("a/b.txt", Some(b""))];
+        for (name, archive) in in_each_format(empty, None) {
+            let path = scratch.write(name, &archive);
+            let stop = CancellationToken::new();
+            stop.cancel();
+            let made = scratch.repack_until(&path, stop, |_, _| ());
+            assert!(made.unwrap_err().contains("cancelled"), "{name}");
         }
     }
 

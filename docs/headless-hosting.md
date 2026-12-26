@@ -1472,7 +1472,8 @@ lerevar-cli admin --host $H download-page set https://github.com/owner/name/rele
 `upload` streams the archive off disk, so a multi-gigabyte package never lands
 in memory at either end, and names the package after the archive's file name
 unless `--name` says otherwise. Of a `.7z` or `.rar` it first makes a `.zip`,
-in a file that is gone afterwards and needs about as much room on Ada's disk.
+in a file that is gone afterwards. It can need as much room on Ada's disk as the
+unpacked mod, and 4 GiB at most.
 `enable`, `disable` and `order <name>…` are
 the fetch-edit-post above done for you: each reads the load order the next
 apply will start from — the staged one if there is one, the one on disk

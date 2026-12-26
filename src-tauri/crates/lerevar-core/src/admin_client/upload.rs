@@ -76,8 +76,8 @@ fn archive_problem(path: &Path) -> Result<(), String> {
 }
 
 /// Opens what a host is sent of `archive`: the file itself, or a `.zip` of what is in it where
-/// a host cannot unpack it. That one is made in `folder`, takes about as much room, and is
-/// gone when it is closed.
+/// a host cannot unpack it. That one is made in `folder`, takes at most the room of the
+/// unpacked mod and 4 GiB, and is gone when it is closed.
 ///
 /// `told` hears how many bytes are unpacked for it, and of how many.
 pub async fn open_for_host(

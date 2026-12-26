@@ -34,7 +34,7 @@ use super::staging::{
 };
 
 /// More than ten times what the largest mods have.
-const MOST_FILES: u64 = 200_000;
+pub(crate) const MOST_FILES: u64 = 200_000;
 
 /// How much of a host's disk co-admins can fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

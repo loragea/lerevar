@@ -225,7 +225,7 @@ function UploadRow({
 }
 
 function Sending({ upload }: { upload: CoAdminUpload }) {
-  const total = upload.totalBytes;
+  const total = upload.totalBytes || upload.archive.sizeBytes;
   const percent = total > 0 ? (upload.doneBytes / total) * 100 : 0;
   if (upload.allSent) {
     return (

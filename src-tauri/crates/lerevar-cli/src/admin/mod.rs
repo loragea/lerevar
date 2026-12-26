@@ -106,6 +106,8 @@ pub async fn run(
                     );
                 }
             };
+            // A token that is not accepted is found out before the work.
+            client.get("/admin/status").await?.into_success()?;
             let folder = lerevar_user_data_dir()?;
             let file = open_for_host(archive, &folder, Default::default(), repacking).await?;
             let response = client

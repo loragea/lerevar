@@ -129,7 +129,8 @@ pub enum AdminAction {
     /// which apply then installs into `data/`.
     Upload {
         /// The archive to send. Streamed, never read into memory. Of a `.7z` or
-        /// `.rar` a `.zip` is made first, which needs as much room on this disk.
+        /// `.rar` a `.zip` is made first, which can need as much room on this
+        /// disk as the unpacked mod, and 4 GiB at most.
         archive: PathBuf,
 
         /// Package directory name on the host. Defaults to the archive's
