@@ -252,6 +252,16 @@ impl Daemon {
         log.iter().filter(|line| line.contains(words)).count()
     }
 
+    /// That these words are in the log so many times. A reply of the daemon can be here
+    /// before the line that it wrote first.
+    pub fn assert_logged(&self, words: &str, times: usize) {
+        let start = Instant::now();
+        while self.logged(words) < times && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(self.logged(words), times, "{words}: {:#?}", self.log());
+    }
+
     /// What the first server's stand-in has written down.
     pub fn pids(&self, file: &str) -> Vec<String> {
         self.pids_of("instance", file)
@@ -368,7 +378,8 @@ impl Daemon {
                 }
                 assert!(begun.elapsed() < Duration::from_secs(60), "{reply:?}");
             }
-            assert!(begun.elapsed() < Duration::from_secs(60), "never served");
+            let in_time = begun.elapsed() < Duration::from_secs(60);
+            assert!(in_time, "never served: {:#?}", self.log());
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }

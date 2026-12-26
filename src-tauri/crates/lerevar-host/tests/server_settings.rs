@@ -136,7 +136,7 @@ async fn a_change_is_in_force_from_the_next_start_of_the_game() {
     // Somebody has to be able to tell who did it, and nobody the password.
     let by_ada = "[friday] ada changed this server: called \"Friday #1\", 9 players, another \
                   password.";
-    assert_eq!(daemon.logged(by_ada), 1, "{:?}", daemon.log());
+    daemon.assert_logged(by_ada, 1);
     assert_eq!(daemon.logged("s3cret"), 0);
     // The first one never noticed.
     assert_eq!(daemon.pids("starts").len(), 1);
@@ -170,7 +170,7 @@ async fn a_game_that_dies_comes_up_with_the_new_password() {
     let (_, now) = daemon.ask(&ada, "GET", "/admin/settings").await;
     assert_eq!(now["waitForRestart"], false, "{now}");
     let by_ada = "ada changed the first server: another password.";
-    assert_eq!(daemon.logged(by_ada), 1, "{:?}", daemon.log());
+    daemon.assert_logged(by_ada, 1);
 }
 
 /// Each is refused with nothing changed.
@@ -280,10 +280,7 @@ async fn whether_a_server_is_listed_publicly_can_be_changed() {
     assert_eq!(now["waitForRestart"], true, "{now}");
     let written = read_cfg(&daemon.root, "friday");
     assert_eq!(written, of_friday("4", "friday", false));
-    assert_eq!(
-        daemon.logged("ada changed this server: not listed publicly."),
-        1
-    );
+    daemon.assert_logged("ada changed this server: not listed publicly.", 1);
     let (_, now) = change(json!({"maxPlayers": 5})).await;
     assert_eq!(now["listedPublicly"], false, "{now}");
 
@@ -317,7 +314,7 @@ async fn without_a_game_a_change_is_in_force_at_once() {
     assert_eq!(daemon.get("/friday/manifest", "friday").await.0, 401);
     let new = ("herring".into(), "Friday #1".into());
     assert_eq!(told(&daemon, "/friday", "herring").await, new);
-    assert_eq!(daemon.logged("another password. In force now"), 1);
+    daemon.assert_logged("another password. In force now", 1);
 
     // The one that was not asked for stays.
     let change = json!({"maxPlayers": 5});
@@ -329,7 +326,7 @@ async fn without_a_game_a_change_is_in_force_at_once() {
         .await;
     assert_eq!((code, &open["hasPassword"]), (200, &false.into()));
     assert_eq!(daemon.get("/friday/manifest", "").await.0, 200);
-    assert_eq!(daemon.logged("no password. In force now"), 1);
+    daemon.assert_logged("no password. In force now", 1);
 }
 
 /// An owner has replaced a password that leaked, and a co-admin changes something else.
@@ -467,7 +464,7 @@ async fn what_a_killed_host_left_beside_a_cfg_is_deleted_and_not_copied() {
     assert!(root.join("monday").join(CFG).exists());
     assert!(!left("monday").exists());
     // Nor was it there to be deleted.
-    assert_eq!(daemon.logged("left behind"), 2);
+    daemon.assert_logged("left behind", 2);
 }
 
 /// A host was stopped when the list had the new name and the cfg the old one.
