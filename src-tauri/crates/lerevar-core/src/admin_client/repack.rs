@@ -114,12 +114,10 @@ pub(super) fn repack(
 
 fn open_7z(archive: &Path) -> Result<ArchiveReader<File>, String> {
     let file = File::open(archive).map_err(|error| format!("It cannot be read: {error}."))?;
-    let reader = ArchiveReader::new_with_memory_limit(
-        file,
-        Password::empty(),
-        (MOST_MEMORY / 1024) as usize,
-    )
-    .map_err(|error| in_words_7z(&error))?;
+    // It counts its own buffers in, for which there has to be room beside the dictionaries.
+    let in_kib = (MOST_MEMORY + (64 << 20)) / 1024;
+    let reader = ArchiveReader::new_with_memory_limit(file, Password::empty(), in_kib as usize)
+        .map_err(|error| in_words_7z(&error))?;
     let blocks = &reader.archive().blocks;
     if blocks.iter().any(|block| memory_7z(block) > MOST_MEMORY) {
         return Err(takes_too_much_memory());
@@ -694,45 +692,65 @@ mod tests {
         }
     }
 
-    /// Of a `.7z` with a small file, packed as often as `sizes` has numbers. These are written
-    /// into it as the sizes of the dictionaries that unpacking takes, in LZMA2's own notation.
-    fn with_dictionaries(sizes: &[u8]) -> Vec<u8> {
-        let mut writer = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
-        writer.set_content_methods(vec![EncoderMethod::LZMA2.into(); sizes.len()]);
-        let (entry, content) = (ArchiveEntry::new_file("a.esp"), &b"TES3"[..]);
-        writer.push_archive_entry(entry, Some(content)).unwrap();
-        let mut archive = writer.finish().unwrap().into_inner();
-        // The start of a .7z says where its list of files is, and has a checksum of both.
+    /// A `.7z` with other bytes in its list of files.
+    fn with_list_changed(archive: &[u8], old: &[u8], new: &[u8]) -> Vec<u8> {
+        // The start says where the list is and how long, with a checksum of it and one of itself.
         let at = 32 + u64::from_le_bytes(archive[12..20].try_into().unwrap()) as usize;
-        let mut left = sizes.iter();
-        for index in at..archive.len() - 3 {
-            if archive[index..].starts_with(&[0x21, 0x21, 1]) {
-                archive[index + 3] = *left.next().unwrap();
+        let (mut list, mut rest) = (Vec::new(), &archive[at..]);
+        while let Some((first, others)) = rest.split_first() {
+            if let Some(after) = rest.strip_prefix(old) {
+                list.extend(new);
+                rest = after;
+            } else {
+                list.push(*first);
+                rest = others;
             }
         }
-        assert_eq!(left.next(), None);
-        let list = crc32fast::hash(&archive[at..]).to_le_bytes();
-        archive[28..32].copy_from_slice(&list);
-        let start = crc32fast::hash(&archive[12..32]).to_le_bytes();
-        archive[8..12].copy_from_slice(&start);
-        archive
+        assert_ne!(list, archive[at..]);
+        let mut changed = archive[..at].to_vec();
+        changed[20..28].copy_from_slice(&(list.len() as u64).to_le_bytes());
+        changed[28..32].copy_from_slice(&crc32fast::hash(&list).to_le_bytes());
+        let start = crc32fast::hash(&changed[12..32]).to_le_bytes();
+        changed[8..12].copy_from_slice(&start);
+        changed.extend(list);
+        changed
+    }
+
+    /// The start of what the list says of LZMA2. The size of the dictionary comes next.
+    const LZMA2: [u8; 3] = [0x21, 0x21, 1];
+
+    /// A `.7z` with a small file, packed so many times over, each with a dictionary of that size
+    /// in LZMA2's own notation.
+    fn with_dictionaries(size: u8, times: usize) -> Vec<u8> {
+        let mut writer = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
+        writer.set_content_methods(vec![EncoderMethod::LZMA2.into(); times]);
+        let (entry, content) = (ArchiveEntry::new_file("a.esp"), &b"TES3"[..]);
+        writer.push_archive_entry(entry, Some(content)).unwrap();
+        let archive = writer.finish().unwrap().into_inner();
+        let at = archive.windows(3).position(|bytes| bytes == LZMA2).unwrap();
+        let [a, b, c] = LZMA2;
+        with_list_changed(&archive, &archive[at..at + 4], &[a, b, c, size])
     }
 
     #[test]
     fn what_takes_too_much_memory_is_refused_before_it_is_unpacked() {
         const HALF: u8 = 34;
+        const ONE: u8 = 36;
         const ONE_AND_A_HALF: u8 = 37;
         let scratch = Scratch::new();
         let refused = |name: &str, archive: &[u8]| {
             let why = scratch.problem(name, archive).unwrap_err();
             assert!(why.contains("too much memory"), "{name}: {why}");
         };
-        assert_eq!(
-            scratch.problem("a.7z", &with_dictionaries(&[HALF; 2])),
-            Ok(())
-        );
-        refused("one.7z", &with_dictionaries(&[ONE_AND_A_HALF]));
-        refused("three.7z", &with_dictionaries(&[HALF; 3]));
+        refused("one.7z", &with_dictionaries(ONE_AND_A_HALF, 1));
+        refused("three.7z", &with_dictionaries(HALF, 3));
+        assert_eq!(scratch.problem("a.7z", &with_dictionaries(HALF, 2)), Ok(()));
+        // Nor is there less room later on, where a file is said to be as large as that.
+        let (small, large) = ([ONE, 0x0c, 4], [ONE, 0x0c, 0xf0, 0, 0, 0, 0x40]);
+        let fits = with_list_changed(&with_dictionaries(ONE, 1), &small, &large);
+        assert_eq!(scratch.problem("large.7z", &fits), Ok(()));
+        let why = scratch.repack(&scratch.0.join("large.7z")).unwrap_err();
+        assert!(why.contains("damaged"), "{why}");
 
         for (version, size, fits) in [
             (ArchiveVersion::Rar50, 1 << 30, true),
@@ -804,16 +822,20 @@ mod tests {
         let mut link = Builder::new(ArchiveVersion::Rar50);
         let (name, to) = (odd.clone().into_bytes(), b"a.esp".to_vec());
         link.add_unix_symlink(name, to, false, None, None).unwrap();
+        let harmless = |from: &str, why: String| {
+            assert!(why.contains("[2Jxxx") && why.len() < 900, "{from}: {why}");
+            assert!(!why.contains(['\u{1b}', '\u{202e}']), "{from}: {why:?}");
+        };
         for (name, archive) in [
             ("outside.7z", outside),
             ("twice.7z", twice),
             ("link.rar", link.to_bytes().unwrap()),
         ] {
             let path = scratch.write(name, &archive);
-            let why = scratch.repack(&path).unwrap_err();
-            assert!(why.contains("[2Jxxx") && why.len() < 500, "{name}: {why}");
-            assert!(!why.contains(['\u{1b}', '\u{202e}']), "{name}: {why:?}");
+            harmless(name, scratch.repack(&path).unwrap_err());
         }
+        // A library may say which file it is.
+        harmless("the library", cannot_be_unpacked(&odd));
     }
 
     #[test]
