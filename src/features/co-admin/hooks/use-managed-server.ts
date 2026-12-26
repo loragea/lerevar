@@ -16,6 +16,7 @@ export type ServerAction =
   | "remove"
   | "apply"
   | "discard"
+  | "undo"
   | "restart"
   | "downloadPage";
 
@@ -100,7 +101,10 @@ export function useManagedServer({ hostId, address }: ServerPlace) {
   /** Tells what went wrong, and shows how the server is now. */
   const failed = useCallback(
     async (error: unknown) => {
-      toast.error(problemOf(error).message, { duration: READABLE_FOR_MS });
+      const { kind, message } = problemOf(error);
+      if (kind !== "cancelled") {
+        toast.error(message, { duration: READABLE_FOR_MS });
+      }
       await read();
     },
     [read],
@@ -109,15 +113,21 @@ export function useManagedServer({ hostId, address }: ServerPlace) {
   /**
    * Does one thing to the server, and nothing else until it is over. What
    * `request` is about has to be what was on the screen at the click: by the
-   * time its turn comes, the page may know a newer state.
+   * time its turn comes, the page may know a newer state. It returns `null` if it
+   * has done nothing.
    */
   const run = useCallback(
-    (action: ServerAction, request: () => Promise<Made>, done?: string) => {
+    (
+      action: ServerAction,
+      request: () => Promise<Made | null>,
+      done?: string,
+    ) => {
       if (underWay.has(key)) return;
       setAction(action);
       const over = inTurn(async () => {
         try {
           const made = await request();
+          if (!made) return;
           if (done) toast.success(done);
           if ("Ok" in made) learn(made.Ok);
           else unread(made.Err);
@@ -131,6 +141,27 @@ export function useManagedServer({ hostId, address }: ServerPlace) {
       underWay.set(key, { name: action, over });
     },
     [key, inTurn, learn, unread, failed],
+  );
+
+  /**
+   * Takes the last change back, also one that is still on its way to the host. `uploadId`
+   * names the sending of old files.
+   */
+  const undo = useCallback(
+    (uploadId: string) =>
+      run("undo", async () => {
+        const step = known.current?.undo;
+        if (!step) return null;
+        const made = await coAdminApi.undo(place, step.id, uploadId);
+        if (step.change.kind === "apply") {
+          toast.success(
+            "The way back is ready. The players get it when you apply it.",
+            { duration: READABLE_FOR_MS },
+          );
+        }
+        return made;
+      }),
+    [place, run],
   );
 
   const refresh = useCallback(
@@ -207,5 +238,6 @@ export function useManagedServer({ hostId, address }: ServerPlace) {
     run,
     refresh,
     edit,
+    undo,
   };
 }

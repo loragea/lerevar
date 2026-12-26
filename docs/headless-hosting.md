@@ -923,8 +923,8 @@ A host with one server opens on that server's page. With
 and has a button that copies the address for players.
 
 On a server's page a co-admin sees whether the game server runs and with which mod
-list, uploads archives, edits the load order, applies or throws away what is staged,
-restarts the game server, sets the TES3MP download page, and [changes the name, the
+list, uploads archives, edits the load order, applies or throws away what is staged, takes
+back what they changed, restarts the game server, sets the TES3MP download page, and [changes the name, the
 player limit, the password and whether TES3MP's server browser shows the
 server](#changing-the-settings-of-a-server).
 The page says when a restart is due for a change to count.
@@ -956,8 +956,11 @@ deleting it for good are on the list. Removing and deleting ask for the server's
 
 Three things to know:
 
-- A package that is marked for removal comes back only by throwing away
-  everything that is staged.
+- **Undo** is the app's, which remembers what it has changed since it was opened. The host
+  keeps no history. The mods that an apply deletes are gone from it, and come back when the
+  app sends them again. It has them if that co-admin had synced the server on the same
+  computer, and otherwise asks before it applies. Until Lerevar is closed, those old files
+  take up room there.
 - The page works with a host older than itself, and leaves out what that host cannot
   do. Such a host cannot refuse a change that is based on an outdated state either, so
   the app looks once more right before it sends one.
@@ -1052,6 +1055,8 @@ curl -X POST -H "$A" -H 'Content-Type: application/json' \
      --data @proposed.json "$H/admin/load-order"
 ```
 
+An order that says the same as the one on disk is not a change, and nothing waits for it.
+
 **Two co-admins at once.** The order is posted whole, so a second one would
 undo the first. `GET /admin/load-order` therefore also answers with a
 `revision`, which names the order on disk and everything staged as they were
@@ -1066,6 +1071,12 @@ is *marked*, and apply is what deletes it. `404` if it is neither.
 
 ```
 curl -X DELETE -H "$A" "$H/admin/packages/Old%20Mod"
+```
+
+To keep one that is marked, and leave the rest of what is staged as it is:
+
+```
+curl -X POST -H "$A" "$H/admin/packages/Old%20Mod/keep"
 ```
 
 **Apply, or throw it away.**
