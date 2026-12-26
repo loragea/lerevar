@@ -2,7 +2,8 @@
 //!
 //! A host may be hijacked, so its words lose what could hide or reorder them,
 //! and end where nobody reads on. A name is also what the page asks for a
-//! package by, so [`is_shown_as`] finds the real one again.
+//! package by, so [`is_shown_as`] finds the real one again. The names in a mod's archive
+//! go the same way, since anybody may have made it.
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;

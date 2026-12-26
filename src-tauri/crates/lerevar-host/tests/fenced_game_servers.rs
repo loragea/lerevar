@@ -73,7 +73,7 @@ fn every_game_server_runs_in_the_fence_and_ends_in_order() {
     }
     let mut daemon = Daemon::hosting(host("fenced"));
     both_see(&daemon, "fenced");
-    assert_eq!(daemon.logged("Game servers run in a fence"), 1);
+    daemon.assert_logged("Game servers run in a fence", 1);
     assert_eq!(daemon.terminate(), Some(0));
     for server in ["instance", "friday"] {
         assert_eq!(said(&daemon.root, server, "ended"), "in order", "{server}");
@@ -96,8 +96,8 @@ fn without_bubblewrap_game_servers_run_and_the_log_says_so() {
     command.env("PATH", programs);
     let mut daemon = Daemon::started(root, port, command);
     both_see(&daemon, "open");
-    assert_eq!(daemon.logged("WITHOUT a fence"), 1);
-    assert_eq!(daemon.logged("Install the package `bubblewrap`"), 1);
+    daemon.assert_logged("WITHOUT a fence", 1);
+    daemon.assert_logged("Install the package `bubblewrap`", 1);
     assert_eq!(daemon.terminate(), Some(0));
 }
 
@@ -121,11 +121,6 @@ fn a_fence_that_the_config_misspells_ends_the_daemon() {
     assert_eq!(check(), Some(1));
     let mut daemon = Daemon::hosting(root.clone());
     assert_eq!(daemon.ended(), Some(1));
-    assert_eq!(
-        daemon.logged("\"gameServerFence\""),
-        1,
-        "{:?}",
-        daemon.log()
-    );
+    daemon.assert_logged("\"gameServerFence\"", 1);
     assert_eq!(said(&root, "instance", "seen"), "");
 }

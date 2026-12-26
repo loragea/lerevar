@@ -6,6 +6,7 @@ import {
 } from "@/features/co-admin/lib/co-admin-api";
 import type {
   AdminUploadProgress,
+  AdminUploadStep,
   ChosenArchive,
   StagedPackage,
 } from "@/types";
@@ -28,7 +29,10 @@ export type CoAdminUpload = {
   packageName: string;
   /** `chosen` is not sent before the co-admin says so. */
   state: "chosen" | "waiting" | "sending" | "done" | "failed" | "cancelled";
-  sentBytes: number;
+  /** What is being done with it, and how far that is. */
+  step?: AdminUploadStep;
+  doneBytes: number;
+  totalBytes: number;
   /** The host has all of it, so that it can no longer be called off. */
   allSent?: boolean;
   /** It failed, and the host may have staged it all the same. */
@@ -52,7 +56,9 @@ type UploadContextValue = {
 };
 
 const NOT_SENT = {
-  sentBytes: 0,
+  step: undefined,
+  doneBytes: 0,
+  totalBytes: 0,
   allSent: false,
   endUnknown: false,
   problem: undefined,
@@ -81,8 +87,12 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
       "co-admin-upload",
       ({ payload }) =>
         update(payload.uploadId, {
-          sentBytes: payload.sentBytes,
-          allSent: payload.sentBytes >= payload.totalBytes,
+          step: payload.step,
+          doneBytes: payload.doneBytes,
+          totalBytes: payload.totalBytes,
+          allSent:
+            payload.step === "sending" &&
+            payload.doneBytes >= payload.totalBytes,
         }),
     );
     return () => {
@@ -127,7 +137,7 @@ export function CoAdminUploadProvider({ children }: { children: ReactNode }) {
         archive,
         packageName: archive.packageName,
         state: "chosen" as const,
-        sentBytes: 0,
+        ...NOT_SENT,
       })),
     ]);
   }, []);

@@ -149,7 +149,7 @@ async fn upload(host: &CoAdminHost, file: &str, archive: &[u8], package: &str) -
     let path = host.root.join(file);
     write(&path, archive);
     let events = Arc::new(CollectingEventSink::default());
-    let uploads = AdminUploads::default();
+    let uploads = AdminUploads::new(host.root.join("repacked"));
     let mine = client(&host.address, &host.token);
     let chosen = uploads.choose(&path).path;
     uploads
@@ -160,8 +160,57 @@ async fn upload(host: &CoAdminHost, file: &str, archive: &[u8], package: &str) -
     assert!(events.iter().all(|(name, _)| *name == ADMIN_UPLOAD_EVENT));
     events
         .iter()
-        .map(|(_, progress)| progress["sentBytes"].as_u64().unwrap())
+        .map(|(_, progress)| progress["doneBytes"].as_u64().unwrap())
         .collect()
+}
+
+/// Most mods come as one of these, and a host unpacks neither.
+#[tokio::test]
+async fn a_7z_and_a_rar_reach_the_host_as_a_zip() {
+    let host = CoAdminHost::start(&[]).await;
+    let mine = client(&host.address, &host.token);
+    let uploads = AdminUploads::new(host.root.join("repacked"));
+
+    let plugin = b"TES3";
+    let mut seven_zip = sevenz_rust2::ArchiveWriter::new(std::io::Cursor::new(vec![])).unwrap();
+    let entry = sevenz_rust2::ArchiveEntry::new_file("Mod/a.esp");
+    seven_zip
+        .push_archive_entry(entry, Some(&plugin[..]))
+        .unwrap();
+    let mut rar = rars::Builder::new(rars::ArchiveVersion::Rar50);
+    rar.add_bytes(b"Mod/a.esp".to_vec(), plugin.to_vec(), None, None)
+        .unwrap();
+
+    for (file, archive) in [
+        ("One.7z", seven_zip.finish().unwrap().into_inner()),
+        ("Two.rar", rar.to_bytes().unwrap()),
+        // Many are not what their name says.
+        ("Three.zip", rar.to_bytes().unwrap()),
+    ] {
+        let path = host.root.join(file);
+        write(&path, &archive);
+        let chosen = uploads.choose(&path);
+        assert_eq!(chosen.problem, None, "{file}");
+        let (events, name) = (
+            Arc::new(CollectingEventSink::default()),
+            &chosen.package_name,
+        );
+        let staged = uploads
+            .upload(&mine, events.clone(), "it", &chosen.path, name)
+            .await
+            .unwrap();
+        assert_eq!(staged.plugins, ["a.esp"], "{file}");
+        let events = events.events();
+        let steps: Vec<_> = events
+            .iter()
+            .map(|(_, progress)| &progress["step"])
+            .collect();
+        assert_eq!(steps, ["repacking", "sending"], "{file}");
+    }
+    let page = read_server(&mine).await.unwrap();
+    assert_eq!(names(&page), ["One", "Three", "Two"]);
+    let left = std::fs::read_dir(host.root.join("repacked")).unwrap();
+    assert_eq!(left.count(), 0);
 }
 
 #[tokio::test]
@@ -325,7 +374,7 @@ impl EventSink for CancelsOnceStored {
 #[tokio::test]
 async fn an_upload_cancelled_before_its_last_byte_leaves_nothing_on_the_host() {
     let host = CoAdminHost::start(&[]).await;
-    let uploads = Arc::new(AdminUploads::default());
+    let uploads = Arc::new(AdminUploads::new(host.root.join("repacked")));
     let stored_in = host.data_dir.join(".lerevar/uploads");
     let sink = Arc::new(CancelsOnceStored {
         uploads: uploads.clone(),
@@ -366,7 +415,7 @@ async fn a_co_admin_reads_why_the_host_has_no_room() {
             stays_free,
         };
         let host = CoAdminHost::start_with(&[], |ctx, _| ctx.with_upload_limits(limits)).await;
-        let uploads = Arc::new(AdminUploads::default());
+        let uploads = Arc::new(AdminUploads::new(host.root.join("repacked")));
         let events = Arc::new(CollectingEventSink::default());
         let running = start_upload(&host, 2_000_000_000, &uploads, events.clone());
         let problem = running.await.unwrap().unwrap_err();
@@ -378,7 +427,7 @@ async fn a_co_admin_reads_why_the_host_has_no_room() {
         // There is none when the host answers before the first is due.
         let sent = events
             .last()
-            .map(|(_, progress)| progress["sentBytes"].clone());
+            .map(|(_, progress)| progress["doneBytes"].clone());
         let sent = sent.map_or(0, |sent| sent.as_u64().unwrap());
         assert!(sent < 1_000_000_000, "{sent}");
         let left = std::fs::read_dir(host.data_dir.join(".lerevar/uploads")).unwrap();
@@ -389,13 +438,13 @@ async fn a_co_admin_reads_why_the_host_has_no_room() {
 #[tokio::test]
 async fn an_upload_that_is_all_sent_is_not_called_cancelled() {
     let host = CoAdminHost::start(&[]).await;
-    let uploads = Arc::new(AdminUploads::default());
+    let uploads = Arc::new(AdminUploads::new(host.root.join("repacked")));
     let events = Arc::new(CollectingEventSink::default());
     // The host has all of it, and does not get to unpacking it.
     let held = host.context.admin_write_lock.lock().await;
     let running = start_upload(&host, 0, &uploads, events.clone());
     let all_sent =
-        |(_, progress): &(_, serde_json::Value)| progress["sentBytes"] == progress["totalBytes"];
+        |(_, progress): &(_, serde_json::Value)| progress["doneBytes"] == progress["totalBytes"];
     while !events.events().iter().any(all_sent) {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -412,7 +461,7 @@ async fn an_upload_that_is_all_sent_is_not_called_cancelled() {
 async fn only_an_archive_that_was_chosen_and_that_a_host_takes_is_sent() {
     let host = CoAdminHost::start(&[]).await;
     let mine = client(&host.address, &host.token);
-    let uploads = AdminUploads::default();
+    let uploads = AdminUploads::new(host.root.join("repacked"));
     let send = async |path: &str| {
         uploads
             .upload(&mine, Arc::new(NullEventSink), "it", path, "Bodies")
@@ -423,9 +472,14 @@ async fn only_an_archive_that_was_chosen_and_that_a_host_takes_is_sent() {
     write(&path, b"7z\xbc\xaf\x27\x1c");
     let chosen = uploads.choose(&path);
     assert_eq!(chosen.package_name, "Better Bodies-3880-2-2");
-    assert!(chosen.problem.unwrap().contains(".zip"));
+    assert!(chosen.problem.unwrap().contains("damaged"));
     let refused = send(&chosen.path).await.unwrap_err();
     assert_eq!(refused.kind, AdminProblemKind::Local);
+
+    let path = host.root.join("Bodies.tar.xz");
+    write(&path, b"\xfd7zXZ\0");
+    let problem = uploads.choose(&path).problem.unwrap();
+    assert!(problem.contains(".zip, .7z, .rar and .tar.gz"), "{problem}");
 
     let path = host.root.join("Bodies.zip");
     write(&path, &zip(&["a.esp"]));

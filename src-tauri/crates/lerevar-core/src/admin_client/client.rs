@@ -19,7 +19,6 @@
 //! What a host sends is untrusted. A reply has a size limit, and its words
 //! are cleaned before they are repeated to anybody.
 
-use std::path::Path;
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
@@ -271,17 +270,16 @@ impl AdminClient {
     pub async fn put_file(
         &self,
         path: &str,
-        file: &Path,
+        file: tokio::fs::File,
         mut on_piece: impl FnMut(u64, u64) -> std::io::Result<()> + Send + 'static,
     ) -> Result<Response, AdminProblem> {
         let unreadable = |error: std::io::Error| {
-            AdminProblem::local(format!("Failed to read {}: {error}", file.display()))
+            AdminProblem::local(format!("Failed to read what is to be sent: {error}"))
         };
-        let handle = tokio::fs::File::open(file).await.map_err(unreadable)?;
-        let length = handle.metadata().await.map_err(unreadable)?.len();
+        let length = file.metadata().await.map_err(unreadable)?.len();
         let mut sent = 0;
         let pieces =
-            tokio_util::io::ReaderStream::with_capacity(handle, 64 * 1024).map(move |piece| {
+            tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024).map(move |piece| {
                 let piece = piece?;
                 sent += piece.len() as u64;
                 on_piece(sent, length).map(|()| piece)

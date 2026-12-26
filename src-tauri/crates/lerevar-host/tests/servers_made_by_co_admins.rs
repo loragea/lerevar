@@ -371,7 +371,7 @@ async fn what_cannot_be_made_is_refused_and_leaves_nothing() {
     let link = instance.join("data/ModA/textures");
     symlink("/nowhere/textures", &link).unwrap();
     refused(409, "leads nowhere").await;
-    assert_eq!(daemon.logged(&format!("{}", link.display())), 1);
+    daemon.assert_logged(&link.display().to_string(), 1);
     std::fs::remove_file(&link).unwrap();
     // Nobody would notice that a new server has no bans.
     let bans = instance.join("tes3mp/server/data/banlist.json");

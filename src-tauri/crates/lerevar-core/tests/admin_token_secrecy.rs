@@ -96,7 +96,7 @@ async fn a_token_is_in_its_file_and_nowhere_else() {
     let archive = profile.join("New.zip");
     write(&archive, &zip(&["New/new.esp"]));
     let events = Arc::new(CollectingEventSink::default());
-    let uploads = AdminUploads::default();
+    let uploads = AdminUploads::new(profile.join("repacked"));
     let chosen = uploads.choose(&archive).path;
     let staged = uploads
         .upload(&client, events.clone(), "one", &chosen, "New")

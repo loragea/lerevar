@@ -216,7 +216,7 @@ pub async fn pick_co_admin_archives(
 ) -> Answer<Vec<ChosenArchive>> {
     let chosen = rfd::AsyncFileDialog::new()
         .set_title("Select mod archives to upload")
-        .add_filter("Mod archives", &["zip", "tar.gz", "tgz"])
+        .add_filter("Mod archives", &["zip", "7z", "rar", "tar.gz", "tgz"])
         .add_filter("All files", &["*"])
         .pick_files()
         .await;

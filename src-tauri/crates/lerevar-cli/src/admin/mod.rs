@@ -23,8 +23,9 @@ use std::io::Write;
 use lerevar_core::admin::{AdminStatus, StagedPackage};
 use lerevar_core::admin_client::server::stage_edit;
 use lerevar_core::admin_client::{
-    load_order, package_name_from_archive, AdminClient, AdminProblem, Takes,
+    load_order, open_for_host, package_name_from_archive, AdminClient, AdminProblem, Takes,
 };
+use lerevar_core::config::lerevar_user_data_dir;
 use lerevar_core::hosted_servers::check_server_name;
 use lerevar_core::instance_data::LoadOrder;
 use lerevar_core::sync_client::{base_url, resolve_reachable_host};
@@ -97,8 +98,20 @@ pub async fn run(
                 None => package_name_from_archive(archive)
                     .map_err(|reason| format!("{reason} Pass --name."))?,
             };
+            let mut told = false;
+            let repacking = move |_, _| {
+                if !std::mem::replace(&mut told, true) {
+                    eprintln!(
+                        "lerevar-cli admin: making a .zip of it, which is what a host takes."
+                    );
+                }
+            };
+            // A token that is not accepted is found out before the work.
+            client.get("/admin/status").await?.into_success()?;
+            let folder = lerevar_user_data_dir()?;
+            let file = open_for_host(archive, &folder, Default::default(), repacking).await?;
             let response = client
-                .put_file(&format!("/admin/packages/{name}"), archive, |_, _| Ok(()))
+                .put_file(&format!("/admin/packages/{name}"), file, |_, _| Ok(()))
                 .await?
                 .into_success()?;
             if options.json {

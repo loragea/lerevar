@@ -147,7 +147,7 @@ token, and does the rest in the app. It takes no Morrowind on their computer:
 
 1. Open the server under **Synced instances** and follow **Change the server's mods** at the bottom of its page. Someone who has not joined finds **Change its mods from here** under the list of synced instances, and on the first page where Lerevar is new. Press **Add a server** there and type the server's address.
 2. Look at the address the token will be sent to, paste the token and press **Save and open**. Lerevar remembers it on this computer.
-3. Upload mod archives, turn packages and plugins on and off, move them, or remove them. All of this waits on the host, and players notice nothing yet. The page lists what would change.
+3. Upload mod archives (`.zip`, `.7z`, `.rar` or `.tar.gz`), turn packages and plugins on and off, move them, or remove them. All of this waits on the host, and players notice nothing yet. The page lists what would change.
 4. **Apply for all players**, or throw the changes away. Players get the new mods at their next sync.
 5. **Restart the game server** when the players are ready for it, since it throws everyone out. Until then it runs with the old mod list.
 
